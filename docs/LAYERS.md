@@ -759,32 +759,34 @@ copied back. The command is `codex exec --ephemeral` under the profile below,
 with project docs, developer instructions, skills and web search off, and
 memories, apps, plugins, the browser and computer use disabled.
 
-**The login stays in the broker.** Codex's read only sandbox stops writes
-and the network but not reads, and a diff carrying instructions could ask
-the reviewer to print its login. So the review's `CODEX_HOME` holds a
-`config.toml` giving Codex a permissions profile (`default_permissions`)
-whose shell reads only the system folders, Codex's own folder and the tree:
-not `CODEX_HOME` and not the login folder, and no network (measured with
-`codex sandbox` under that configuration, 2026-11-28; `codex exec` reading
-it the same way is measured by the first live review). A reply holding any 24
+**The login stays in the broker.** Codex's read only sandbox stops writes and
+the network but not reads, and a diff carrying instructions could ask the
+reviewer to print its login. So the review's `CODEX_HOME` holds a
+`config.toml` giving Codex a permissions profile (`default_permissions`) whose
+shell reads only the system folders, Codex's own folder and the tree: not
+`CODEX_HOME` and not the login folder, and no network (measured with `codex
+sandbox` under that configuration, 2026-11-28, and with `codex exec` in a live
+review, 2026-11-29: asked to, the reviewer found no `CODEX_HOME`, no login
+folder and no `/proc/1/root`, could not open a socket to any host, OpenAI's
+included, and could read the tree but not write to it). A reply holding any 24
 characters in a row of a token (of a JWT's payload or of its signature, each
 on its own, since its header is the same in every token) the login was seen
 holding, before the review and at each look during it, is withheld as well (a
 token Codex rotated through between two looks is not among them), a second
 line rather than the boundary, since a reworded token would pass it. A login
-Codex refreshes is
-copied back within seconds, and again when the broker is stopped or the
-review times out, after the reviewer is killed, so a stop mid review loses
-no rotated token. The broker runs one review
-at a time, with at most four waiting, at most `WORKBENCH_REVIEW_PER_HOUR` an
-hour (default 10), each up to 15 minutes, with trees up to 50 MB, and logs each one with its size,
-model, effort, duration and verdict line: `podman logs review-broker`.
+Codex refreshes is copied back within seconds, and again when the broker is
+stopped or the review times out, after the reviewer is killed, so a stop mid
+review loses no rotated token. The broker runs one review at a time, with at
+most four waiting, at most `WORKBENCH_REVIEW_PER_HOUR` an hour (default 10),
+each up to 15 minutes, with trees up to 50 MB, and logs each one with its
+size, model, effort, duration and verdict line: `podman logs review-broker`.
 
 **Its network.** The broker is on a network of its own, registered with the
 egress proxy with the `openai` set and `always=no`, so unlike every other
 registration it does not get `workbench`, `github` and `ghcr`: it reaches
-OpenAI's hosts and nothing else. Like every set, that allows hosts, not one
-client.
+OpenAI's hosts and nothing else. The device login (`host/workbench
+review-login`) completes through it with that set alone (measured 2026-11-29).
+Like every set, that allows hosts, not one client.
 
 **Codex's sandbox in a container, measured** (2026-11-27, Codex 0.171.0):
 with every capability dropped, `no-new-privileges` and a read only root,
