@@ -33,3 +33,9 @@ def test_cross_review_runs_the_manual_hook_over_all_files():
 def test_cross_review_is_phony():
     phony = re.findall(r"^\.PHONY:(.*)$", TEXT, re.MULTILINE)
     assert any("cross-review" in line.split() for line in phony)
+
+
+def test_help_lists_cross_review():
+    assert any(
+        line.lstrip("'\t ").startswith("cross-review ") for line in recipe("help")
+    ), "make help does not list cross-review"
