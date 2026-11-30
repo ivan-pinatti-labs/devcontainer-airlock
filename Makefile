@@ -4,7 +4,7 @@
 #
 # checkmake reads only the first physical line of a .PHONY declaration, so
 # every .PHONY here is written on one line.
-.PHONY: all help coverage print-shell-scripts
+.PHONY: all help coverage print-shell-scripts cross-review
 
 # Bare `make` shows the target list rather than doing something surprising.
 all: help
@@ -16,6 +16,8 @@ help:
 		'Targets:' \
 		'  coverage                    Python, shell and JavaScript coverage in containers, 100% or fail.' \
 		'  print-shell-scripts         The shell scripts coverage measures, found by SHELL_SCRIPTS.' \
+		'  cross-review                Blind review of this branch by the other vendor'"'"'s agent' \
+		'                              (REVIEWER=codex|claude; AGENTS.md, "Review before a pull request").' \
 		''
 	@$(MAKE) --no-print-directory workbench-help
 
@@ -188,3 +190,11 @@ coverage:
 # The shell scripts `make coverage` measures, one per line.
 print-shell-scripts:
 	@printf '%s\n' $(SHELL_SCRIPTS)
+
+# The cross-review hook from pre-commit-checklists, which the manual stage
+# alone runs. It runs where the reviewer CLIs and their logins are, or in L2
+# through the airlock's review broker (`l2 --review -- make cross-review`).
+# --all-files keeps pre-commit from setting unstaged changes aside, so the
+# hook can refuse a dirty tree.
+cross-review:
+	pre-commit run cross-review --hook-stage manual --all-files
