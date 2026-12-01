@@ -895,8 +895,22 @@ def refusal(argv, level="hardened"):
 # wrong pick fails closed: another owner's token cannot write here, and
 # reads only what is public.
 # A URL given as an argument of its own (`gh pr view <url>`), not one
-# inside a body or a title.
+# inside a body or a title, nor a body or title that is only a URL.
 URL_ARG = re.compile(r"^(?:https?://)?(?:www\.)?github\.com/([^/\s]+)/\S*$", re.I)
+TEXT_FLAGS = ("--body", "-b", "--title", "-t", "--notes", "-n", "--message", "-m", "--search", "-S")
+# An owner written into a GraphQL query: repository(owner: "x", ...).
+QUERY_OWNER = re.compile(r"\bowner\s*:\s*\\?\"([A-Za-z0-9-]+)\\?\"")
+
+
+def free_text(argv):
+    """The indexes in argv of the values of flags that take free text."""
+    out = set()
+    for i, a in enumerate(argv):
+        if a in TEXT_FLAGS:
+            out.add(i + 1)
+        elif a.startswith(tuple(f + "=" for f in TEXT_FLAGS if f.startswith("--"))):
+            out.add(i)
+    return out
 GITHUB_REMOTE = re.compile(
     r"^(?:(?:https?|ssh|git)://(?:[^@/]+@)?(?:ssh\.)?github\.com(?::[0-9]+)?/"
     r"|[^@/\s]+@(?:ssh\.)?github\.com:)([A-Za-z0-9-]+)/",
@@ -911,18 +925,21 @@ def named_owners(argv):
     """The owners a command line names (-R, --owner, a URL given as an
     argument, a search qualifier, `gh repo`'s OWNER/REPO, a `gh api` path
     or a GraphQL `owner` field), lower cased, each with its trailing /."""
-    found = [m.group(1) for a in argv if (m := URL_ARG.match(a))]
+    text = free_text(argv)
+    found = [m.group(1) for i, a in enumerate(argv) if i not in text and (m := URL_ARG.match(a))]
     found += [v.split("/", 1)[0] for v in flag_values(argv, REPO_FLAGS)]
     found += flag_values(argv, OWNER_FLAGS)
     found += [value.split("/", 1)[0] for _, value in qualifiers(argv)]
-    if argv[:1] == ["repo"] and len(argv) > 2 and plain_repo(argv[2]):
-        found.append(argv[2].split("/", 1)[0])
+    if argv[:1] == ["repo"]:
+        found += [a.split("/", 1)[0] for i, a in enumerate(argv[2:], 2)
+                  if i not in text and not argv[i - 1].startswith("-") and plain_repo(a)][:1]
     parts = api_parts(argv) if argv[:1] == ["api"] else None
     if parts:
         segments = parts[1].split("?", 1)[0].split("/")
         if len(segments) > 1 and segments[0] in ("repos", "orgs", "users"):
             found.append(segments[1])
         found += [f.split("=", 1)[1] for f in parts[2] if f.startswith("owner=")]
+        found += [o for f in parts[2] if f.startswith("query=") for o in QUERY_OWNER.findall(f)]
     return {o.lower() + "/" for o in found if o}
 
 
@@ -978,7 +995,8 @@ def request_token(argv, cwd):
     if named or DEFAULT_TOKEN:
         return token_for(None), None
     return None, ("it names no owner and was not run in a checkout of one, and there is"
-                  " no default token; name the repository (-R OWNER/REPO)")
+                  " no default token; name the repository (-R OWNER/REPO, or for gh api"
+                  " a repos/OWNER/REPO path or an owner field), or run it in a checkout")
 
 
 def serve(conn, level):

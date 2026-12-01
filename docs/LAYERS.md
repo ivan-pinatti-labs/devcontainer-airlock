@@ -112,16 +112,18 @@ The owners without one keep using `WORKBENCH_GH_SECRET`, which is needed
 only while one is left. Each request then runs with one token, never more:
 the token of the owner it names (`-R`, a URL given as an argument,
 `--owner`, a search qualifier, `gh repo view`'s `OWNER/REPO`, a `gh api`
-path, a GraphQL `owner` field), else of the repository gh picks in the
-folder it was run from (the remote `gh repo set-default` marked, else
-upstream, github or origin, as gh does). So a GraphQL call that names only
-ids, such as resolving a review thread, is made from a checkout of that
-repository. A request with no owner to tell gets the default token, and is
-refused when every owner has a token of its own; name the repository with
-`-R` then. One naming owners with different tokens is refused: ask for one
-owner at a time. A wrong guess fails closed, since another owner's token cannot write
-to the repository and reads only what is public. A running broker keeps the
-tokens it started with, so restart it after a change.
+path, a GraphQL `owner` field or `owner:` in the query), else of the
+repository gh picks in the folder it was run from (the remote `gh repo
+set-default` marked, else upstream, github or origin, as gh does). So a
+GraphQL call that names only ids, such as resolving a review thread, is made
+from a checkout of that repository. A request with no owner to tell gets the
+default token, and is refused when every owner has a token of its own; name
+the repository then (`-R`, or for `gh api` a `repos/OWNER/REPO` path or an
+`owner` field), or run it in a checkout. One naming owners with different
+tokens is refused: ask for one owner at a time. A wrong guess fails closed,
+since another owner's token cannot write to the repository and reads only
+what is public. A running broker keeps the tokens it started with, so
+restart it after a change.
 
 Each day, from the repository you are working on:
 

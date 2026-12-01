@@ -50,4 +50,9 @@ WORKBENCH_GH_SECRETS="beta=gh-gone" run "${wb}" restart-broker # pragma: allowli
 check "a restart with a wrong setting fails" 1 err "workbench: no podman secret gh-gone"
 refute "and leaves the running broker alone" "podman rm -f -t 5 gh-broker"
 
+WORKBENCH_GH_OWNERS=acme,beta_org WORKBENCH_GH_SECRETS="beta_org=gh-beta" run "${wb}" restart-broker # pragma: allowlist secret
+check "an owner name the broker would refuse fails here" 1 err \
+  "workbench: WORKBENCH_GH_OWNERS: 'beta_org' is not a GitHub user or organization name"
+refute "before the running broker is removed" "podman rm -f -t 5 gh-broker"
+
 finish

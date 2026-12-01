@@ -1539,6 +1539,17 @@ def test_without_tokens(broker):
         ("pr comment https://github.com/other-org/x/pull/1 --body hi", {"other-org/"}),
         ("pr comment 5 --body see_https://github.com/example-org/y/issues/2", set()),
         ("repo view Other-Org/x", {"other-org/"}),
+        ("repo view --json name Other-Org/x", {"other-org/"}),
+        ("repo view --json name", set()),
+        (
+            "pr comment 5 -R example-org/x --body https://github.com/other-org/y/issues/2",
+            {"example-org/"},
+        ),
+        ("pr comment 5 --body=https://github.com/other-org/y/issues/2", set()),
+        (
+            'api graphql -f query={repository(owner:"Other-Org",name:"x"){id}}',
+            {"other-org/"},
+        ),
         ("repo view --web", set()),
         ("api graphql -f owner=Other-Org -f name=x -f query={x}", {"other-org/"}),
         ("search prs --owner other-org", {"other-org/"}),
