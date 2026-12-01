@@ -1537,6 +1537,10 @@ def test_without_tokens(broker):
         ("pr list", set()),
         ("pr view 1 -R Other-Org/x", {"other-org/"}),
         ("pr comment https://github.com/other-org/x/pull/1 --body hi", {"other-org/"}),
+        ("pr comment 5 --body see_https://github.com/example-org/y/issues/2", set()),
+        ("repo view Other-Org/x", {"other-org/"}),
+        ("repo view --web", set()),
+        ("api graphql -f owner=Other-Org -f name=x -f query={x}", {"other-org/"}),
         ("search prs --owner other-org", {"other-org/"}),
         (
             "pr list -R example-org/x --search repo:other-org/y",
@@ -1652,7 +1656,7 @@ def test_one_token_serves_every_request(broker, monkeypatch):
     [
         ("pr view 1 -R other-org/x", "t-other"),
         ("pr view 1 -R example-org/x", "t-default"),
-        ("issue view 1 -R upstream/project", "t-default"),
+        ("issue view 1 -R upstream/project", "t-other"),
         ("api graphql -f query={viewer{login}}", "t-other"),
     ],
 )
@@ -1767,3 +1771,71 @@ def test_main_needs_a_token_for_every_owner(monkeypatch, capsys, env, why):
         fresh.main()
     assert e.value.code == 1
     assert why in capsys.readouterr().err
+
+
+def test_a_link_in_a_body_is_not_a_target(monkeypatch):
+    fresh = two_owners(monkeypatch)
+    monkeypatch.setattr(
+        fresh.subprocess, "run", fake_git({"origin": "git@github.com:other-org/x.git"})
+    )
+    argv = [
+        "pr",
+        "comment",
+        "5",
+        "--body",
+        "see https://github.com/example-org/y/issues/2",
+    ]
+    assert fresh.request_token(argv, "/w") == ("t-other", None)
+
+
+def test_a_public_read_outside_a_checkout(monkeypatch):
+    fresh = two_owners(monkeypatch)
+    monkeypatch.setattr(fresh.subprocess, "run", fake_git({}))
+    assert fresh.request_token(
+        ["issue", "view", "1", "-R", "upstream/project"], "/"
+    ) == ("t-default", None)
+
+
+def test_no_owner_and_no_default_is_refused(monkeypatch):
+    fresh = two_owners(monkeypatch, default=None)
+    monkeypatch.setattr(fresh.subprocess, "run", fake_git({}))
+    token, why = fresh.request_token(
+        ["api", "graphql", "-f", "query={viewer{login}}"], "/"
+    )
+    assert token is None and "-R OWNER/REPO" in why
+
+
+def test_the_public_read_token_follows_the_owners_order(monkeypatch):
+    fresh = load_broker(monkeypatch, "example-org,other-org")
+    fresh.DEFAULT_TOKEN, fresh.OWNER_TOKENS = (
+        None,
+        {"other-org/": "t-other", "example-org/": "t-example"},
+    )
+    assert fresh.token_for("upstream/") == "t-example"
+
+
+def test_git_output_that_is_not_utf8(broker, monkeypatch):
+    seen = {}
+
+    def run(argv, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            "origin\tgit@github.com:other-org/x\N{REPLACEMENT CHARACTER}.git (fetch)\n",
+            "",
+        )
+
+    monkeypatch.setattr(broker.subprocess, "run", run)
+    assert broker.checkout_owner("/w") == "other-org/"
+    assert seen["errors"] == "replace"
+
+
+def test_a_token_refusal_is_logged_as_a_refusal_only(monkeypatch, capsys):
+    fresh = two_owners(monkeypatch)
+    request = {
+        "argv": ["search", "prs", "--owner", "example-org", "--owner", "other-org"]
+    }
+    serve_request(fresh, json.dumps(request).encode() + b"\n")
+    out = capsys.readouterr().out
+    assert "REFUSE" in out and "RUN" not in out

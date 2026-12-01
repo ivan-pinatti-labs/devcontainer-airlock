@@ -163,10 +163,11 @@ BASE_ENV = without_tokens(os.environ)
 def token_for(owner):
     """The token for `owner` (lower cased, with its trailing /). An owner
     outside the allowed ones is reached only by a public read, which any
-    fine grained token can make: the default, else the first owner's own."""
+    fine grained token can make: the default, else the own token of the
+    first owner in GH_BROKER_OWNERS that has one."""
     if owner in OWNER_TOKENS:
         return OWNER_TOKENS[owner]
-    return DEFAULT_TOKEN or next(iter(OWNER_TOKENS.values()), None)
+    return DEFAULT_TOKEN or next((OWNER_TOKENS[o] for o in OWNERS if o in OWNER_TOKENS), None)
 
 
 def gh(args, owner=None, token=None, **kwargs):
@@ -893,6 +894,9 @@ def refusal(argv, level="hardened"):
 # Which token serves a request, when owners have tokens of their own. A
 # wrong pick fails closed: another owner's token cannot write here, and
 # reads only what is public.
+# A URL given as an argument of its own (`gh pr view <url>`), not one
+# inside a body or a title.
+URL_ARG = re.compile(r"^(?:https?://)?(?:www\.)?github\.com/([^/\s]+)/\S*$", re.I)
 GITHUB_REMOTE = re.compile(
     r"^(?:(?:https?|ssh|git)://(?:[^@/]+@)?(?:ssh\.)?github\.com(?::[0-9]+)?/"
     r"|[^@/\s]+@(?:ssh\.)?github\.com:)([A-Za-z0-9-]+)/",
@@ -904,17 +908,21 @@ REMOTE_ORDER = ("upstream", "github", "origin")
 
 
 def named_owners(argv):
-    """The owners a command line names (-R, --owner, a URL, a search
-    qualifier, a `gh api` path), lower cased, each with its trailing /."""
-    found = [o for a in argv for o in URL.findall(a)]
+    """The owners a command line names (-R, --owner, a URL given as an
+    argument, a search qualifier, `gh repo`'s OWNER/REPO, a `gh api` path
+    or a GraphQL `owner` field), lower cased, each with its trailing /."""
+    found = [m.group(1) for a in argv if (m := URL_ARG.match(a))]
     found += [v.split("/", 1)[0] for v in flag_values(argv, REPO_FLAGS)]
     found += flag_values(argv, OWNER_FLAGS)
     found += [value.split("/", 1)[0] for _, value in qualifiers(argv)]
-    if argv[:1] == ["api"]:
-        parts = api_parts(argv)
-        segments = parts[1].split("?", 1)[0].split("/") if parts else []
+    if argv[:1] == ["repo"] and len(argv) > 2 and plain_repo(argv[2]):
+        found.append(argv[2].split("/", 1)[0])
+    parts = api_parts(argv) if argv[:1] == ["api"] else None
+    if parts:
+        segments = parts[1].split("?", 1)[0].split("/")
         if len(segments) > 1 and segments[0] in ("repos", "orgs", "users"):
             found.append(segments[1])
+        found += [f.split("=", 1)[1] for f in parts[2] if f.startswith("owner=")]
     return {o.lower() + "/" for o in found if o}
 
 
@@ -922,7 +930,8 @@ def git_lines(cwd, *args):
     """The output lines of a read only git command in `cwd`, or none."""
     try:
         p = subprocess.run(
-            ["git", "-C", cwd, *args], env=BASE_ENV, capture_output=True, text=True, timeout=10,
+            ["git", "-C", cwd, *args], env=BASE_ENV, capture_output=True, text=True,
+            errors="replace", timeout=10,
         )
     except (subprocess.TimeoutExpired, OSError):
         return []
@@ -958,11 +967,18 @@ def request_token(argv, cwd):
     if not OWNER_TOKENS:
         return DEFAULT_TOKEN, None
     named = named_owners(argv)
-    owners = {o for o in named if o in OWNERS} if named else {checkout_owner(cwd)} - {None}
+    # Owners outside the allowed ones are public reads; gh still works on
+    # the checkout's repository then, so its owner's token is the one.
+    owners = {o for o in named if o in OWNERS} or ({checkout_owner(cwd)} - {None})
     tokens = {token_for(o) for o in owners}
     if len(tokens) > 1:
         return None, "it names owners with different tokens; ask for one owner at a time"
-    return (tokens.pop() if tokens else token_for(None)), None
+    if tokens:
+        return tokens.pop(), None
+    if named or DEFAULT_TOKEN:
+        return token_for(None), None
+    return None, ("it names no owner and was not run in a checkout of one, and there is"
+                  " no default token; name the repository (-R OWNER/REPO)")
 
 
 def serve(conn, level):
@@ -981,6 +997,13 @@ def serve(conn, level):
             msg = f"gh-broker: refused: {why} (images/gh-broker/{files})\n"
             conn.sendall(json.dumps({"rc": 126, "out": "", "err": msg}).encode())
             return
+        cwd = req.get("cwd")
+        cwd = cwd if isinstance(cwd, str) and os.path.isdir(cwd) else "/"
+        token, why = request_token(argv, cwd)
+        if why is not None:
+            print("REFUSE", level, json.dumps(argv), why, flush=True)
+            conn.sendall(json.dumps({"rc": 126, "out": "", "err": f"gh-broker: refused: {why}\n"}).encode())
+            return
         print("RUN", level, json.dumps(argv), "in", req.get("cwd"), flush=True)
         if " ".join(argv[:2]) in POLICIES[level]["broker_commands"]:
             conn.sendall(json.dumps(wait_pr(*wait_args(argv))).encode())
@@ -993,13 +1016,6 @@ def serve(conn, level):
             if reply["rc"] == 126:
                 print("REFUSE", level, json.dumps(argv), reply["err"].strip(), flush=True)
             conn.sendall(json.dumps(reply).encode())
-            return
-        cwd = req.get("cwd")
-        cwd = cwd if isinstance(cwd, str) and os.path.isdir(cwd) else "/"
-        token, why = request_token(argv, cwd)
-        if why is not None:
-            print("REFUSE", level, json.dumps(argv), why, flush=True)
-            conn.sendall(json.dumps({"rc": 126, "out": "", "err": f"gh-broker: refused: {why}\n"}).encode())
             return
         try:
             p = gh(

@@ -38,4 +38,16 @@ check "naming a secret that exists" 1 err \
 WORKBENCH_GH_SECRETS="beta=gh-beta BETA=gh-acme" run "${wb}" restart-broker # pragma: allowlist secret
 check "one token an owner" 1 err "workbench: WORKBENCH_GH_SECRETS: beta is given two tokens"
 
+touch "${PODMAN_STATE}/secret/gh-devcontainer"
+WORKBENCH_GH_SECRETS="acme=gh-acme,beta=gh-beta" run "${wb}" restart-broker # pragma: allowlist secret
+check "pairs may be separated by commas" 0 calls "-e GH_BROKER_TOKENS=acme=GH_TOKEN_1,beta=GH_TOKEN_2 -v"
+WORKBENCH_GH_SECRETS="beta=gh=beta" run "${wb}" restart-broker                                          # pragma: allowlist secret
+check "a secret holds no =" 1 err "workbench: WORKBENCH_GH_SECRETS: 'beta=gh=beta' is not OWNER=SECRET" # pragma: allowlist secret
+
+# A wrong setting is caught before the running broker is removed.
+container gh-broker running
+WORKBENCH_GH_SECRETS="beta=gh-gone" run "${wb}" restart-broker # pragma: allowlist secret
+check "a restart with a wrong setting fails" 1 err "workbench: no podman secret gh-gone"
+refute "and leaves the running broker alone" "podman rm -f -t 5 gh-broker"
+
 finish
