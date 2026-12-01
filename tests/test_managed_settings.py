@@ -43,6 +43,20 @@ def test_session_start_notes_the_conversation():
     assert (REPO_ROOT / "images/workbench/bin/conversation-note").is_file()
 
 
+@pytest.mark.parametrize(
+    ("event", "action"), [("WorktreeCreate", "create"), ("WorktreeRemove", "remove")]
+)
+def test_claude_code_worktrees_go_through_the_hook(event, action):
+    """Claude Code's own worktrees run `git worktree add` in the clone the
+    agent is in, which a session mounts read only; the hook makes them in the
+    session's clone instead (docs/SESSIONS.md)."""
+    with open(SETTINGS, encoding="utf-8") as handle:
+        entries = json.load(handle)["hooks"][event]
+    commands = [hook["command"] for entry in entries for hook in entry["hooks"]]
+    assert commands == [f"/usr/local/libexec/workbench/worktree-hook {action}"]
+    assert (REPO_ROOT / "images/workbench/bin/worktree-hook").is_file()
+
+
 def test_permission_checks_cannot_be_bypassed():
     """No level runs with permission checks skipped, unattended included: it
     uses Claude Code's auto mode (docs/MODES.md)."""

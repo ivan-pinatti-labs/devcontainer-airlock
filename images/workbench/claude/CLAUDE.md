@@ -10,10 +10,11 @@ devcontainer-airlock has the full picture):
   `airlock-worktree <repo> [<branch>]` in a call of its own: it clones the
   repository into that folder, and you work in that clone. `git worktree
   add`, `git fetch` or a new branch in the main clone fail with "Read-only
-  file system", and so do Claude Code's own worktrees (the EnterWorktree
-  tool, and `isolation: "worktree"` on a subagent), since they run `git
-  worktree add` in the main clone. Use neither here; a subagent works in
-  the session's clone.
+  file system". Claude Code's own worktrees (the EnterWorktree tool, and
+  `isolation: "worktree"` on a subagent) do work: a managed hook makes
+  them inside the session's clone, under its `.claude/worktrees/`, and
+  runs `airlock-worktree` first when there is no clone yet. Start them
+  from inside a repository, not from the workspace's root.
 - Commands that run project code (language runtimes, package managers, test
   runners, pre-commit, scripts from the working tree) are rewritten by a
   managed hook to run in L2: a throwaway container with no network, no

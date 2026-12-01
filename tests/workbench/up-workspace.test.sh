@@ -115,9 +115,22 @@ assert "the workspace's own folder is made" test -d "${hist}/${slug}"
 check "and mounted, with no transcripts yet" 0 calls "-v ${hist}/${slug}:/home/dev/.claude/projects/${slug}:Z"
 check "a folder whose sessions all ran under the workspace" 0 calls \
   "-v ${hist}/${slug}-sub:/home/dev/.claude/projects/${slug}-sub:Z"
-refute "not one that ran elsewhere" "${slug}-other"
+refute "not one whose session started in a directory of another name" "${slug}-other"
+check "and says why" 0 err \
+  "workbench: WORKBENCH_HISTORY: not sharing ${hist}/${slug}-other: a session in it started in ${app}"
 refute "nor one with no transcripts that is not the workspace's" "${slug}-new"
 refute "nor anything else" "unrelated"
+assert "each mount point is made as the user, first" test -d "${HOME}/.local/share/workbench/claude/projects/${slug}-sub"
+# Where a session went after it started does not matter: its folder is
+# still the one it started in.
+mkdir -p "${hist}/${slug}-moved" "${hist}/${slug}-outside"
+printf '%s\n' "{\"cwd\":\"${app}/moved\"}" "{\"cwd\":\"/elsewhere\"}" >"${hist}/${slug}-moved/c.jsonl"
+echo "{\"cwd\":\"${app}/../outside\"}" >"${hist}/${slug}-outside/d.jsonl"
+up_in "${app}"
+check "a session that later left the workspace is still shared" 0 calls \
+  "-v ${hist}/${slug}-moved:/home/dev/.claude/projects/${slug}-moved:Z"
+refute "one that started outside it is not" "${slug}-outside:"
+check "and says so" 0 err "a session in it started in ${app}/../outside"
 WORKBENCH_AGENTS=codex up_in "${app}"
 refute "codex shares no history" "/home/dev/.claude/projects"
 unset WORKBENCH_HISTORY

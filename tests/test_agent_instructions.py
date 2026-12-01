@@ -35,7 +35,8 @@ def test_a_session_is_sent_to_airlock_worktree(text):
     assert "`git worktree add`" in body
 
 
-def test_claude_is_told_its_own_worktrees_fail_in_a_session():
+def test_claude_is_told_its_own_worktrees_go_through_the_hook():
     body = " ".join(claude_text().split())
     assert "EnterWorktree" in body
     assert '`isolation: "worktree"`' in body
+    assert "a managed hook makes them inside the session's clone" in body

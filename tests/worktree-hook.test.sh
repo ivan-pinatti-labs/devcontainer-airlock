@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+#
+# Tests for images/workbench/bin/worktree-hook, Claude Code's WorktreeCreate
+# and WorktreeRemove hooks in a workbench. git is a stub: the repository a
+# directory is in, its git directories and origin's default branch come from
+# the environment (TOP, COMMON, GIT_DIR_OF, NO_ORIGIN, NOT_GIT). A missing
+# COMMON stands for a read only clone, since the tests may run as root, for
+# whom every existing path is writable. airlock-worktree is a stub that makes
+# the session's clone, and jq one that reads the input with python3.
+# shellcheck source=tests/shell-test-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/shell-test-lib.sh"
+
+# The bodies expand when the stubs run, not here.
+# shellcheck disable=SC2016
+stub git '
+if [ "$1" = -C ]; then dir="$2"; shift 2; fi
+case "$*" in
+  "rev-parse --show-toplevel") [ -z "${NOT_GIT:-}" ] || exit 128; echo "${TOP}" ;;
+  "rev-parse --path-format=absolute --git-common-dir") echo "${COMMON}" ;;
+  "rev-parse --path-format=absolute --git-dir") [ -z "${NOT_GIT:-}" ] || exit 128; echo "${GIT_DIR_OF}" ;;
+  "rev-parse --git-path info/exclude") echo .git/info/exclude ;;
+  "symbolic-ref --quiet --short refs/remotes/origin/HEAD") [ -z "${NO_ORIGIN:-}" ] || exit 1; echo origin/main ;;
+esac'
+# shellcheck disable=SC2016
+stub airlock-worktree 'mkdir -p "$1/.claude/worktrees/${AIRLOCK_SESSION}/.git"'
+# shellcheck disable=SC2016
+stub jq 'exec python3 -c "
+import json, sys
+print(json.load(sys.stdin).get(sys.argv[1], \"\"))
+" "$4"'
+
+app="${__scratch}/app"
+mkdir -p "${app}/.git" "${__scratch}/writable"
+export TOP="${app}"
+unset AIRLOCK_SESSION
+
+# hook ACTION JSON: the hook run with that input.
+hook() {
+  : >"${STUB_LOG}"
+  __status=0
+  bash "${__repo}/images/workbench/bin/worktree-hook" "$1" <<<"$2" >"${__scratch}/out" 2>"${__scratch}/err" || __status=$?
+}
+
+hook "" "{}"
+check "it needs an action" 1 err "worktree-hook: usage: worktree-hook create|remove"
+
+hook create '{"name": "../x", "cwd": "'"${app}"'"}'
+check "a name cannot leave the worktrees folder" 1 err "worktree-hook: not a worktree name: '../x'"
+NOT_GIT=1 hook create '{"name": "fix", "cwd": "'"${__scratch}"'"}'
+check "the agent has to be in a repository" 1 err \
+  "worktree-hook: ${__scratch} is not in a git repository; cd into the repository first"
+
+# A writable clone: the worktree goes in place, as Claude Code makes it.
+export COMMON="${__scratch}/writable"
+hook create '{"name": "fix", "cwd": "'"${app}"'"}'
+check "a writable clone gets the worktree in place" 0 out "${app}/.claude/worktrees/fix"
+check "on Claude Code's branch, from origin's default branch" 0 calls \
+  "git -C ${app} worktree add -b worktree-fix ${app}/.claude/worktrees/fix origin/main"
+check "and the clone ignores the folder" 0 calls "git -C ${app} rev-parse --git-path info/exclude"
+assert "in its own exclude file" grep -qxF .claude/worktrees/ "${app}/.git/info/exclude"
+hook create '{"name": "fix2", "cwd": "'"${app}"'"}'
+assert "only once" test "$(grep -cxF .claude/worktrees/ "${app}/.git/info/exclude")" -eq 1
+NO_ORIGIN=1 hook create '{"name": "fix3", "cwd": "'"${app}"'"}'
+check "with no origin it starts from HEAD" 0 calls "worktree add -b worktree-fix3 ${app}/.claude/worktrees/fix3 HEAD"
+
+# A read only clone outside a session has nowhere to go.
+export COMMON="${__scratch}/read-only"
+hook create '{"name": "fix", "cwd": "'"${app}"'"}'
+check "a read only clone needs a session" 1 err "worktree-hook: ${app} is read only, and this is not a session"
+
+# In a session: the session's clone first, then the worktree in it.
+export AIRLOCK_SESSION=brave-otter
+session="${app}/.claude/worktrees/brave-otter"
+mkdir -p "${session}"
+hook create '{"name": "fix", "cwd": "'"${app}"'"}'
+check "a session makes its clone first" 0 calls "airlock-worktree ${app}"
+check "and the worktree in that clone" 0 out "${session}/.claude/worktrees/fix"
+check "on its own branch" 0 calls "git -C ${session} worktree add -b worktree-fix ${session}/.claude/worktrees/fix origin/main"
+hook create '{"name": "two", "cwd": "'"${app}"'"}'
+check "a second worktree reuses the clone" 0 out "${session}/.claude/worktrees/two"
+refute "without cloning again" "airlock-worktree"
+
+# remove
+hook remove '{"worktree_path": "'"${__scratch}/gone"'"}'
+check "a worktree already gone is removed" 0 calls ""
+wt="${session}/.claude/worktrees/fix"
+mkdir -p "${wt}"
+NOT_GIT=1 hook remove '{"worktree_path": "'"${wt}"'"}'
+check "a folder that is not a worktree is left" 1 err "worktree-hook: ${wt} is not a git worktree; left in place"
+export COMMON="${session}/.git" GIT_DIR_OF="${session}/.git"
+hook remove '{"worktree_path": "'"${session}"'"}'
+check "the session's clone is never removed" 1 err \
+  "worktree-hook: ${session} is a clone, not a linked worktree; left in place"
+export GIT_DIR_OF="${session}/.git/worktrees/fix"
+hook remove '{"worktree_path": "'"${wt}"'"}'
+check "a linked worktree is removed by its clone" 0 calls \
+  "git --git-dir=${session}/.git worktree remove --force ${wt}"
+
+finish

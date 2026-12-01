@@ -1,0 +1,87 @@
+#!/bin/bash
+# worktree-hook create|remove
+#
+# Claude Code's WorktreeCreate and WorktreeRemove hooks in the workbench.
+# They replace Claude Code's own `git worktree add`, which is what its
+# worktrees run (`claude --worktree`, the EnterWorktree tool, a subagent's
+# `isolation: "worktree"`). In a session the workspace's clones are read
+# only (docs/SESSIONS.md), so that fails in the main clone with "Read-only
+# file system". Here a worktree of a read only clone is made in the
+# session's own clone instead, which airlock-worktree makes first when the
+# session has none in that repository yet. A clone that is writable (the
+# session's own, or any clone outside a session) gets its worktree in place,
+# as Claude Code would make it.
+#
+# The input is the hook's JSON on stdin. create prints the worktree's path,
+# the last line of stdout, which is what Claude Code reads; everything else
+# goes to stderr. remove takes a worktree back out, and refuses any path that
+# is not a linked worktree, so a session's clone is never removed this way.
+#
+# Exit statuses: 0 done, 1 refused or failed (the message says which).
+set -euo pipefail
+
+die() {
+  echo "worktree-hook: $*" >&2
+  exit 1
+}
+
+input="$(cat)"
+field() { jq -r --arg k "$1" '.[$k] // empty' <<<"${input}"; }
+
+# The branch a new worktree starts from: origin's default branch, or HEAD in
+# a clone with no origin.
+base_of() {
+  git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || echo HEAD
+}
+
+# add CLONE NAME: worktree NAME of CLONE, under its .claude/worktrees, on a
+# branch worktree-NAME, the name Claude Code gives its own.
+add() {
+  local clone="$1" name="$2" dest exclude
+  dest="${clone}/.claude/worktrees/${name}"
+  # A repository that does not ignore the folder would show the worktree as
+  # an untracked file in the clone; the clone's own exclude file covers it.
+  exclude="$(git -C "${clone}" rev-parse --git-path info/exclude)"
+  [[ "${exclude}" == /* ]] || exclude="${clone}/${exclude}"
+  mkdir -p "$(dirname "${exclude}")"
+  grep -qxF '.claude/worktrees/' "${exclude}" 2>/dev/null || echo '.claude/worktrees/' >>"${exclude}"
+  git -C "${clone}" worktree add -b "worktree-${name}" "${dest}" "$(base_of "${clone}")" >&2
+  echo "${dest}"
+}
+
+create() {
+  local name cwd top common session
+  name="$(field name)"
+  cwd="$(field cwd)"
+  [[ "${name}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "not a worktree name: '${name}'"
+  top="$(git -C "${cwd:-.}" rev-parse --show-toplevel 2>/dev/null)" ||
+    die "${cwd:-.} is not in a git repository; cd into the repository first"
+  common="$(git -C "${top}" rev-parse --path-format=absolute --git-common-dir)"
+  if [[ -w "${common}" ]]; then
+    add "${top}" "${name}"
+    return
+  fi
+  [[ -n "${AIRLOCK_SESSION:-}" ]] || die "${top} is read only, and this is not a session"
+  session="${top}/.claude/worktrees/${AIRLOCK_SESSION}"
+  if [[ ! -e "${session}/.git" ]]; then
+    airlock-worktree "${top}" >&2
+  fi
+  add "${session}" "${name}"
+}
+
+remove() {
+  local path git_dir common
+  path="$(field worktree_path)"
+  [[ -n "${path}" && -d "${path}" ]] || return 0
+  git_dir="$(git -C "${path}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" ||
+    die "${path} is not a git worktree; left in place"
+  common="$(git -C "${path}" rev-parse --path-format=absolute --git-common-dir)"
+  [[ "${git_dir}" != "${common}" ]] || die "${path} is a clone, not a linked worktree; left in place"
+  git --git-dir="${common}" worktree remove --force "${path}" >&2
+}
+
+case "${1:-}" in
+create) create ;;
+remove) remove ;;
+*) die "usage: worktree-hook create|remove" ;;
+esac
