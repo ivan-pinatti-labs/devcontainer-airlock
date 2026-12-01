@@ -110,6 +110,12 @@ mkdir -p "${main2}/.claude/worktrees/brave-otter" "${main2}/.claude/worktrees/ho
 TOP="${main2}/.claude/worktrees/host-wt" COMMON="${main2}/.git" hook create '{"name": "lw", "cwd": "'"${main2}"'/.claude/worktrees/host-wt"}'
 check "from a linked worktree, the main clone's session folder is cloned" 0 calls "airlock-worktree ${main2}"
 check "and the worktree is made there" 0 out "${main2}/.claude/worktrees/brave-otter/.claude/worktrees/lw"
+# A session started from that linked worktree mounted its folder there, and
+# that one is used.
+mkdir -p "${main2}/.claude/worktrees/host-wt/.claude/worktrees/brave-otter"
+TOP="${main2}/.claude/worktrees/host-wt" COMMON="${main2}/.git" hook create '{"name": "own", "cwd": "'"${main2}"'/.claude/worktrees/host-wt"}'
+check "a session started from a linked worktree uses the folder it mounted there" 0 calls \
+  "airlock-worktree ${main2}/.claude/worktrees/host-wt"
 
 # remove
 hook remove '{"worktree_path": "'"${__scratch}/gone"'"}'

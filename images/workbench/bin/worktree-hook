@@ -88,12 +88,14 @@ create() {
     return
   fi
   [[ -n "${AIRLOCK_SESSION:-}" ]] || die "${top} is read only, and this is not a session"
-  # From inside a linked worktree of the main clone, the session's folder is
-  # still the main clone's.
-  if [[ "$(basename "${common}")" == .git ]]; then
-    top="$(dirname "${common}")"
-  fi
+  # The session's folder is the one it mounted: in this checkout when the
+  # session started from it, or, from inside a linked worktree of a main
+  # clone the session started from, the main clone's.
   session="${top}/.claude/worktrees/${AIRLOCK_SESSION}"
+  if [[ ! -d "${session}" && "$(basename "${common}")" == .git && -d "$(dirname "${common}")/.claude/worktrees/${AIRLOCK_SESSION}" ]]; then
+    top="$(dirname "${common}")"
+    session="${top}/.claude/worktrees/${AIRLOCK_SESSION}"
+  fi
   if [[ ! -e "${session}/.git" ]]; then
     airlock-worktree "${top}" >&2
   fi
