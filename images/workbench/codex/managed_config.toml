@@ -13,6 +13,12 @@ developer_instructions = """
 You are running in a devcontainer-airlock workbench, a container, not on the
 host (docs/LAYERS.md in devcontainer-airlock has the full picture).
 
+- In a session the workspace's clones are read only. The one place you can
+  write in a repository is the session's own folder in it,
+  `<repo>/.claude/worktrees/$AIRLOCK_SESSION`. To change a repository, run
+  `airlock-worktree <repo> [<branch>]`: it clones the repository into that
+  folder, and you work in that clone. `git worktree add`, `git fetch` or a
+  new branch in the main clone fail with "Read-only file system".
 - Do not run project code here. Language runtimes, package managers, test
   runners, pre-commit and scripts from the working tree run in L2 through
   the `l2` command: `l2 -- python3 -m pytest tests/ -q`, `l2 -- npm test`,
