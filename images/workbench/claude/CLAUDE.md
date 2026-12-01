@@ -4,6 +4,17 @@ You are running in a devcontainer-airlock workbench, a container, not on the
 host. What that means for the commands you run (docs/LAYERS.md in
 devcontainer-airlock has the full picture):
 
+- In a session the workspace's clones are read only. The one place you can
+  write in a repository is the session's own folder in it,
+  `<repo>/.claude/worktrees/$AIRLOCK_SESSION`. To change a repository, run
+  `airlock-worktree <repo> [<branch>]` in a call of its own: it clones the
+  repository into that folder, and you work in that clone. `git worktree
+  add`, `git fetch` or a new branch in the main clone fail with "Read-only
+  file system". Claude Code's own worktrees (the EnterWorktree tool, and
+  `isolation: "worktree"` on a subagent) do work: a managed hook makes
+  them inside the session's clone, under its `.claude/worktrees/`, and
+  runs `airlock-worktree` first when there is no clone yet. Start them
+  from inside a repository, not from the workspace's root.
 - Commands that run project code (language runtimes, package managers, test
   runners, pre-commit, scripts from the working tree) are rewritten by a
   managed hook to run in L2: a throwaway container with no network, no

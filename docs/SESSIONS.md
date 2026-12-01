@@ -82,6 +82,18 @@ Not `--reference` either: borrowed objects can be pruned from the main clone
 (after a force push and a `gc`), which would break the session's clone. A
 full clone costs 4 to 11 MB and 40 to 60 ms, measured above.
 
+Claude Code's own worktrees (`claude --worktree`, the EnterWorktree tool, a
+subagent's `isolation: "worktree"`) would run `git worktree add` in the
+main clone and fail. The workbench's managed `WorktreeCreate` and
+`WorktreeRemove` hooks (`worktree-hook`) take that over: in a read only
+clone they run `airlock-worktree` when the session has no clone of the
+repository yet, then add the worktree inside the session's clone, at
+`<clone>/.claude/worktrees/<session>/.claude/worktrees/<name>`, on a branch
+`worktree-<name>`. That clone's `.git` is the session's own, so nothing
+reaches the main clone. A writable clone gets the worktree in place, as
+Claude Code would make it. Removal takes out only a linked worktree, never
+the session's clone.
+
 The main clone's `git worktree list` does not show these clones; `make
 sessions` does. A repository marked worktree only (its main clone holds
 data) mounts its `.git` read only, to clone from, and never the clone

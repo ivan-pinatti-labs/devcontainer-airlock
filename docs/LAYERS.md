@@ -181,7 +181,15 @@ same, with `WORKBENCH_HISTORY` (say, `claude=~/.claude
 claude-personal=~/.claude-personal`): the host's history for the workspace
 path and the paths under it (transcripts and memory, nothing else) is
 mounted into the matching workbench, so `claude --resume` there lists the
-sessions started on the host, and the other way round.
+sessions started on the host, and the other way round. A history folder
+counts as the workspace's when every session in it started in the
+workspace or under it, in a directory whose name is the folder's (where a
+session went afterwards does not matter); one with no transcripts yet
+counts only when it is the workspace's own. `up` names a folder it leaves
+out because of where a session in it started, and that directory. The
+workbench's own `projects` folder and its mount points
+are made as the user before the start, so Claude Code can still create a
+folder of its own beside them.
 
 ### Sessions
 

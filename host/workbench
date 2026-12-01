@@ -315,8 +315,21 @@ all_under() {
   done
 }
 
+# The directory each transcript in the arguments started in: the first
+# "cwd" it records. Claude Code names a projects folder after that one, and
+# a session that later works elsewhere records those directories too.
+start_dirs() {
+  local f
+  for f in "$@"; do
+    [ -f "${f}" ] || continue
+    { grep -m 1 -o '"cwd":"[^"]*"' "${f}" || true; } | head -n 1 | sed 's/^"cwd":"//; s/"$//'
+  done
+}
+
+# history_mounts WORKSPACE AGENT [quiet]: the -v options, one per line. A
+# folder left out is reported on stderr, unless quiet.
 history_mounts() {
-  local ws="$1" agent="$2" pair host slug d cwd
+  local ws="$1" agent="$2" quiet="${3:-}" pair host slug d cwd p
   [ "$(agent_of "${agent}")" = claude ] || return 0
   for pair in ${WORKBENCH_HISTORY:-}; do
     [ "${pair%%=*}" = "${agent}" ] || continue
@@ -329,17 +342,25 @@ history_mounts() {
       [ -d "${d}" ] || continue
       # The name encodes a path ambiguously (/work/foo-bar and /work/foo/bar
       # both become -work-foo-bar, even the workspace's own), so a folder with
-      # transcripts is mounted only when every working directory they record
-      # is the workspace or under it. One with none yet is mounted only when
-      # it is the workspace's own, so its first session reaches the host.
-      # A folder with no transcripts yet makes grep fail; that is an answer
-      # (none recorded), not an error.
-      cwd="$({ grep -h -o '"cwd":"[^"]*"' "${d}"/*.jsonl 2>/dev/null || true; } | sed 's/^"cwd":"//; s/"$//' | sort -u)"
+      # transcripts is mounted only when every session in it started in the
+      # workspace or under it, in a directory whose name is the folder's.
+      # Where a session went after it started does not matter. One with no
+      # transcripts yet is mounted only when it is the workspace's own, so
+      # its first session reaches the host.
+      cwd="$(start_dirs "${d}"/*.jsonl | sort -u)"
       if [ -z "${cwd}" ]; then
         [ "$(basename "${d}")" = "${slug}" ] || continue
-      elif ! all_under "${ws}" <<<"${cwd}"; then
-        continue
+      else
+        while read -r p; do
+          if ! all_under "${ws}" <<<"${p}" || [ "$(printf '%s' "${p}" | tr -c 'A-Za-z0-9' -)" != "$(basename "${d}")" ]; then
+            [ -n "${quiet}" ] || echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: a session in it started in ${p}" >&2
+            continue 2
+          fi
+        done <<<"${cwd}"
       fi
+      # Made here as the user: a mount point podman makes is its root's, and
+      # Claude Code could then create no other folder in projects.
+      mkdir -p "${DATA}/${agent}/projects/$(basename "${d}")"
       printf '%s\n' -v "$(readlink -f "${d}"):/home/dev/.claude/projects/$(basename "${d}"):Z"
     done
   done
@@ -2453,21 +2474,21 @@ conversation_id_ok() {
 # agent folder's own projects for the workspace and the paths under it, or
 # a host history folder mounted over them (WORKBENCH_HISTORY). A project
 # folder's name encodes its path ambiguously, so, as for the history
-# mounts, the transcript's recorded working directories have to be the
+# mounts, the directory the transcript started in has to be the
 # workspace or under it.
 conversation_exists() {
   local slug d m cwd
   slug="$(printf '%s' "$1" | tr -c 'A-Za-z0-9' -)"
   for d in "${DATA}/$2/projects/${slug}" "${DATA}/$2/projects/${slug}"-*; do
     [ -f "${d}/$3.jsonl" ] || continue
-    cwd="$({ grep -h -o '"cwd":"[^"]*"' "${d}/$3.jsonl" || true; } | sed 's/^"cwd":"//; s/"$//' | sort -u)"
+    cwd="$(start_dirs "${d}/$3.jsonl")"
     [ -n "${cwd}" ] && all_under "$1" <<<"${cwd}" && return 0
   done
   while read -r m; do
     case "${m}" in
     *:/home/dev/.claude/projects/*) [ -e "${m%%:/home/dev/.claude/projects/*}/$3.jsonl" ] && return 0 ;;
     esac
-  done < <(history_mounts "$1" "$2")
+  done < <(history_mounts "$1" "$2" quiet)
   return 1
 }
 

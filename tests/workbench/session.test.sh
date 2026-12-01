@@ -150,16 +150,21 @@ printf '{"cwd":"/elsewhere"}\n' >"${HOME}/.local/share/workbench/claude/projects
 run "${wb}" session start claude --resume "${other}"
 check "even when its folder's name starts like this one's" 1 err "workbench: no conversation ${other} in the history of ${app}"
 mkdir -p "${HOME}/.local/share/workbench/claude/projects/${slug}"
-printf '{"cwd":"%s"}\n' "${app}" >"${HOME}/.local/share/workbench/claude/projects/${slug}/${other}.jsonl"
+# It started here and then went elsewhere: where it started is what counts.
+printf '{"cwd":"%s"}\n{"cwd":"/elsewhere"}\n' "${app}" >"${HOME}/.local/share/workbench/claude/projects/${slug}/${other}.jsonl"
 run "${wb}" session start claude --resume "${other}"
 r="$(session_name)"
-check "a new session resumes it" 0 calls "workbench-claude-s-${r} claude --resume ${other}"
+check "a new session resumes it, wherever it went after it started" 0 calls "workbench-claude-s-${r} claude --resume ${other}"
 assert "and keeps it as its own" grep -qx "claude_id=${other}" "${sessions}/${r}/session"
 mkdir -p "${HOME}/host-claude/projects/$(printf '%s' "${app}" | tr -c 'A-Za-z0-9' -)"
 printf '{"cwd":"%s"}\n' "${app}" >"${HOME}/host-claude/projects/$(printf '%s' "${app}" | tr -c 'A-Za-z0-9' -)/${missing}.jsonl"
+mkdir -p "${HOME}/host-claude/projects/${slug}-left-out"
+printf '{"cwd":"/elsewhere"}\n' >"${HOME}/host-claude/projects/${slug}-left-out/x.jsonl"
 export WORKBENCH_HISTORY="claude=${HOME}/host-claude"
 run "${wb}" session start claude --resume="${missing}"
 check "one in the host history it shares too" 0 calls "claude --resume ${missing}"
+assert "a left out folder is reported by the start alone, not the lookup too" \
+  test "$(grep -c "not sharing ${HOME}/host-claude/projects/${slug}-left-out" "${__scratch}/err")" -eq 1
 unset WORKBENCH_HISTORY
 
 # Levels (docs/MODES.md).
