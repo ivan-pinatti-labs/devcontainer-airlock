@@ -1381,7 +1381,7 @@ gh_dir() {
 # setting that is wrong. Run before a running broker is removed, so a typo
 # leaves it serving.
 broker_tokens() {
-  if [ -z "${GH_SECRETS}" ]; then
+  if [[ -z "${GH_SECRETS}" ]]; then
     podman secret exists "${GH_SECRET}" ||
       die "no podman secret ${GH_SECRET}; create it: podman secret create ${GH_SECRET} <file holding the token>"
   fi
@@ -1410,7 +1410,7 @@ broker_tokens() {
   done
   for pair in "${pairs[@]}"; do
     owner="${pair%%=*}" secret="${pair#*=}"
-    [ "${owner}" != "${pair}" ] && [ -n "${owner}" ] && [ -n "${secret}" ] && [[ "${secret}" != *=* ]] ||
+    [[ "${owner}" != "${pair}" && -n "${owner}" && -n "${secret}" ]] && [[ "${secret}" != *=* ]] ||
       die "WORKBENCH_GH_SECRETS: '${pair}' is not OWNER=SECRET"
     owner="${owner,,}"
     case ",${owners}," in
