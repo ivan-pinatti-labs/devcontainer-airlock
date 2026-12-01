@@ -18,7 +18,8 @@ case "$*" in
   "rev-parse --show-toplevel") [ -z "${NOT_GIT:-}" ] || exit 128; echo "${TOP}" ;;
   "rev-parse --path-format=absolute --git-common-dir") echo "${COMMON}" ;;
   "rev-parse --path-format=absolute --git-dir") [ -z "${NOT_GIT:-}" ] || exit 128; echo "${GIT_DIR_OF}" ;;
-  "rev-parse --git-path info/exclude") echo .git/info/exclude ;;
+  "rev-parse --git-path info/exclude") echo "${EXCLUDE:-.git/info/exclude}" ;;
+  "show-ref --verify --quiet refs/heads/"*) [ -n "${BRANCH_EXISTS:-}" ] ;;
   "symbolic-ref --quiet --short refs/remotes/origin/HEAD") [ -z "${NO_ORIGIN:-}" ] || exit 1; echo origin/main ;;
 esac'
 # shellcheck disable=SC2016
@@ -62,6 +63,16 @@ hook create '{"name": "fix2", "cwd": "'"${app}"'"}'
 assert "only once" test "$(grep -cxF .claude/worktrees/ "${app}/.git/info/exclude")" -eq 1
 NO_ORIGIN=1 hook create '{"name": "fix3", "cwd": "'"${app}"'"}'
 check "with no origin it starts from HEAD" 0 calls "worktree add -b worktree-fix3 ${app}/.claude/worktrees/fix3 HEAD"
+BRANCH_EXISTS=1 hook create '{"name": "fix", "cwd": "'"${app}"'"}'
+check "a branch left by an earlier worktree is checked out as it is" 0 calls \
+  "git -C ${app} worktree add ${app}/.claude/worktrees/fix worktree-fix"
+refute "never made again from the base" "worktree add -b"
+EXCLUDE="${__scratch}/elsewhere/exclude" hook create '{"name": "abs", "cwd": "'"${app}"'"}'
+assert "an absolute exclude path is used as it is" grep -qxF .claude/worktrees/ "${__scratch}/elsewhere/exclude"
+# From inside a linked worktree of a writable clone, the new one goes beside
+# it, in the clone that owns both, not inside it.
+TOP="${app}/.claude/worktrees/fix" COMMON="${app}/.git" hook create '{"name": "beside", "cwd": "'"${app}"'/.claude/worktrees/fix"}'
+check "a worktree made from another is its sibling" 0 out "${app}/.claude/worktrees/beside"
 
 # A read only clone outside a session has nowhere to go.
 export COMMON="${__scratch}/read-only"

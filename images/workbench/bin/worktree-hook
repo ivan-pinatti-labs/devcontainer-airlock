@@ -35,9 +35,10 @@ base_of() {
 }
 
 # add CLONE NAME: worktree NAME of CLONE, under its .claude/worktrees, on a
-# branch worktree-NAME, the name Claude Code gives its own.
+# branch worktree-NAME, the name Claude Code gives its own. A branch of that
+# name left by an earlier worktree is checked out as it is, never reset.
 add() {
-  local clone="$1" name="$2" dest exclude
+  local clone="$1" name="$2" dest exclude branch
   dest="${clone}/.claude/worktrees/${name}"
   # A repository that does not ignore the folder would show the worktree as
   # an untracked file in the clone; the clone's own exclude file covers it.
@@ -45,7 +46,12 @@ add() {
   [[ "${exclude}" == /* ]] || exclude="${clone}/${exclude}"
   mkdir -p "$(dirname "${exclude}")"
   grep -qxF '.claude/worktrees/' "${exclude}" 2>/dev/null || echo '.claude/worktrees/' >>"${exclude}"
-  git -C "${clone}" worktree add -b "worktree-${name}" "${dest}" "$(base_of "${clone}")" >&2
+  branch="worktree-${name}"
+  if git -C "${clone}" show-ref --verify --quiet "refs/heads/${branch}"; then
+    git -C "${clone}" worktree add "${dest}" "${branch}" >&2
+  else
+    git -C "${clone}" worktree add -b "${branch}" "${dest}" "$(base_of "${clone}")" >&2
+  fi
   echo "${dest}"
 }
 
@@ -58,11 +64,22 @@ create() {
     die "${cwd:-.} is not in a git repository; cd into the repository first"
   common="$(git -C "${top}" rev-parse --path-format=absolute --git-common-dir)"
   if [[ -w "${common}" ]]; then
+    # From inside a linked worktree, the new one goes beside it, in the
+    # clone that owns both: one nested in another would go with it when
+    # that one is removed.
+    if [[ "$(basename "${common}")" == .git ]]; then
+      top="$(dirname "${common}")"
+    fi
     add "${top}" "${name}"
     return
   fi
   [[ -n "${AIRLOCK_SESSION:-}" ]] || die "${top} is read only, and this is not a session"
   session="${top}/.claude/worktrees/${AIRLOCK_SESSION}"
+  # Two worktrees asked for at once (subagents, say) would both find no
+  # clone yet, and the second airlock-worktree would refuse the first one's.
+  # The lock lasts until this hook exits.
+  exec 9>"${TMPDIR:-/tmp}/worktree-hook-${AIRLOCK_SESSION}.lock"
+  flock 9
   if [[ ! -e "${session}/.git" ]]; then
     airlock-worktree "${top}" >&2
   fi
