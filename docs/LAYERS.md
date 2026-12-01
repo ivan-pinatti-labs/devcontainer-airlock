@@ -93,6 +93,29 @@ reaches GitHub only by `git push` over ssh, and `main` only through the
 merge queue. The
 key's public half is added to your GitHub account as an authentication key.
 
+A fine grained token reaches the repositories of one owner. To work for more
+than one, give each other owner a token of its own, made the same way for
+that owner, in a podman secret of its own, and name them in
+`WORKBENCH_GH_SECRETS` as space separated `OWNER=SECRET` pairs:
+
+```shell
+podman secret create gh-other-org /path/to/a/file/holding/its/token
+echo WORKBENCH_GH_OWNERS=my-org,other-org >> "${XDG_CONFIG_HOME:-$HOME/.config}/workbench/config"
+echo WORKBENCH_GH_SECRETS=other-org=gh-other-org >> "${XDG_CONFIG_HOME:-$HOME/.config}/workbench/config"
+host/workbench restart-broker
+```
+
+The owners without one keep using `WORKBENCH_GH_SECRET`, which is needed
+only while one is left. Each request then runs with one token, never more:
+the token of the owner it names (`-R`, a URL, `--owner`, a search qualifier,
+a `gh api` path), else of the repository gh picks in the folder it was run
+from (the remote `gh repo set-default` marked, else upstream, github or
+origin, as gh does). A request with no owner to tell gets the default token.
+One naming owners with different tokens is refused: ask for one owner at a
+time. A wrong guess fails closed, since another owner's token cannot write
+to the repository and reads only what is public. A running broker keeps the
+tokens it started with, so restart it after a change.
+
 Each day, from the repository you are working on:
 
 ```shell
