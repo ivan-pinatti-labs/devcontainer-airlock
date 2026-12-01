@@ -51,7 +51,11 @@ add() {
   exclude="$(git -C "${clone}" rev-parse --git-path info/exclude)"
   [[ "${exclude}" == /* ]] || exclude="${clone}/${exclude}"
   mkdir -p "$(dirname "${exclude}")"
-  grep -qxF '.claude/worktrees/' "${exclude}" 2>/dev/null || echo '.claude/worktrees/' >>"${exclude}"
+  if ! grep -qxF '.claude/worktrees/' "${exclude}" 2>/dev/null; then
+    # A last line with no newline would run into the new one.
+    if [[ -s "${exclude}" && -n "$(tail -c 1 "${exclude}")" ]]; then echo >>"${exclude}"; fi
+    echo '.claude/worktrees/' >>"${exclude}"
+  fi
   branch="worktree-${name}"
   if git -C "${clone}" show-ref --verify --quiet "refs/heads/${branch}"; then
     git -C "${clone}" worktree add "${dest}" "${branch}" >&2
@@ -106,13 +110,17 @@ create() {
 }
 
 remove() {
-  local path git_dir common
+  local path git_dir common nested
   path="$(field worktree_path)"
   [[ -n "${path}" && -d "${path}" ]] || return 0
   git_dir="$(git -C "${path}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" ||
     die "${path} is not a git worktree; left in place"
   common="$(git -C "${path}" rev-parse --path-format=absolute --git-common-dir)"
   [[ "${git_dir}" != "${common}" ]] || die "${path} is a clone, not a linked worktree; left in place"
+  # A worktree nested in this one (made from inside it, where the owning
+  # clone could not be written) would go with it, uncommitted work included.
+  nested="$(git --git-dir="${common}" worktree list --porcelain | sed -n 's/^worktree //p' | grep -F "${path}/" || true)"
+  [[ -z "${nested}" ]] || die "${path} holds the worktree ${nested%%$'\n'*}; remove that first; left in place"
   git --git-dir="${common}" worktree remove --force "${path}" >&2
 }
 

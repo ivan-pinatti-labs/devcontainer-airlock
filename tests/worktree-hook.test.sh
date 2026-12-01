@@ -20,6 +20,7 @@ case "$*" in
   "rev-parse --path-format=absolute --git-dir") [ -z "${NOT_GIT:-}" ] || exit 128; echo "${GIT_DIR_OF}" ;;
   "rev-parse --git-path info/exclude") echo "${EXCLUDE:-.git/info/exclude}" ;;
   "show-ref --verify --quiet refs/heads/"*) [ -n "${BRANCH_EXISTS:-}" ] ;;
+  *"worktree list --porcelain") printf "worktree %s\n" ${WORKTREES:-} ;;
   "symbolic-ref --quiet --short refs/remotes/origin/HEAD") [ -z "${NO_ORIGIN:-}" ] || exit 1; echo origin/main ;;
 esac'
 # shellcheck disable=SC2016
@@ -72,8 +73,11 @@ touch "${app}/.claude/worktrees/kept/.git"
 hook create '{"name": "kept", "cwd": "'"${app}"'"}'
 check "one still there is reopened as it is" 0 out "${app}/.claude/worktrees/kept"
 refute "without adding it again" "worktree add"
+mkdir -p "${__scratch}/elsewhere"
+printf 'no-newline' >"${__scratch}/elsewhere/exclude"
 EXCLUDE="${__scratch}/elsewhere/exclude" hook create '{"name": "abs", "cwd": "'"${app}"'"}'
 assert "an absolute exclude path is used as it is" grep -qxF .claude/worktrees/ "${__scratch}/elsewhere/exclude"
+assert "a last line with no newline is kept apart" grep -qx no-newline "${__scratch}/elsewhere/exclude"
 # From inside a linked worktree of a writable clone, the new one goes beside
 # it, in the clone that owns both, not inside it.
 TOP="${app}/.claude/worktrees/fix" COMMON="${app}/.git" hook create '{"name": "beside", "cwd": "'"${app}"'/.claude/worktrees/fix"}'
@@ -129,6 +133,10 @@ hook remove '{"worktree_path": "'"${session}"'"}'
 check "the session's clone is never removed" 1 err \
   "worktree-hook: ${session} is a clone, not a linked worktree; left in place"
 export GIT_DIR_OF="${session}/.git/worktrees/fix"
+WORKTREES="${session} ${wt} ${wt}/.claude/worktrees/inner" hook remove '{"worktree_path": "'"${wt}"'"}'
+check "one holding another worktree is left" 1 err \
+  "worktree-hook: ${wt} holds the worktree ${wt}/.claude/worktrees/inner; remove that first; left in place"
+refute "and nothing is removed" "worktree remove"
 hook remove '{"worktree_path": "'"${wt}"'"}'
 check "a linked worktree is removed by its clone" 0 calls \
   "git --git-dir=${session}/.git worktree remove --force ${wt}"
