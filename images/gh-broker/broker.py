@@ -900,6 +900,8 @@ URL_ARG = re.compile(r"^(?:https?://)?(?:www\.)?github\.com/([^/\s]+)/\S*$", re.
 TEXT_FLAGS = ("--body", "-b", "--title", "-t", "--notes", "-n", "--message", "-m", "--search", "-S")
 # An owner written into a GraphQL query: repository(owner: "x", ...).
 QUERY_OWNER = re.compile(r"\bowner\s*:\s*\\?\"([A-Za-z0-9-]+)\\?\"")
+# Or through a variable: repository(owner: $org, ...) with -f org=x.
+QUERY_OWNER_VAR = re.compile(r"\bowner\s*:\s*\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def free_text(argv):
@@ -926,20 +928,25 @@ def named_owners(argv):
     argument, a search qualifier, `gh repo`'s OWNER/REPO, a `gh api` path
     or a GraphQL `owner` field), lower cased, each with its trailing /."""
     text = free_text(argv)
-    found = [m.group(1) for i, a in enumerate(argv) if i not in text and (m := URL_ARG.match(a))]
-    found += [v.split("/", 1)[0] for v in flag_values(argv, REPO_FLAGS)]
-    found += flag_values(argv, OWNER_FLAGS)
+    # Free text is no selector, even when it reads like one (-Rx/y).
+    scan = ["" if i in text else a for i, a in enumerate(argv)]
+    found = [m.group(1) for a in scan if (m := URL_ARG.match(a))]
+    found += [v.split("/", 1)[0] for v in flag_values(scan, REPO_FLAGS)]
+    found += flag_values(scan, OWNER_FLAGS)
     found += [value.split("/", 1)[0] for _, value in qualifiers(argv)]
     if argv[:1] == ["repo"]:
-        found += [a.split("/", 1)[0] for i, a in enumerate(argv[2:], 2)
-                  if i not in text and not argv[i - 1].startswith("-") and plain_repo(a)][:1]
+        found += [a.split("/", 1)[0] for i, a in enumerate(scan[2:], 2)
+                  if plain_repo(a) and not (scan[i - 1].startswith("-") and "=" not in scan[i - 1])][:1]
     parts = api_parts(argv) if argv[:1] == ["api"] else None
     if parts:
         segments = parts[1].split("?", 1)[0].split("/")
         if len(segments) > 1 and segments[0] in ("repos", "orgs", "users"):
             found.append(segments[1])
         found += [f.split("=", 1)[1] for f in parts[2] if f.startswith("owner=")]
-        found += [o for f in parts[2] if f.startswith("query=") for o in QUERY_OWNER.findall(f)]
+        queries = [f for f in parts[2] if f.startswith("query=")]
+        found += [o for q in queries for o in QUERY_OWNER.findall(q)]
+        names = {v for q in queries for v in QUERY_OWNER_VAR.findall(q)} - {"owner"}
+        found += [f.split("=", 1)[1] for f in parts[2] if f.split("=", 1)[0] in names]
     return {o.lower() + "/" for o in found if o}
 
 

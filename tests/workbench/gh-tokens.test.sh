@@ -55,4 +55,10 @@ check "an owner name the broker would refuse fails here" 1 err \
   "workbench: WORKBENCH_GH_OWNERS: 'beta_org' is not a GitHub user or organization name"
 refute "before the running broker is removed" "podman rm -f -t 5 gh-broker"
 
+WORKBENCH_GH_OWNERS="ac me,beta" WORKBENCH_GH_SECRETS="beta=gh-beta" run "${wb}" restart-broker # pragma: allowlist secret
+check "a space inside an owner name is no name" 1 err \
+  "workbench: WORKBENCH_GH_OWNERS: 'ac me' is not a GitHub user or organization name"
+WORKBENCH_GH_OWNERS=" acme , beta" WORKBENCH_GH_SECRETS="beta=gh-beta" run "${wb}" restart-broker # pragma: allowlist secret
+check "spaces around one are fine" 0 out "workbench: gh broker restarted"
+
 finish

@@ -100,6 +100,9 @@ that owner, in a podman secret of its own. Add the owner to the
 read, so edit it rather than add another), and name the secret in
 `WORKBENCH_GH_SECRETS`, `OWNER=SECRET` pairs separated by spaces or commas:
 
+The broker image has to be one that reads them, so update the images first
+(`make workbench-pull` or `make workbench-build`).
+
 ```shell
 podman secret create gh-other-org /path/to/a/file/holding/its/token
 # in ~/.config/workbench/config:

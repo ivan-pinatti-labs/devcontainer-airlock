@@ -1397,10 +1397,16 @@ broker_tokens() {
   # Compared as the broker reads them: without spaces, in lower case, and
   # held to the names it takes, so a broker that would refuse to start is
   # caught here, before a running one is removed.
-  owners="${GH_OWNERS// /}" owners="${owners,,}"
-  for owner in ${owners//,/ }; do
+  local -a names
+  IFS=, read -r -a names <<<"${GH_OWNERS,,}"
+  owners=""
+  for owner in "${names[@]}"; do
+    # Spaces around a name, as the broker strips them; none inside it.
+    owner="${owner#"${owner%%[! ]*}"}" owner="${owner%"${owner##*[! ]}"}"
+    [ -n "${owner}" ] || continue
     [[ "${owner}" =~ ^[a-z0-9][a-z0-9-]{0,38}$ ]] ||
       die "WORKBENCH_GH_OWNERS: '${owner}' is not a GitHub user or organization name"
+    owners="${owners:+${owners},}${owner}"
   done
   for pair in "${pairs[@]}"; do
     owner="${pair%%=*}" secret="${pair#*=}"

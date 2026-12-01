@@ -7,7 +7,7 @@ reads the copy in the tree instead. Nothing here starts gh or listens on a
 real socket path outside the test's own directory.
 """
 
-# cspell:words Rsomeone socketpair Srepo
+# cspell:words Rexample Rsomeone socketpair Srepo
 from __future__ import annotations
 
 import builtins
@@ -1541,6 +1541,15 @@ def test_without_tokens(broker):
         ("repo view Other-Org/x", {"other-org/"}),
         ("repo view --json name Other-Org/x", {"other-org/"}),
         ("repo view --json name", set()),
+        ("repo view --json=name Other-Org/x", {"other-org/"}),
+        (
+            "pr review 7 -R other-org/p --approve --body -Rexample-org/tools",
+            {"other-org/"},
+        ),
+        (
+            'api graphql -f org=Other-Org -f query=query($org:String!){repository(owner:$org,name:"x"){id}}',
+            {"other-org/"},
+        ),
         (
             "pr comment 5 -R example-org/x --body https://github.com/other-org/y/issues/2",
             {"example-org/"},
