@@ -112,7 +112,14 @@ echo "{\"cwd\":\"${app}/sub\"}" >"${hist}/${slug}-sub/a.jsonl"
 # Named like a folder under the workspace, but its session started in the
 # sibling /…/app-other (here ${app}/../other, normalized first).
 printf '%s\n' "{\"cwd\":\"${app}/../other\"}" "{\"cwd\":\"${app}\"}" >"${hist}/${slug}-other/b.jsonl"
+# A folder whose name is not the one its session's start directory gives,
+# but whose session started under the workspace: shared. Claude Code names
+# folders per character and shortens long ones, so no name is computed here.
+mkdir -p "${hist}/${slug}-renamed"
+echo "{\"cwd\":\"${app}/sub\"}" >"${hist}/${slug}-renamed/f.jsonl"
 up_in "${app}"
+check "a folder named unlike its start directory is shared when that is in the workspace" 0 calls \
+  "-v ${hist}/${slug}-renamed:/home/dev/.claude/projects/${slug}-renamed:Z"
 assert "the workspace's own folder is made" test -d "${hist}/${slug}"
 check "and mounted, with no transcripts yet" 0 calls "-v ${hist}/${slug}:/home/dev/.claude/projects/${slug}:Z"
 check "a folder whose sessions all ran under the workspace" 0 calls \

@@ -90,6 +90,19 @@ mkdir -p "${owner}/.git" "${owner}/linked"
 touch "${owner}/.claude"
 TOP="${owner}/linked" COMMON="${owner}/.git" hook create '{"name": "inside", "cwd": "'"${owner}"'/linked"}'
 check "with the main checkout not mounted, it stays in the linked one" 0 out "${owner}/linked/.claude/worktrees/inside"
+# The owning checkout's folder exists but cannot be written (podman's root
+# owns the folders above a mounted worktree). Mode bits only stop a user
+# without CAP_DAC_OVERRIDE, which is how make coverage runs the tests.
+owner2="${__scratch}/owner2"
+mkdir -p "${owner2}/.git" "${owner2}/linked" "${owner2}/.claude/worktrees"
+chmod a-w "${owner2}/.claude/worktrees"
+if [[ -w "${owner2}/.claude/worktrees" ]]; then
+  echo "skip a folder that cannot be written: this user writes anywhere (root with CAP_DAC_OVERRIDE)"
+else
+  TOP="${owner2}/linked" COMMON="${owner2}/.git" hook create '{"name": "ro", "cwd": "'"${owner2}"'/linked"}'
+  check "an owning folder that cannot be written is not used" 0 out "${owner2}/linked/.claude/worktrees/ro"
+fi
+chmod u+w "${owner2}/.claude/worktrees"
 
 # A read only clone outside a session has nowhere to go.
 export COMMON="${__scratch}/read-only"
@@ -133,6 +146,9 @@ hook remove '{"worktree_path": "'"${session}"'"}'
 check "the session's clone is never removed" 1 err \
   "worktree-hook: ${session} is a clone, not a linked worktree; left in place"
 export GIT_DIR_OF="${session}/.git/worktrees/fix"
+WORKTREES="${session} /archive${wt}/x ${wt}" hook remove '{"worktree_path": "'"${wt}"'"}'
+check "a worktree elsewhere whose path merely contains this one's is no reason to keep it" 0 calls \
+  "git --git-dir=${session}/.git worktree remove --force ${wt}"
 WORKTREES="${session} ${wt} ${wt}/.claude/worktrees/inner" hook remove '{"worktree_path": "'"${wt}"'"}'
 check "one holding another worktree is left" 1 err \
   "worktree-hook: ${wt} holds the worktree ${wt}/.claude/worktrees/inner; remove that first; left in place"

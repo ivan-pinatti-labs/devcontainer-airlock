@@ -110,17 +110,24 @@ create() {
 }
 
 remove() {
-  local path git_dir common nested
+  local path git_dir common wt
   path="$(field worktree_path)"
   [[ -n "${path}" && -d "${path}" ]] || return 0
   git_dir="$(git -C "${path}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" ||
     die "${path} is not a git worktree; left in place"
   common="$(git -C "${path}" rev-parse --path-format=absolute --git-common-dir)"
   [[ "${git_dir}" != "${common}" ]] || die "${path} is a clone, not a linked worktree; left in place"
+  # The same lock as create, so no worktree appears inside this one between
+  # the check below and the removal.
+  exec 9>"${TMPDIR:-/tmp}/worktree-hook.lock"
+  flock 9
   # A worktree nested in this one (made from inside it, where the owning
   # clone could not be written) would go with it, uncommitted work included.
-  nested="$(git --git-dir="${common}" worktree list --porcelain | sed -n 's/^worktree //p' | grep -F "${path}/" || true)"
-  [[ -z "${nested}" ]] || die "${path} holds the worktree ${nested%%$'\n'*}; remove that first; left in place"
+  while read -r wt; do
+    case "${wt}" in
+    "${path}"/*) die "${path} holds the worktree ${wt}; remove that first; left in place" ;;
+    esac
+  done < <(git --git-dir="${common}" worktree list --porcelain | sed -n 's/^worktree //p')
   git --git-dir="${common}" worktree remove --force "${path}" >&2
 }
 
