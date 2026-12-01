@@ -81,7 +81,10 @@ create() {
     # that one is removed. A workbench given one linked worktree mounts it
     # and the shared git directory but not the main checkout; there the
     # new one has to stay inside this one, the only place it can be.
-    if [[ "$(basename "${common}")" == .git ]] && mkdir -p "$(dirname "${common}")/.claude/worktrees" 2>/dev/null; then
+    # The folders above a mounted worktree exist but are podman's root's, so
+    # being able to make the folder is not enough: it has to be writable.
+    if [[ "$(basename "${common}")" == .git ]] && mkdir -p "$(dirname "${common}")/.claude/worktrees" 2>/dev/null &&
+      [[ -w "$(dirname "${common}")/.claude/worktrees" ]]; then
       top="$(dirname "${common}")"
     fi
     add "${top}" "${name}"
