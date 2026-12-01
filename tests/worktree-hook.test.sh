@@ -67,12 +67,25 @@ BRANCH_EXISTS=1 hook create '{"name": "fix", "cwd": "'"${app}"'"}'
 check "a branch left by an earlier worktree is checked out as it is" 0 calls \
   "git -C ${app} worktree add ${app}/.claude/worktrees/fix worktree-fix"
 refute "never made again from the base" "worktree add -b"
+mkdir -p "${app}/.claude/worktrees/kept"
+touch "${app}/.claude/worktrees/kept/.git"
+hook create '{"name": "kept", "cwd": "'"${app}"'"}'
+check "one still there is reopened as it is" 0 out "${app}/.claude/worktrees/kept"
+refute "without adding it again" "worktree add"
 EXCLUDE="${__scratch}/elsewhere/exclude" hook create '{"name": "abs", "cwd": "'"${app}"'"}'
 assert "an absolute exclude path is used as it is" grep -qxF .claude/worktrees/ "${__scratch}/elsewhere/exclude"
 # From inside a linked worktree of a writable clone, the new one goes beside
 # it, in the clone that owns both, not inside it.
 TOP="${app}/.claude/worktrees/fix" COMMON="${app}/.git" hook create '{"name": "beside", "cwd": "'"${app}"'/.claude/worktrees/fix"}'
 check "a worktree made from another is its sibling" 0 out "${app}/.claude/worktrees/beside"
+# A workbench given only a linked worktree: the main checkout is not there
+# to write in (a file in the way stands for it, since the tests may run as
+# root), so the new worktree stays inside the one the agent is in.
+owner="${__scratch}/owner"
+mkdir -p "${owner}/.git" "${owner}/linked"
+touch "${owner}/.claude"
+TOP="${owner}/linked" COMMON="${owner}/.git" hook create '{"name": "inside", "cwd": "'"${owner}"'/linked"}'
+check "with the main checkout not mounted, it stays in the linked one" 0 out "${owner}/linked/.claude/worktrees/inside"
 
 # A read only clone outside a session has nowhere to go.
 export COMMON="${__scratch}/read-only"
@@ -90,6 +103,13 @@ check "on its own branch" 0 calls "git -C ${session} worktree add -b worktree-fi
 hook create '{"name": "two", "cwd": "'"${app}"'"}'
 check "a second worktree reuses the clone" 0 out "${session}/.claude/worktrees/two"
 refute "without cloning again" "airlock-worktree"
+# From inside a linked worktree of the read only main clone, the session's
+# folder is still the main clone's.
+main2="${__scratch}/main2"
+mkdir -p "${main2}/.claude/worktrees/brave-otter" "${main2}/.claude/worktrees/host-wt"
+TOP="${main2}/.claude/worktrees/host-wt" COMMON="${main2}/.git" hook create '{"name": "lw", "cwd": "'"${main2}"'/.claude/worktrees/host-wt"}'
+check "from a linked worktree, the main clone's session folder is cloned" 0 calls "airlock-worktree ${main2}"
+check "and the worktree is made there" 0 out "${main2}/.claude/worktrees/brave-otter/.claude/worktrees/lw"
 
 # remove
 hook remove '{"worktree_path": "'"${__scratch}/gone"'"}'

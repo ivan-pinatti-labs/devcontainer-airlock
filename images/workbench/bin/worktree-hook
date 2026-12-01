@@ -40,6 +40,12 @@ base_of() {
 add() {
   local clone="$1" name="$2" dest exclude branch
   dest="${clone}/.claude/worktrees/${name}"
+  # Asked for again by name (`claude --worktree NAME` reopens one), a
+  # worktree that is still there is the answer as it is.
+  if [[ -e "${dest}/.git" ]]; then
+    echo "${dest}"
+    return
+  fi
   # A repository that does not ignore the folder would show the worktree as
   # an untracked file in the clone; the clone's own exclude file covers it.
   exclude="$(git -C "${clone}" rev-parse --git-path info/exclude)"
@@ -63,23 +69,31 @@ create() {
   top="$(git -C "${cwd:-.}" rev-parse --show-toplevel 2>/dev/null)" ||
     die "${cwd:-.} is not in a git repository; cd into the repository first"
   common="$(git -C "${top}" rev-parse --path-format=absolute --git-common-dir)"
+  # One create at a time in this workbench: parallel subagents would race on
+  # the exclude file, and in a session both would find no clone yet, and the
+  # second airlock-worktree would refuse the first one's. The lock lasts
+  # until this hook exits.
+  exec 9>"${TMPDIR:-/tmp}/worktree-hook.lock"
+  flock 9
   if [[ -w "${common}" ]]; then
     # From inside a linked worktree, the new one goes beside it, in the
     # clone that owns both: one nested in another would go with it when
-    # that one is removed.
-    if [[ "$(basename "${common}")" == .git ]]; then
+    # that one is removed. A workbench given one linked worktree mounts it
+    # and the shared git directory but not the main checkout; there the
+    # new one has to stay inside this one, the only place it can be.
+    if [[ "$(basename "${common}")" == .git ]] && mkdir -p "$(dirname "${common}")/.claude/worktrees" 2>/dev/null; then
       top="$(dirname "${common}")"
     fi
     add "${top}" "${name}"
     return
   fi
   [[ -n "${AIRLOCK_SESSION:-}" ]] || die "${top} is read only, and this is not a session"
+  # From inside a linked worktree of the main clone, the session's folder is
+  # still the main clone's.
+  if [[ "$(basename "${common}")" == .git ]]; then
+    top="$(dirname "${common}")"
+  fi
   session="${top}/.claude/worktrees/${AIRLOCK_SESSION}"
-  # Two worktrees asked for at once (subagents, say) would both find no
-  # clone yet, and the second airlock-worktree would refuse the first one's.
-  # The lock lasts until this hook exits.
-  exec 9>"${TMPDIR:-/tmp}/worktree-hook-${AIRLOCK_SESSION}.lock"
-  flock 9
   if [[ ! -e "${session}/.git" ]]; then
     airlock-worktree "${top}" >&2
   fi
