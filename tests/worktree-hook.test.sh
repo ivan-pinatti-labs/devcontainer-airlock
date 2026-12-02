@@ -25,6 +25,9 @@ case "$*" in
     [ -z "${NESTED:-}" ] || printf "worktree %s\0\0" "${NESTED}" ;;
   "symbolic-ref --quiet --short refs/remotes/origin/HEAD") [ -z "${NO_ORIGIN:-}" ] || exit 1; echo origin/main ;;
 esac'
+# flock logs its call, so a test can wait until the hook is at the lock.
+real_flock="$(command -v flock)"
+stub flock "exec ${real_flock} \"\$@\""
 # shellcheck disable=SC2016
 stub airlock-worktree 'mkdir -p "$1/.claude/worktrees/${AIRLOCK_SESSION}/.git"'
 # shellcheck disable=SC2016
@@ -37,6 +40,16 @@ app="${__scratch}/app"
 mkdir -p "${app}/.git" "${__scratch}/writable"
 export TOP="${app}"
 unset AIRLOCK_SESSION
+
+# at_lock: wait, up to ten seconds, until a hook started in the background
+# has asked for the lock.
+at_lock() {
+  local i
+  for ((i = 0; i < 100; i++)); do
+    grep --quiet --fixed-strings "flock 9" "${STUB_LOG}" && return
+    sleep 0.1
+  done
+}
 
 # hook ACTION JSON: the hook run with that input.
 hook() {
@@ -74,9 +87,10 @@ refute "never made again from the base" "worktree add -b"
 # create must not hold the test's own lock descriptor.
 exec 8>"${__scratch}/worktree-hook.lock"
 flock 8
+: >"${STUB_LOG}"
 TMPDIR="${__scratch}" hook create '{"name": "queued", "cwd": "'"${app}"'"}' 8>&- &
 creator=$!
-sleep 1
+at_lock
 refute "a create waits while another hook holds the lock" "worktree add"
 exec 8>&-
 __status=0
@@ -177,9 +191,10 @@ refute "and that one is not removed either" "worktree remove"
 exec 8>"${__scratch}/worktree-hook.lock"
 flock 8
 # 8>&-: the removal must not hold the test's own lock descriptor.
+: >"${STUB_LOG}"
 TMPDIR="${__scratch}" hook remove '{"worktree_path": "'"${wt}"'"}' 8>&- &
 remover=$!
-sleep 1
+at_lock
 refute "a removal waits while another hook holds the lock" "worktree remove"
 exec 8>&-
 __status=0
