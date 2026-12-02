@@ -343,8 +343,8 @@ history_mounts() {
       # The name encodes a path ambiguously (/work/foo-bar and /work/foo/bar
       # both become -work-foo-bar, even the workspace's own), so a folder with
       # transcripts is mounted only when every session in it started in the
-      # workspace or under it, in a directory whose name is the folder's.
-      # Where a session went after it started does not matter. One with no
+      # workspace or under it. Where a session went after it started does
+      # not matter: the folder is named after where it started. One with no
       # transcripts yet is mounted only when it is the workspace's own, so
       # its first session reaches the host.
       cwd="$(start_dirs "${d}"/*.jsonl | sort -u)"
@@ -352,15 +352,16 @@ history_mounts() {
         [ "$(basename "${d}")" = "${slug}" ] || continue
       else
         while read -r p; do
-          if ! all_under "${ws}" <<<"${p}" || [ "$(printf '%s' "${p}" | tr -c 'A-Za-z0-9' -)" != "$(basename "${d}")" ]; then
+          if ! all_under "${ws}" <<<"${p}"; then
             [ -n "${quiet}" ] || echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: a session in it started in ${p}" >&2
             continue 2
           fi
         done <<<"${cwd}"
       fi
-      # Made here as the user: a mount point podman makes is its root's, and
-      # Claude Code could then create no other folder in projects.
-      mkdir -p "${DATA}/${agent}/projects/$(basename "${d}")"
+      # Made here as the user, before a start (not for a quiet lookup): a
+      # mount point podman makes is its root's, and Claude Code could then
+      # create no other folder in projects.
+      [ -n "${quiet}" ] || mkdir -p "${DATA}/${agent}/projects/$(basename "${d}")"
       printf '%s\n' -v "$(readlink -f "${d}"):/home/dev/.claude/projects/$(basename "${d}"):Z"
     done
   done
