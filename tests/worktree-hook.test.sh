@@ -70,6 +70,19 @@ BRANCH_EXISTS=1 hook create '{"name": "fix", "cwd": "'"${app}"'"}'
 check "a branch left by an earlier worktree is checked out as it is" 0 calls \
   "git -C ${app} worktree add ${app}/.claude/worktrees/fix worktree-fix"
 refute "never made again from the base" "worktree add -b"
+# While another hook holds the lock, a create waits for it. 8>&-: the
+# create must not hold the test's own lock descriptor.
+exec 8>"${__scratch}/worktree-hook.lock"
+flock 8
+TMPDIR="${__scratch}" hook create '{"name": "queued", "cwd": "'"${app}"'"}' 8>&- &
+creator=$!
+sleep 1
+refute "a create waits while another hook holds the lock" "worktree add"
+exec 8>&-
+__status=0
+wait "${creator}" || __status=$?
+check "and goes ahead once it is released" 0 calls \
+  "git -C ${app} worktree add -b worktree-queued ${app}/.claude/worktrees/queued origin/main"
 mkdir -p "${app}/.claude/worktrees/kept"
 touch "${app}/.claude/worktrees/kept/.git"
 hook create '{"name": "kept", "cwd": "'"${app}"'"}'
