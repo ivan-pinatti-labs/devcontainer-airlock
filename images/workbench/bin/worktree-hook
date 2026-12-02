@@ -123,11 +123,12 @@ remove() {
   flock 9
   # A worktree nested in this one (made from inside it, where the owning
   # clone could not be written) would go with it, uncommitted work included.
-  while read -r wt; do
+  # NUL-separated records, since a path may hold a newline.
+  while IFS= read -r -d '' wt; do
     case "${wt}" in
-    "${path}"/*) die "${path} holds the worktree ${wt}; remove that first; left in place" ;;
+    "worktree ${path}"/*) die "${path} holds the worktree ${wt#worktree }; remove that first; left in place" ;;
     esac
-  done < <(git --git-dir="${common}" worktree list --porcelain | sed -n 's/^worktree //p')
+  done < <(git --git-dir="${common}" worktree list --porcelain -z)
   git --git-dir="${common}" worktree remove --force "${path}" >&2
 }
 

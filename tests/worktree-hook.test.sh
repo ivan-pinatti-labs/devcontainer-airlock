@@ -20,7 +20,9 @@ case "$*" in
   "rev-parse --path-format=absolute --git-dir") [ -z "${NOT_GIT:-}" ] || exit 128; echo "${GIT_DIR_OF}" ;;
   "rev-parse --git-path info/exclude") echo "${EXCLUDE:-.git/info/exclude}" ;;
   "show-ref --verify --quiet refs/heads/"*) [ -n "${BRANCH_EXISTS:-}" ] ;;
-  *"worktree list --porcelain") printf "worktree %s\n" ${WORKTREES:-} ;;
+  *"worktree list --porcelain -z")
+    printf "worktree %s\0\0" ${WORKTREES:-}
+    [ -z "${NESTED:-}" ] || printf "worktree %s\0\0" "${NESTED}" ;;
   "symbolic-ref --quiet --short refs/remotes/origin/HEAD") [ -z "${NO_ORIGIN:-}" ] || exit 1; echo origin/main ;;
 esac'
 # shellcheck disable=SC2016
@@ -153,6 +155,24 @@ WORKTREES="${session} ${wt} ${wt}/.claude/worktrees/inner" hook remove '{"worktr
 check "one holding another worktree is left" 1 err \
   "worktree-hook: ${wt} holds the worktree ${wt}/.claude/worktrees/inner; remove that first; left in place"
 refute "and nothing is removed" "worktree remove"
+nl="${session}/.claude/worktrees/new"$'\n'"line"
+mkdir -p "${nl}"
+NESTED="${nl}/inner" hook remove '{"worktree_path": "'"${nl//$'\n'/\\n}"'"}'
+check "a nested worktree is found when the path holds a newline" 1 err "/inner; remove that first; left in place"
+refute "and that one is not removed either" "worktree remove"
+# While a create holds the lock, a removal waits for it.
+exec 8>"${__scratch}/worktree-hook.lock"
+flock 8
+# 8>&-: the removal must not hold the test's own lock descriptor.
+TMPDIR="${__scratch}" hook remove '{"worktree_path": "'"${wt}"'"}' 8>&- &
+remover=$!
+sleep 1
+refute "a removal waits while another hook holds the lock" "worktree remove"
+exec 8>&-
+__status=0
+wait "${remover}" || __status=$?
+check "and goes ahead once it is released" 0 calls \
+  "git --git-dir=${session}/.git worktree remove --force ${wt}"
 hook remove '{"worktree_path": "'"${wt}"'"}'
 check "a linked worktree is removed by its clone" 0 calls \
   "git --git-dir=${session}/.git worktree remove --force ${wt}"
