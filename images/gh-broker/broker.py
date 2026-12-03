@@ -130,7 +130,7 @@ QUALIFIER = re.compile(r"(?:^|[\s(])-?(repo|org|user|owner):([^\s()]+)", re.I)
 
 def flag_values(argv, flags):
     """Every value given to one of these flags, as `--flag v`, `--flag=v` or,
-    for a short flag, `-Rv`, split at commas."""
+    for a short flag, `-Rv` or `-R=v`, split at commas."""
     values = []
     for i, a in enumerate(argv):
         if a in flags:
@@ -140,7 +140,9 @@ def flag_values(argv, flags):
             if f.startswith("--") and a.startswith(f + "="):
                 values.append(a.split("=", 1)[1])
             elif not f.startswith("--") and a.startswith(f) and len(a) > len(f):
-                values.append(a[len(f):])
+                # pflag reads `-S=v` as `-S v`, dropping one `=`.
+                value = a[len(f):]
+                values.append(value[1:] if value.startswith("=") else value)
     return [v.strip() for value in values for v in value.split(",")]
 
 

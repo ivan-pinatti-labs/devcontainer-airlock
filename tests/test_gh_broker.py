@@ -253,6 +253,11 @@ CASES = [
     (False, "issue list -wS repo:someone-else/x"),
     (True, "pr create -t t -d -F -"),
     (True, "pr list -R example-org/x -Srepo:example-org/x"),
+    # pflag reads `-S=v` as `-S v`, so the value is held without its `=`.
+    (False, "issue list -R example-org/x -S=repo:someone-else/y"),
+    (False, "issue list -R upstream/project -S=repo:upstream/hidden"),
+    (False, "pr list -R=someone-else/x"),
+    (True, "pr list -R=example-org/x -S=repo:example-org/x"),
     # A gh api flag's value is its own, not the endpoint gh is asked for.
     (False, "api -q repos/example-org/x repos/someone-else/x"),
     (False, "api --jq repos/example-org/x repos/someone-else/x"),

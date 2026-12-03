@@ -67,6 +67,7 @@ cases = [
   (False, "api -iXDELETE repos/example-org/x"), (False, "api -iFbody=@/proc/self/environ repos/example-org/x/issues"),
   (False, "pr create -t t -dF /proc/self/environ"), (False, "pr list -dR someone-else/x"),
   (True,  "pr create -t t -d -F -"),
+  (False, "issue list -R example-org/x -S=repo:someone-else/y"), (True, "pr list -R=example-org/x"),
   # A gh api flag's value is not the endpoint.
   (False, "api -q repos/example-org/x repos/someone-else/x"), (True, "api --jq .name repos/example-org/x"),
   (False, "release create v1 -R example-org/x --generate-notes -- -asset"),
