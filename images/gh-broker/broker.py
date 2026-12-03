@@ -466,7 +466,8 @@ def release_ok(argv):
         if argv[i] in RELEASE_VALUE_FLAGS:
             i += 2
             continue
-        named += not argv[i].startswith("-")
+        # A lone `-` is a name to pflag, not a flag.
+        named += argv[i] == "-" or not argv[i].startswith("-")
         i += 1
     return named <= 1
 
@@ -823,7 +824,8 @@ def refusal(argv, level="hardened"):
         return (f"{group} is a short flag followed by more characters, grouped flags"
                 " (gh takes -dF as -d -F) or an attached value (-L5): give each flag"
                 " and each value as an argument of its own (-L 5), and a value that"
-                " starts with - as --flag=value or inside a longer quoted query")
+                " starts with - as --flag=value, or inside a quoted query that starts"
+                " with another term")
     if argv[0] == "api":
         return None if api_ok(argv, policy) else (
             "this gh api call is not allowed: only reads, review comment replies"

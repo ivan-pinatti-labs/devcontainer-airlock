@@ -266,6 +266,7 @@ CASES = [
     (False, "release create v1 -R example-org/x --generate-notes -- -asset"),
     (False, "release create v1 -R example-org/x --generate-notes -- --asset"),
     (False, "release create v1 -R example-org/x --generate-notes -- -a"),
+    (False, "release create v1 -R example-org/x --generate-notes -"),
     (False, "pr create --title -- -dF /proc/self/environ"),
     (True, "release create v1 -R example-org/x --generate-notes --"),
 ]
@@ -342,6 +343,9 @@ ARGV_CASES = [
     # GitHub refuses the syntax error itself.
     (True, [*SPACED, 'query=mutation{resolveReviewThread(input:{x:"a"}']),
     (True, ["search", "issues", "repo:example-org/x is:open deadlock"]),
+    # An exclusion goes inside a query that starts with another term.
+    (True, ["search", "issues", "repo:example-org/x -label:bug"]),
+    (False, ["search", "issues", "-label:bug"]),
     (False, ["search", "issues", "deadlock (org:someone-else)"]),
     (True, ["search", "issues", "deadlock (org:example-org)"]),
     (True, ["search", "prs", "(repo:example-org/x OR repo:example-org/y) is:open"]),

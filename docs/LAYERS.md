@@ -658,7 +658,7 @@ comment, and `resolveReviewThread`). So is an argument that groups short
 flags (`-dF`, which gh reads as `-d -F`) or attaches a value to one other
 than `-R`, `-F`, `-S` and `gh api`'s `-X` and `-f`: each flag goes as an
 argument of its own, and a value starting with `-` as `--flag=value` or
-inside a longer quoted query. Reads are the exception to the owners:
+inside a quoted query that starts with another term. Reads are the exception to the owners:
 the commands under `public_reads` (issue, pull request and release `list`
 and `view`) and `gh api` GETs under `repos/` may name a repository outside
 them when GitHub says it is public, so an upstream issue can be followed.
