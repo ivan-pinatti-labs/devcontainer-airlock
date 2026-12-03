@@ -737,8 +737,23 @@ running the one review command it allows.
 
 ```shell
 host/workbench review-login                  # once, on the host
+git fetch --no-recurse-submodules origin +refs/heads/main:refs/remotes/origin/main
 l2 --review -- make cross-review             # in a workbench
 ```
+
+Fetch first, in the workbench, as a call of its own, from `origin` as the
+repository the pull request targets (not a fork), and start the review
+only once it succeeded. The script diffs the branch against `origin/main`,
+and the L2 run cannot fetch it (no network, no ssh-agent), so its own
+fetch fails and it reviews against whatever `origin/main` the clone last
+fetched. After a sibling pull request merges, that copy is stale; a fetch
+that failed (an ssh-agent holding no key, say) leaves it stale too. The
+explicit destination updates `origin/main` even in a clone that fetches
+only its own branch by default, and `--no-recurse-submodules` keeps git out
+of submodule metadata an L2 run can write. The fetch is an ordinary git
+command in the workbench, like the commit and the push around it; `l2`
+does not add a fetch of its own, so a review never reaches the network
+from the workbench unasked.
 
 `review-login` runs Codex's device login in the broker's image, on its
 network, into `~/.local/share/workbench/review/codex`, so the code to enter
