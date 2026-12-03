@@ -240,6 +240,30 @@ def public_read_ok(argv, policy):
     return all(plain_repo(r) and is_public(r) for r in outside)
 
 
+# cspell:words XDELETE Rowner Squery
+# gh parses its flags with pflag, which reads `-abc` as `-a -b -c`, a flag
+# that takes a value taking the rest of the argument: `-dF path` is
+# --draft --body-file path, and `-iXDELETE` is --include --method DELETE.
+# The checks here read a short flag only from an argument's first two
+# characters, so an argument holding more than one flag is refused. The
+# attached values they do read stay: -Rowner/repo, -Fpath, -Squery, and
+# api's -XPOST and -fkey=value.
+ATTACHED = ("-R", "-F", "-S")
+API_ATTACHED = ATTACHED + ("-X", "-f")
+
+
+def grouped(argv):
+    """The first argument that groups short flags (`-dF`), or None."""
+    attached = API_ATTACHED if argv[:1] == ["api"] else ATTACHED
+    for a in argv:
+        if len(a) > 2 and a[0] == "-" and a[1].isalpha() and a[:2] not in attached:
+            return a
+    return None
+
+
+# The gh api flags that take a value, given as the argument after them: that
+# argument is the flag's, never the endpoint (`--jq .x path`).
+API_VALUE_FLAGS = ("-q", "--jq", "-t", "--template", "--cache", "-p", "--preview")
 REPLY = re.compile(r"^repos/([^/]+)/[^/]+/pulls/\d+/comments/\d+/replies$", re.I)
 
 
@@ -329,6 +353,9 @@ def api_ok(argv, policy):
             continue
         elif a.startswith(("--field=", "--raw-field=")):
             fields.append(a.split("=", 1)[1])
+        elif a in API_VALUE_FLAGS:
+            i += 2
+            continue
         elif path is None and not a.startswith("-"):
             path = a.lstrip("/")
         i += 1
@@ -429,6 +456,10 @@ def release_ok(argv):
         return True
     named, i = 0, 2
     while i < len(argv):
+        # After `--` every argument is a name, one starting with `-` too.
+        if argv[i] == "--":
+            named += len(argv) - i - 1
+            break
         if argv[i] in RELEASE_VALUE_FLAGS:
             i += 2
             continue
@@ -784,6 +815,10 @@ def refusal(argv, level="hardened"):
             f" repository under an allowed owner; at most {WAIT_CAP}s")
     if argv[0] in NEVER:
         return f"'gh {argv[0]}' handles credentials, and is never run here"
+    if grouped(argv) is not None:
+        return (f"{grouped(argv)} reads as grouped short flags (gh takes -dF as -d -F);"
+                " give each flag as an argument of its own, and a value that starts"
+                " with - as --flag=value")
     if argv[0] == "api":
         return None if api_ok(argv, policy) else (
             "this gh api call is not allowed: only reads, review comment replies"

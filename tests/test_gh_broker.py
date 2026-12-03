@@ -238,6 +238,33 @@ CASES = [
     (True, "issue list -R upstream/project -Srepo:upstream/project"),
     (False, "pr list -R upstream/project --search repo:upstream/hidden"),
     (False, "issue list -R upstream/project -S user:evil"),
+    # cspell:words XDELETE
+    # gh reads `-abc` as `-a -b -c`, so a flag grouped behind another one
+    # is refused rather than missed: each of these hides a flag the checks
+    # hold (a method, a file, a header, a repository).
+    (False, "api -iXDELETE repos/example-org/x"),
+    (False, "api -iX DELETE repos/example-org/x"),
+    (False, "api -iFbody=@/proc/self/environ repos/example-org/x/issues"),
+    (False, "api -iHX-HTTP-Method-Override:DELETE repos/example-org/x"),
+    (False, "pr create -t t -dF /proc/self/environ"),
+    (False, "pr create -t t -dF/proc/self/environ"),
+    (False, "pr merge 25 --auto -sF /proc/self/environ"),
+    (False, "pr list -dR someone-else/x"),
+    (False, "issue list -wS repo:someone-else/x"),
+    (True, "pr create -t t -d -F -"),
+    (True, "pr list -R example-org/x -Srepo:example-org/x"),
+    # A gh api flag's value is its own, not the endpoint gh is asked for.
+    (False, "api -q repos/example-org/x repos/someone-else/x"),
+    (False, "api --jq repos/example-org/x repos/someone-else/x"),
+    (False, "api --template repos/example-org/x repos/someone-else/x"),
+    (False, "api --cache repos/example-org/x repos/someone-else/x"),
+    (False, "api --preview repos/example-org/x repos/someone-else/x"),
+    (True, "api --jq .name repos/example-org/x"),
+    (True, "api repos/example-org/x -q .name --cache 1h"),
+    # After `--` a release's every argument is an asset, one starting with
+    # `-` too.
+    (False, "release create v1 -R example-org/x --generate-notes -- -asset"),
+    (True, "release create v1 -R example-org/x --generate-notes --"),
 ]
 
 SPACED = ["api", "graphql", "-f"]
@@ -366,6 +393,7 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         ("search issues --owner evil", "allowed owner"),
         ("pr merge 25 --admin", "merge queue"),
         ("api -X DELETE repos/example-org/x", "gh api call"),
+        ("pr create -t t -dF -", "-dF reads as grouped short flags"),
         ("", "no command"),
         ("issue view 1 -R upstream/hidden", "allowed owner, and not public"),
     ],
