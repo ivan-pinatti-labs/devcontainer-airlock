@@ -342,9 +342,11 @@ def api_ok(argv, policy):
             ("--hostname=", "--header=", "--input=", "-H")
         ):
             return False
-        # Combined short forms, -XPOST and -fbody=..., split into flag and value.
+        # Combined short forms, -XPOST and -fbody=..., split into flag and
+        # value, which pflag reads without one leading `=` (-X=GET).
         if len(a) > 2 and a[:2] in ("-X", "-f", "-F") and not a.startswith("--"):
-            rest = rest[:i] + [a[:2], a[2:]] + rest[i + 1:]
+            value = a[3:] if a[2] == "=" else a[2:]
+            rest = rest[:i] + [a[:2], value] + rest[i + 1:]
             a = rest[i]
         if a in ("-X", "--method"):
             method = rest[i + 1].upper() if i + 1 < len(rest) else ""

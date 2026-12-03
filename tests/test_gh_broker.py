@@ -258,6 +258,12 @@ CASES = [
     (False, "issue list -R upstream/project -S=repo:upstream/hidden"),
     (False, "pr list -R=someone-else/x"),
     (True, "pr list -R=example-org/x -S=repo:example-org/x"),
+    (True, "api -X=GET repos/example-org/x"),
+    (False, "api -X=DELETE repos/example-org/x"),
+    (
+        False,
+        "api -F=body=@/proc/self/environ repos/example-org/x/pulls/1/comments/2/replies",
+    ),
     # A gh api flag's value is its own, not the endpoint gh is asked for.
     (False, "api -q repos/example-org/x repos/someone-else/x"),
     (False, "api --jq repos/example-org/x repos/someone-else/x"),
