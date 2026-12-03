@@ -264,6 +264,9 @@ CASES = [
     # After `--` a release's every argument is an asset, one starting with
     # `-` too.
     (False, "release create v1 -R example-org/x --generate-notes -- -asset"),
+    (False, "release create v1 -R example-org/x --generate-notes -- --asset"),
+    (False, "release create v1 -R example-org/x --generate-notes -- -a"),
+    (False, "pr create --title -- -dF /proc/self/environ"),
     (True, "release create v1 -R example-org/x --generate-notes --"),
 ]
 
@@ -393,7 +396,7 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         ("search issues --owner evil", "allowed owner"),
         ("pr merge 25 --admin", "merge queue"),
         ("api -X DELETE repos/example-org/x", "gh api call"),
-        ("pr create -t t -dF -", "-dF reads as grouped short flags"),
+        ("pr create -t t -dF -", "-dF is a short flag followed by more characters"),
         ("", "no command"),
         ("issue view 1 -R upstream/hidden", "allowed owner, and not public"),
     ],

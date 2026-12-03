@@ -11,7 +11,8 @@ passes as a podman secret and which never leaves this container. Refused:
 anything not in /etc/gh-broker/allowlist.json, any repository or owner
 outside the allowed owners (-R, --owner, a URL, a search qualifier), flags
 that read a file (a release's assets and a workflow input read from @path
-too), `pr merge --admin`, and every `gh api` write except replying to a
+too), an argument grouping short flags (`-dF`, see grouped below), `pr
+merge --admin`, and every `gh api` write except replying to a
 review comment and the GraphQL mutations the allowlist names (resolving a
 review thread). The exception: the read only commands under public_reads,
 and `gh api` GETs under repos/, may name a repository outside the owners
@@ -247,7 +248,9 @@ def public_read_ok(argv, policy):
 # The checks here read a short flag only from an argument's first two
 # characters, so an argument holding more than one flag is refused. The
 # attached values they do read stay: -Rowner/repo, -Fpath, -Squery, and
-# api's -XPOST and -fkey=value.
+# api's -XPOST and -fkey=value. Arguments after a bare `--` are checked
+# too: pflag takes a `--` given after a flag needing a value as that value,
+# and reads the arguments after it as flags again.
 ATTACHED = ("-R", "-F", "-S")
 API_ATTACHED = ATTACHED + ("-X", "-f")
 
@@ -815,10 +818,12 @@ def refusal(argv, level="hardened"):
             f" repository under an allowed owner; at most {WAIT_CAP}s")
     if argv[0] in NEVER:
         return f"'gh {argv[0]}' handles credentials, and is never run here"
-    if grouped(argv) is not None:
-        return (f"{grouped(argv)} reads as grouped short flags (gh takes -dF as -d -F);"
-                " give each flag as an argument of its own, and a value that starts"
-                " with - as --flag=value")
+    group = grouped(argv)
+    if group is not None:
+        return (f"{group} is a short flag followed by more characters, grouped flags"
+                " (gh takes -dF as -d -F) or an attached value (-L5): give each flag"
+                " and each value as an argument of its own (-L 5), and a value that"
+                " starts with - as --flag=value or inside a longer quoted query")
     if argv[0] == "api":
         return None if api_ok(argv, policy) else (
             "this gh api call is not allowed: only reads, review comment replies"

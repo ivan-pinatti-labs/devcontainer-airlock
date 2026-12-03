@@ -70,6 +70,8 @@ cases = [
   # A gh api flag's value is not the endpoint.
   (False, "api -q repos/example-org/x repos/someone-else/x"), (True, "api --jq .name repos/example-org/x"),
   (False, "release create v1 -R example-org/x --generate-notes -- -asset"),
+  (False, "release create v1 -R example-org/x --generate-notes -- --asset"),
+  (False, "pr create --title -- -dF /proc/self/environ"),
 ]
 # Cases whose arguments hold spaces or newlines, given as argv lists.
 Q = "api graphql -f".split()
