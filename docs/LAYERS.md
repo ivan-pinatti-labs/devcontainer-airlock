@@ -737,8 +737,17 @@ running the one review command it allows.
 
 ```shell
 host/workbench review-login                  # once, on the host
+git fetch origin main                        # in a workbench, a call of its own
 l2 --review -- make cross-review             # in a workbench
 ```
+
+Fetch first. The script diffs the branch against `origin/main`, and the L2
+run cannot fetch it (no network, no ssh-agent), so every round prints
+`cannot run ssh` and reviews against whatever `origin/main` the clone last
+fetched. After a sibling pull request merges, that copy is stale. `l2` does
+not fetch for you on purpose: that would run git in the workbench, next to
+the credentials, on a repository an L2 run can write to (a submodule's
+hooks, a linked worktree's `.git` file), every time a review starts.
 
 `review-login` runs Codex's device login in the broker's image, on its
 network, into `~/.local/share/workbench/review/codex`, so the code to enter
