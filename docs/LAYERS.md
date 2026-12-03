@@ -741,16 +741,17 @@ git fetch --no-recurse-submodules origin +refs/heads/main:refs/remotes/origin/ma
 l2 --review -- make cross-review             # in a workbench
 ```
 
-Fetch first, in the workbench, as a call of its own. The script diffs the
-branch against `origin/main`, and the L2 run cannot fetch it (no network,
-no ssh-agent), so its own fetch fails and it reviews against whatever
-`origin/main` the clone last fetched. After a sibling pull request merges,
-that copy is stale. The explicit destination updates `origin/main` even in
-a clone that fetches only its own branch by default, and
-`--no-recurse-submodules` keeps git out of submodule metadata an L2 run can
-write. `l2` does not fetch for you on purpose: that would run git in the
-workbench, next to the credentials, on a repository an L2 run can write to
-(a linked worktree's `.git` file, for one), every time a review starts.
+Fetch first, in the workbench, as a call of its own, and start the review
+only once it succeeded. The script diffs the branch against `origin/main`,
+and the L2 run cannot fetch it (no network, no ssh-agent), so its own
+fetch fails and it reviews against whatever `origin/main` the clone last
+fetched. After a sibling pull request merges, that copy is stale; a fetch
+that failed (an ssh-agent holding no key, say) leaves it stale too. The
+explicit destination updates `origin/main` even in a clone that fetches
+only its own branch by default, and `--no-recurse-submodules` keeps git out
+of submodule metadata an L2 run can write. The fetch is an ordinary git
+command in the workbench, like the commit and the push around it; `l2`
+does not add one of its own, so a review never runs git there unasked.
 
 `review-login` runs Codex's device login in the broker's image, on its
 network, into `~/.local/share/workbench/review/codex`, so the code to enter
