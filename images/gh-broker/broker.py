@@ -864,10 +864,16 @@ def api_refusal(argv, policy):
     keywords = len(re.findall(r"\bmutation\b", re.sub(r'"[^"]*"', '""', document)))
     if keywords > 1:
         return f"this GraphQL document holds more than one mutation; the broker takes one per call, from: {listed}"
-    # api_ok counts the word in every field and string, a variable's value too.
-    if keywords == 0 or len(re.findall(r"\bmutation\b", query)) != 1:
-        return ("the word mutation in a string or in a field other than the query reads here"
-                f" as a mutation; give that value without it. Allowed mutations: {listed}")
+    # api_ok counts the word in every field and string, a variable's value
+    # too, and wherever it stands in the document (an alias, a field name).
+    if (
+        keywords == 0
+        or not re.match(r"\s*mutation\b", document)
+        or len(re.findall(r"\bmutation\b", query)) != 1
+    ):
+        return ("the word mutation anywhere but as the operation's own keyword (in a string,"
+                " an alias, a field name or another field) reads here as a mutation; give that"
+                f" value without it. Allowed mutations: {listed}")
     ops = mutation_fields(query)
     if ops is None:
         # api_ok scans every field: what it cannot read may be in a variable.
@@ -877,10 +883,10 @@ def api_refusal(argv, policy):
                     f" {listed}")
         return GRAPHQL_SYNTAX + listed
     # The scan reads an alias written with a space before its colon as a
-    # field of its own.
-    if mutation_fields(re.sub(r"\s+:", ":", query)) != ops:
-        return ("write an alias with no space before its colon (a: field), which the broker"
-                f" reads as a field otherwise; allowed mutations: {listed}")
+    # field of its own. The lookbehind starts the match only at the start of
+    # a run of spaces, so a long run is scanned once, not once per space.
+    spaced = ops
+    ops = mutation_fields(re.sub(r"(?<!\s)\s+:", ":", query)) or []
     # A directive (`@include`) reads as a field to mutation_fields, so its
     # name is not taken for an operation.
     directives = set(re.findall(r"@\s*(\w+)", document))
@@ -888,6 +894,9 @@ def api_refusal(argv, policy):
     refused = sorted({op for op in ops if op not in policy["graphql_mutations"]})
     if refused:
         return f"this GraphQL mutation is not allowed: {', '.join(refused)} not one of: {listed}"
+    if [op for op in spaced if op not in directives] != ops:
+        return ("write an alias with no space before its colon (a: field), which the broker"
+                f" reads as a field otherwise; allowed mutations: {listed}")
     if len(ops) > 1:
         return f"this GraphQL document runs more than one operation; send each as a call of its own, from: {listed}"
     if "@" in document:

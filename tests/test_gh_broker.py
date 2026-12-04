@@ -420,19 +420,23 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         ("api search/%2E%2E/repos/example-org/x", "gh api call"),
         (
             "api graphql -f query=mutation{resolveReviewThread(x){y}} -f id=mutation-123",
-            "the word mutation in a string or in a field other than the query",
+            "the word mutation anywhere but as the operation's own keyword",
         ),
         (
             "api graphql -f query={viewer{login}} -f note=mutation",
-            "the word mutation in a string or in a field other than the query",
+            "the word mutation anywhere but as the operation's own keyword",
         ),
         (
             'api graphql -f query=query{search(query:"mutation"){x}}',
-            "the word mutation in a string",
+            "the word mutation anywhere but as the operation's own keyword",
         ),
         (
             'api graphql -f query=mutation{resolveReviewThread(input:{threadId:"mutation"}){y}}',
-            "the word mutation in a string",
+            "the word mutation anywhere but as the operation's own keyword",
+        ),
+        (
+            "api graphql -f query=query{mutation:viewer{login}}",
+            "the word mutation anywhere but as the operation's own keyword",
         ),
         (
             "api graphql -f query=mutation{resolveReviewThread(x){y}} -f body=a#b",
@@ -515,6 +519,10 @@ def test_refusal_says_why(broker, command, why):
             "write an alias with no space before its colon",
         ),
         (
+            ["query=mutation{first : addComment(x){y}}"],
+            "addComment not one of",
+        ),
+        (
             ["query=mutation{resolveReviewThread(x){y}}", 'id=two "quoted words"'],
             "a field other than the query holds text the broker does not parse",
         ),
@@ -523,6 +531,16 @@ def test_refusal_says_why(broker, command, why):
 def test_a_graphql_refusal_with_spaces_says_why(broker, fields, why):
     argv = ["api", "graphql"] + [a for f in fields for a in ("-f", f)]
     assert why in broker.refusal(argv)
+
+
+def test_a_long_run_of_spaces_is_scanned_once(broker):
+    # A scan that retried at every space of a long run would take seconds
+    # here, holding up every other request to the broker.
+    padding = "pad=" + " " * 200_000
+    argv = ["api", "graphql", "-f", "query=mutation{addComment(x){y}}", "-f", padding]
+    start = time.monotonic()
+    broker.refusal(argv)
+    assert time.monotonic() - start < 2
 
 
 def test_an_api_reason_never_names_what_api_ok_allows(broker):
