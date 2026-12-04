@@ -1043,13 +1043,22 @@ QUERY_OWNER = re.compile(r"\bowner\s*:\s*\\?\"([A-Za-z0-9-]+)\\?\"")
 QUERY_OWNER_VAR = re.compile(r"\bowner\s*:\s*\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
+# Where a command reads a flag differently: `gh label create -d` is a
+# description, free text; `gh pr merge -m` is --merge, which takes no value.
+TEXT_FLAGS_ADDED = {"label create": ("--description", "-d"), "label edit": ("--description", "-d")}
+TEXT_FLAGS_REMOVED = {"pr merge": ("-m",)}
+
+
 def free_text(argv):
-    """The indexes in argv of the values of flags that take free text."""
+    """The indexes in argv of the values of flags that take free text, in
+    the command argv runs."""
+    command = " ".join(argv[:2])
+    flags = (set(TEXT_FLAGS) | set(TEXT_FLAGS_ADDED.get(command, ()))) - set(TEXT_FLAGS_REMOVED.get(command, ()))
     out = set()
     for i, a in enumerate(argv):
-        if a in TEXT_FLAGS:
+        if a in flags:
             out.add(i + 1)
-        elif a.startswith(tuple(f + "=" for f in TEXT_FLAGS if f.startswith("--"))):
+        elif a.startswith(tuple(f + "=" for f in flags if f.startswith("--"))):
             out.add(i)
     return out
 GITHUB_REMOTE = re.compile(

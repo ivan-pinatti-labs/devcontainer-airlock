@@ -1746,6 +1746,18 @@ def test_without_tokens(broker):
         ("api /orgs/other-org/teams", {"other-org/"}),
         ("api graphql -f query={viewer{login}}", set()),
         ("api --hostname evil.com repos/other-org/x", set()),
+        # A label's description is free text, a URL in it no selector.
+        (
+            "label create triage -R other-org/x --description https://github.com/example-org/guide",
+            {"other-org/"},
+        ),
+        (
+            "label create triage -R other-org/x -d https://github.com/example-org/guide",
+            {"other-org/"},
+        ),
+        # pr merge's -m is --merge, which takes no value: the -R after it counts.
+        ("pr merge -m -R other-org/x 5", {"other-org/"}),
+        ("pr merge 5 -t subject -R other-org/x", {"other-org/"}),
     ],
 )
 def test_named_owners(broker, argv, owners):

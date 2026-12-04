@@ -1409,6 +1409,10 @@ broker_tokens() {
       die "WORKBENCH_GH_OWNERS: '${owner}' is not a GitHub user or organization name"
     owners="${owners:+${owners},}${owner}"
   done
+  # Commas and spaces alone name nobody, and a broker given no owner would
+  # not start, after the running one was removed.
+  [ -n "${owners}" ] ||
+    die "WORKBENCH_GH_OWNERS names no GitHub user or organization"
   for pair in "${pairs[@]}"; do
     owner="${pair%%=*}" secret="${pair#*=}"
     [[ "${owner}" != "${pair}" && -n "${owner}" && -n "${secret}" ]] && [[ "${secret}" != *=* ]] ||

@@ -61,4 +61,9 @@ check "a space inside an owner name is no name" 1 err \
 WORKBENCH_GH_OWNERS=" acme , beta" WORKBENCH_GH_SECRETS="beta=gh-beta" run "${wb}" restart-broker # pragma: allowlist secret
 check "spaces around one are fine" 0 out "workbench: gh broker restarted"
 
+WORKBENCH_GH_OWNERS=" , " run "${wb}" restart-broker
+check "commas and spaces alone name no owner" 1 err \
+  "workbench: WORKBENCH_GH_OWNERS names no GitHub user or organization"
+refute "and leave the running broker alone" "podman rm -f -t 5 gh-broker"
+
 finish
