@@ -412,12 +412,142 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         ("pr merge 25 --admin", "merge queue"),
         ("api -X DELETE repos/example-org/x", "gh api call"),
         ("pr create -t t -dF -", "-dF is a short flag followed by more characters"),
+        # The gh api refusals that read as a broker bug say what to do
+        # instead, and only when that is what refused the call.
+        ("api search/repositories?q=x", "gh search issues or gh search prs"),
+        ("api /search/code?q=x", "gh search issues or gh search prs"),
+        ("api search/../repos/example-org/x", "gh api call"),
+        ("api search/%2E%2E/repos/example-org/x", "gh api call"),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x){y}} -f id=mutation-123",
+            "the word mutation anywhere but as the operation's own keyword",
+        ),
+        (
+            "api graphql -f query={viewer{login}} -f note=mutation",
+            "the word mutation anywhere but as the operation's own keyword",
+        ),
+        (
+            'api graphql -f query=query{search(query:"mutation"){x}}',
+            "the word mutation anywhere but as the operation's own keyword",
+        ),
+        (
+            'api graphql -f query=mutation{resolveReviewThread(input:{threadId:"mutation"}){y}}',
+            "the word mutation anywhere but as the operation's own keyword",
+        ),
+        (
+            "api graphql -f query=query{mutation:viewer{login}}",
+            "the word mutation anywhere but as the operation's own keyword",
+        ),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x){y}} -f body=a#b",
+            "a field other than the query holds text the broker does not parse",
+        ),
+        (
+            "api graphql -f query=mutation{addComment(x){clientMutationId@include(if:true)}}",
+            "addComment not one of",
+        ),
+        ("api --jq .items search/issues?q=x", "gh search issues or gh search prs"),
+        (
+            "api https://api.github.com/Search/issues?q=x",
+            "gh search issues or gh search prs",
+        ),
+        ("api -X POST search/issues", "gh api call"),
+        ("api search/issues -f q=x", "gh api call"),
+        (
+            "api graphql -f query=mutation{a:resolveReviewThread(x){y}b:resolveReviewThread(x){y}}",
+            "runs more than one operation; send each as a call of its own, from: resolveReviewThread",
+        ),
+        (
+            "api /graphql -f query=mutation{a{b}}mutation{c{d}}",
+            "holds more than one mutation; the broker takes one per call",
+        ),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x){y}}mutation{addComment(x){y}}",
+            "holds more than one mutation; the broker takes one per call",
+        ),
+        (
+            "api graphql -f query=mutation{a(x)@include(if:true){y}}mutation{b{c}}",
+            "holds more than one mutation; the broker takes one per call",
+        ),
+        ("api graphql -f query=mutation{addComment(x){y}}", "addComment not one of"),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x){y}addComment(x){y}}",
+            "addComment not one of",
+        ),
+        (
+            "api graphql -f query=mutation{addComment(x){y}} -f id=a@b",
+            "addComment not one of",
+        ),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x)@include(if:true){y}}",
+            "syntax the broker does not parse",
+        ),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x){y}}#c",
+            "syntax the broker does not parse",
+        ),
+        ("api graphql -f query=mutation{}", "runs no operation"),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x){y}}#mutation",
+            "syntax the broker does not parse",
+        ),
+        (
+            "api graphql -f query=mutation{a:resolveReviewThread(x){y@include(if:true)}b:resolveReviewThread(x){y}}",
+            "runs more than one operation",
+        ),
+        ("api https://api.github.com/graphql -f query=mutation{x{y}}", "gh api call"),
+        (
+            "api graphql -H X-Foo:1 -f query=mutation{resolveReviewThread(x){y}}",
+            "gh api call",
+        ),
+        ("api graphql -f query=@m.graphql", "gh api call"),
+        ("api repos/example-org/x --input search/body.json", "gh api call"),
+        ("api", "gh api call"),
         ("", "no command"),
         ("issue view 1 -R upstream/hidden", "allowed owner, and not public"),
     ],
 )
 def test_refusal_says_why(broker, command, why):
     assert why in broker.refusal(command.split())
+
+
+@pytest.mark.parametrize(
+    ("fields", "why"),
+    [
+        (
+            ["query=mutation{first : resolveReviewThread(x){y}}"],
+            "write an alias with no space before its colon",
+        ),
+        (
+            ["query=mutation{first : addComment(x){y}}"],
+            "addComment not one of",
+        ),
+        (
+            ["query=mutation{resolveReviewThread(x){y}}", 'id=two "quoted words"'],
+            "a field other than the query holds text the broker does not parse",
+        ),
+    ],
+)
+def test_a_graphql_refusal_with_spaces_says_why(broker, fields, why):
+    argv = ["api", "graphql"] + [a for f in fields for a in ("-f", f)]
+    assert why in broker.refusal(argv)
+
+
+def test_a_long_run_of_spaces_is_scanned_once(broker):
+    # A scan that retried at every space of a long run would take seconds
+    # here, holding up every other request to the broker.
+    padding = "pad=" + " " * 200_000
+    argv = ["api", "graphql", "-f", "query=mutation{addComment(x){y}}", "-f", padding]
+    start = time.monotonic()
+    broker.refusal(argv)
+    assert time.monotonic() - start < 2
+
+
+def test_an_api_reason_never_names_what_api_ok_allows(broker):
+    # Should api_ok refuse a call for a reason api_refusal does not know,
+    # the caller gets the generic answer rather than a wrong specific one.
+    argv = ["api", "graphql", "-f", "query=mutation{resolveReviewThread(x){y}}"]
+    assert broker.api_refusal(argv, broker.POLICIES["hardened"]) == broker.API_REFUSED
 
 
 def test_visibility_is_asked_once_then_again_when_stale(broker, monkeypatch):

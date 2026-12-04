@@ -117,6 +117,9 @@ why_cases = [
   ("search issues --owner evil", "allowed owner"),
   ("pr merge 25 --admin", "merge queue"),
   ("api -X DELETE repos/example-org/x", "gh api call"),
+  ("api search/repositories?q=x", "gh search issues or gh search prs"),
+  ("api graphql -f query=mutation{addComment(x){y}}", "addComment not one of"),
+  ("api graphql -H X-Foo:1 -f query=mutation{x{y}}", "gh api call"),
 ]
 bad += [(False, f"{c} (refusal should name {w!r})") for c, w in why_cases if w not in (refusal(c.split()) or "")]
 cases += [(False, c) for c, _ in why_cases]
