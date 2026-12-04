@@ -819,6 +819,9 @@ def wait_pr(repo, number, timeout, sleep=time.sleep, clock=time.monotonic):
 API_REFUSED = (
     "this gh api call is not allowed: only reads, review comment replies and the"
     " listed GraphQL mutations, on the allowed owners (reads of a public repository too)")
+GRAPHQL_SYNTAX = (
+    "this GraphQL document uses syntax the broker does not parse (a comment, an escape,"
+    " a fragment, a directive, a string with spaces); allowed mutations: ")
 
 
 def api_refusal(argv, policy):
@@ -833,34 +836,54 @@ def api_refusal(argv, policy):
     if any("=@" in f or f.startswith("@") for f in fields):
         return API_REFUSED
     endpoint = re.sub(r"^https?://api\.github\.com/", "", path, flags=re.I).lower()
-    # A search read is refused for its endpoint alone: a write, or one with
-    # fields, is refused whatever its endpoint.
-    if endpoint.startswith("search/") and method in (None, "GET") and not fields:
+    segments = endpoint.split("?", 1)[0].split("/")
+    # A search read is refused for its endpoint alone: a write, one with
+    # fields, or one whose `.` segments climb elsewhere is refused whatever
+    # its endpoint.
+    if (
+        segments[0] == "search"
+        and method in (None, "GET")
+        and not fields
+        and not any(s in (".", "..") or "%2e" in s for s in segments)
+    ):
         return ("gh api search endpoints are not taken here: search issues and pull requests"
-                " with gh search issues or gh search prs; code and repository searches are"
-                " not available through the broker")
+                " with gh search issues or gh search prs")
     query = " ".join(fields)
     # The exact path api_ok checks: a full URL to graphql is refused there
     # for being a POST elsewhere, so no mutation reason is given for it.
     if path != "graphql" or not re.search(r"\bmutation\b", query):
         return API_REFUSED
     listed = ", ".join(sorted(policy["graphql_mutations"])) or "none"
-    if len(re.findall(r"\bmutation\b", query)) != 1:
-        return f"this GraphQL document holds more than one mutation; the broker takes one per call, from: {listed}"
-    ops = mutation_fields(query)
-    # A directive (`@include`) in the document reads as a field to
-    # mutation_fields; another field's value may hold an `@` of its own.
     document = " ".join(f.split("=", 1)[1] for f in fields if f.startswith("query="))
-    if ops is None or "@" in document:
-        return ("this GraphQL document uses syntax the broker does not parse (a comment,"
-                " an escape, a fragment, a directive, a string with spaces); allowed"
-                f" mutations: {listed}")
-    if not ops:
-        return f"this GraphQL mutation runs no operation; allowed mutations: {listed}"
-    refused = sorted({op for op in ops if op not in policy["graphql_mutations"]})
+    # Outside its string literals, so a value holding the word is not taken
+    # for an operation.
+    keywords = len(re.findall(r"\bmutation\b", re.sub(r'"[^"]*"', '""', document)))
+    if keywords > 1:
+        return f"this GraphQL document holds more than one mutation; the broker takes one per call, from: {listed}"
+    # api_ok counts the word in every field and string, a variable's value too.
+    if keywords == 0 or len(re.findall(r"\bmutation\b", query)) != 1:
+        return ("the word mutation in a string or in a field other than the query reads here"
+                f" as a mutation; give that value without it. Allowed mutations: {listed}")
+    ops = mutation_fields(query)
+    if ops is None:
+        # api_ok scans every field: the character may be in a variable.
+        if mutation_fields(document) is not None:
+            return ("a field other than the query holds a character the broker does not parse"
+                    f" (a #, a backslash, non ASCII); allowed mutations: {listed}")
+        return GRAPHQL_SYNTAX + listed
+    # A directive (`@include`) reads as a field to mutation_fields, so its
+    # name is not taken for an operation.
+    directives = set(re.findall(r"@\s*(\w+)", document))
+    refused = sorted({op for op in ops if op not in policy["graphql_mutations"] and op not in directives})
     if refused:
         return f"this GraphQL mutation is not allowed: {', '.join(refused)} not one of: {listed}"
-    return f"this GraphQL document runs more than one operation; send each as a call of its own, from: {listed}"
+    if "@" in document:
+        return GRAPHQL_SYNTAX + listed
+    if not ops:
+        return f"this GraphQL mutation runs no operation; allowed mutations: {listed}"
+    if len(ops) > 1:
+        return f"this GraphQL document runs more than one operation; send each as a call of its own, from: {listed}"
+    return API_REFUSED
 
 
 def allowed(argv, level="hardened"):

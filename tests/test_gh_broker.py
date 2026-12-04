@@ -415,7 +415,33 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         # The gh api refusals that read as a broker bug say what to do
         # instead, and only when that is what refused the call.
         ("api search/repositories?q=x", "gh search issues or gh search prs"),
-        ("api /search/code?q=x", "code and repository searches are not available"),
+        ("api /search/code?q=x", "gh search issues or gh search prs"),
+        ("api search/../repos/example-org/x", "gh api call"),
+        ("api search/%2E%2E/repos/example-org/x", "gh api call"),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x){y}} -f id=mutation-123",
+            "the word mutation in a string or in a field other than the query",
+        ),
+        (
+            "api graphql -f query={viewer{login}} -f note=mutation",
+            "the word mutation in a string or in a field other than the query",
+        ),
+        (
+            'api graphql -f query=query{search(query:"mutation"){x}}',
+            "the word mutation in a string",
+        ),
+        (
+            'api graphql -f query=mutation{resolveReviewThread(input:{threadId:"mutation"}){y}}',
+            "the word mutation in a string",
+        ),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x){y}} -f body=a#b",
+            "a field other than the query holds a character",
+        ),
+        (
+            "api graphql -f query=mutation{addComment(x){clientMutationId@include(if:true)}}",
+            "addComment not one of",
+        ),
         ("api --jq .items search/issues?q=x", "gh search issues or gh search prs"),
         (
             "api https://api.github.com/Search/issues?q=x",
@@ -471,6 +497,13 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
 )
 def test_refusal_says_why(broker, command, why):
     assert why in broker.refusal(command.split())
+
+
+def test_an_api_reason_never_names_what_api_ok_allows(broker):
+    # Should api_ok refuse a call for a reason api_refusal does not know,
+    # the caller gets the generic answer rather than a wrong specific one.
+    argv = ["api", "graphql", "-f", "query=mutation{resolveReviewThread(x){y}}"]
+    assert broker.api_refusal(argv, broker.POLICIES["hardened"]) == broker.API_REFUSED
 
 
 def test_visibility_is_asked_once_then_again_when_stale(broker, monkeypatch):
