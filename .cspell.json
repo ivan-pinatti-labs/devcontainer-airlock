@@ -206,6 +206,7 @@
     "pactl",
     "passt",
     "pathlib",
+    "pflag",
     "pgrep",
     "pidfile",
     "pids",

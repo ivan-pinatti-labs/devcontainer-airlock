@@ -11,7 +11,8 @@ passes as a podman secret and which never leaves this container. Refused:
 anything not in /etc/gh-broker/allowlist.json, any repository or owner
 outside the allowed owners (-R, --owner, a URL, a search qualifier), flags
 that read a file (a release's assets and a workflow input read from @path
-too), `pr merge --admin`, and every `gh api` write except replying to a
+too), an argument grouping short flags (`-dF`, see grouped below), `pr
+merge --admin`, and every `gh api` write except replying to a
 review comment and the GraphQL mutations the allowlist names (resolving a
 review thread). The exception: the read only commands under public_reads,
 and `gh api` GETs under repos/, may name a repository outside the owners
@@ -129,7 +130,7 @@ QUALIFIER = re.compile(r"(?:^|[\s(])-?(repo|org|user|owner):([^\s()]+)", re.I)
 
 def flag_values(argv, flags):
     """Every value given to one of these flags, as `--flag v`, `--flag=v` or,
-    for a short flag, `-Rv`, split at commas."""
+    for a short flag, `-Rv` or `-R=v`, split at commas."""
     values = []
     for i, a in enumerate(argv):
         if a in flags:
@@ -139,7 +140,9 @@ def flag_values(argv, flags):
             if f.startswith("--") and a.startswith(f + "="):
                 values.append(a.split("=", 1)[1])
             elif not f.startswith("--") and a.startswith(f) and len(a) > len(f):
-                values.append(a[len(f):])
+                # pflag reads `-S=v` as `-S v`, dropping one `=`.
+                value = a[len(f):]
+                values.append(value[1:] if value.startswith("=") else value)
     return [v.strip() for value in values for v in value.split(",")]
 
 
@@ -240,6 +243,32 @@ def public_read_ok(argv, policy):
     return all(plain_repo(r) and is_public(r) for r in outside)
 
 
+# cspell:words XDELETE Rowner Squery
+# gh parses its flags with pflag, which reads `-abc` as `-a -b -c`, a flag
+# that takes a value taking the rest of the argument: `-dF path` is
+# --draft --body-file path, and `-iXDELETE` is --include --method DELETE.
+# The checks here read a short flag only from an argument's first two
+# characters, so an argument holding more than one flag is refused. The
+# attached values they do read stay: -Rowner/repo, -Fpath, -Squery, and
+# api's -XPOST and -fkey=value. Arguments after a bare `--` are checked
+# too: pflag takes a `--` given after a flag needing a value as that value,
+# and reads the arguments after it as flags again.
+ATTACHED = ("-R", "-F", "-S")
+API_ATTACHED = ATTACHED + ("-X", "-f")
+
+
+def grouped(argv):
+    """The first argument that groups short flags (`-dF`), or None."""
+    attached = API_ATTACHED if argv[:1] == ["api"] else ATTACHED
+    for a in argv:
+        if len(a) > 2 and a[0] == "-" and a[1].isalpha() and a[:2] not in attached:
+            return a
+    return None
+
+
+# The gh api flags that take a value, given as the argument after them: that
+# argument is the flag's, never the endpoint (`--jq .x path`).
+API_VALUE_FLAGS = ("-q", "--jq", "-t", "--template", "--cache", "-p", "--preview")
 REPLY = re.compile(r"^repos/([^/]+)/[^/]+/pulls/\d+/comments/\d+/replies$", re.I)
 
 
@@ -313,9 +342,11 @@ def api_ok(argv, policy):
             ("--hostname=", "--header=", "--input=", "-H")
         ):
             return False
-        # Combined short forms, -XPOST and -fbody=..., split into flag and value.
+        # Combined short forms, -XPOST and -fbody=..., split into flag and
+        # value, which pflag reads without one leading `=` (-X=GET).
         if len(a) > 2 and a[:2] in ("-X", "-f", "-F") and not a.startswith("--"):
-            rest = rest[:i] + [a[:2], a[2:]] + rest[i + 1:]
+            value = a[3:] if a[2] == "=" else a[2:]
+            rest = rest[:i] + [a[:2], value] + rest[i + 1:]
             a = rest[i]
         if a in ("-X", "--method"):
             method = rest[i + 1].upper() if i + 1 < len(rest) else ""
@@ -329,6 +360,9 @@ def api_ok(argv, policy):
             continue
         elif a.startswith(("--field=", "--raw-field=")):
             fields.append(a.split("=", 1)[1])
+        elif a in API_VALUE_FLAGS:
+            i += 2
+            continue
         elif path is None and not a.startswith("-"):
             path = a.lstrip("/")
         i += 1
@@ -429,10 +463,15 @@ def release_ok(argv):
         return True
     named, i = 0, 2
     while i < len(argv):
+        # After `--` every argument is a name, one starting with `-` too.
+        if argv[i] == "--":
+            named += len(argv) - i - 1
+            break
         if argv[i] in RELEASE_VALUE_FLAGS:
             i += 2
             continue
-        named += not argv[i].startswith("-")
+        # A lone `-` is a name to pflag, not a flag.
+        named += argv[i] == "-" or not argv[i].startswith("-")
         i += 1
     return named <= 1
 
@@ -784,6 +823,13 @@ def refusal(argv, level="hardened"):
             f" repository under an allowed owner; at most {WAIT_CAP}s")
     if argv[0] in NEVER:
         return f"'gh {argv[0]}' handles credentials, and is never run here"
+    group = grouped(argv)
+    if group is not None:
+        return (f"{group} is a short flag followed by more characters, grouped flags"
+                " (gh takes -dF as -d -F) or an attached value (-L5): give each flag"
+                " and each value as an argument of its own (-L 5), and a value that"
+                " starts with - as --flag=value, or inside a quoted query that starts"
+                " with another term")
     if argv[0] == "api":
         return None if api_ok(argv, policy) else (
             "this gh api call is not allowed: only reads, review comment replies"

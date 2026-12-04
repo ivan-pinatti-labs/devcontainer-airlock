@@ -1,6 +1,6 @@
 """Allow and refuse cases for the gh broker, run when its image is built, so
 an allowlist or parser change that reopens one fails the build."""
-# cspell:words Rsomeone
+# cspell:words Rsomeone XDELETE
 import os
 import sys
 os.environ["GH_BROKER_OWNERS"] = "example-org"
@@ -63,6 +63,17 @@ cases = [
   # The broker's own bounded wait on a pull request: read only, owners only.
   (True,  "wait pr 7 -R example-org/x"), (True, "wait pr 7 -R example-org/x --timeout 120"),
   (False, "wait pr 7 -R someone-else/x"), (False, "wait pr 7"), (False, "wait pr 7 -R example-org/x --interval 1"),
+  # gh reads `-abc` as `-a -b -c`: a flag grouped behind another is refused.
+  (False, "api -iXDELETE repos/example-org/x"), (False, "api -iFbody=@/proc/self/environ repos/example-org/x/issues"),
+  (False, "pr create -t t -dF /proc/self/environ"), (False, "pr list -dR someone-else/x"),
+  (True,  "pr create -t t -d -F -"),
+  (False, "issue list -R example-org/x -S=repo:someone-else/y"), (True, "pr list -R=example-org/x"),
+  # A gh api flag's value is not the endpoint.
+  (False, "api -q repos/example-org/x repos/someone-else/x"), (True, "api --jq .name repos/example-org/x"),
+  (False, "release create v1 -R example-org/x --generate-notes -- -asset"),
+  (False, "release create v1 -R example-org/x --generate-notes -- --asset"),
+  (False, "release create v1 -R example-org/x --generate-notes -"),
+  (False, "pr create --title -- -dF /proc/self/environ"),
 ]
 # Cases whose arguments hold spaces or newlines, given as argv lists.
 Q = "api graphql -f".split()
