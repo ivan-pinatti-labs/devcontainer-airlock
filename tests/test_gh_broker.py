@@ -7,7 +7,7 @@ reads the copy in the tree instead. Nothing here starts gh or listens on a
 real socket path outside the test's own directory.
 """
 
-# cspell:words Rsomeone socketpair Srepo
+# cspell:words Rexample Rsomeone socketpair Srepo
 from __future__ import annotations
 
 import builtins
@@ -1653,3 +1653,403 @@ def test_serve_refuses_a_review_below_unattended(broker, monkeypatch):
     for level in ("hardened", "supervised"):
         reply = serve_request(broker, json.dumps(request).encode() + b"\n", level)
         assert reply["rc"] == 126
+
+
+# Tokens per owner (GH_BROKER_TOKENS).
+
+
+def two_owners(monkeypatch, default="t-default"):
+    """The broker for example-org and other-org, other-org with a token of
+    its own, as main() reads them."""
+    fresh = load_broker(monkeypatch, "example-org,other-org")
+    if default:
+        monkeypatch.setenv("GH_TOKEN", default)
+    else:
+        monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setenv("GH_TOKEN_1", "t-other")
+    monkeypatch.setenv("GH_BROKER_TOKENS", "Other-Org=GH_TOKEN_1")
+    fresh.DEFAULT_TOKEN, fresh.OWNER_TOKENS = fresh.read_tokens(os.environ)
+    fresh.BASE_ENV = fresh.without_tokens(os.environ)
+    return fresh
+
+
+def test_read_tokens(monkeypatch):
+    fresh = two_owners(monkeypatch)
+    assert fresh.read_tokens(os.environ) == ("t-default", {"other-org/": "t-other"})
+    assert fresh.read_tokens({"GH_TOKEN": "t"}) == ("t", {})
+    assert fresh.read_tokens({}) == (None, {})
+
+
+@pytest.mark.parametrize(
+    ("tokens", "why"),
+    [
+        ("other-org", "is not OWNER=VARIABLE"),
+        ("someone-else=GH_TOKEN_1", "is not OWNER=VARIABLE"),
+        ("other-org=PATH", "names no GH_TOKEN_<NAME> variable"),
+        ("other-org=GH_TOKEN_9", "names no GH_TOKEN_<NAME> variable"),
+        ("other-org=GH_TOKEN_1,Other-Org=GH_TOKEN_1", "is given two tokens"),
+    ],
+)
+def test_read_tokens_refuses(monkeypatch, tokens, why):
+    fresh = two_owners(monkeypatch)
+    with pytest.raises(ValueError, match=why):
+        fresh.read_tokens({"GH_TOKEN_1": "t", "GH_BROKER_TOKENS": tokens})
+
+
+def test_without_tokens(broker):
+    env = {
+        "PATH": "/bin",
+        "GH_TOKEN": "a",
+        "GH_TOKEN_1": "b",
+        "GITHUB_TOKEN": "c",
+        "GH_BROKER_TOKENS": "x",
+    }
+    assert broker.without_tokens(env) == {"PATH": "/bin"}
+
+
+@pytest.mark.parametrize(
+    ("argv", "owners"),
+    [
+        ("pr list", set()),
+        ("pr view 1 -R Other-Org/x", {"other-org/"}),
+        ("pr comment https://github.com/other-org/x/pull/1 --body hi", {"other-org/"}),
+        ("pr comment 5 --body see_https://github.com/example-org/y/issues/2", set()),
+        ("repo view Other-Org/x", {"other-org/"}),
+        ("repo view --json name Other-Org/x", {"other-org/"}),
+        ("repo view --json name", set()),
+        ("repo view --json=name Other-Org/x", {"other-org/"}),
+        (
+            "pr review 7 -R other-org/p --approve --body -Rexample-org/tools",
+            {"other-org/"},
+        ),
+        (
+            'api graphql -f org=Other-Org -f query=query($org:String!){repository(owner:$org,name:"x"){id}}',
+            {"other-org/"},
+        ),
+        (
+            "pr comment 5 -R example-org/x --body https://github.com/other-org/y/issues/2",
+            {"example-org/"},
+        ),
+        ("pr comment 5 --body=https://github.com/other-org/y/issues/2", set()),
+        (
+            'api graphql -f query={repository(owner:"Other-Org",name:"x"){id}}',
+            {"other-org/"},
+        ),
+        ("repo view --web", set()),
+        ("api graphql -f owner=Other-Org -f name=x -f query={x}", {"other-org/"}),
+        ("search prs --owner other-org", {"other-org/"}),
+        (
+            "pr list -R example-org/x --search repo:other-org/y",
+            {"example-org/", "other-org/"},
+        ),
+        ("api repos/other-org/x/pulls", {"other-org/"}),
+        ("api /orgs/other-org/teams", {"other-org/"}),
+        ("api graphql -f query={viewer{login}}", set()),
+        ("api --hostname evil.com repos/other-org/x", set()),
+        # A label's description is free text, a URL in it no selector.
+        (
+            "label create triage -R other-org/x --description https://github.com/example-org/guide",
+            {"other-org/"},
+        ),
+        (
+            "label create triage -R other-org/x -d https://github.com/example-org/guide",
+            {"other-org/"},
+        ),
+        (
+            "label edit triage -R other-org/x --description https://github.com/example-org/guide",
+            {"other-org/"},
+        ),
+        # A value that looks like a flag is still the value, and what follows counts.
+        ("label create triage --description -d -R other-org/x", {"other-org/"}),
+        # pr merge's -m is --merge, which takes no value: the -R after it counts.
+        ("pr merge -m -R other-org/x 5", {"other-org/"}),
+        ("pr merge 5 -t subject -R other-org/x", {"other-org/"}),
+    ],
+)
+def test_named_owners(broker, argv, owners):
+    assert broker.named_owners(argv.split()) == owners
+
+
+def fake_git(remotes, resolved=None, seen=None):
+    """subprocess.run answering git's `remote -v` and the gh-resolved config
+    for a checkout with `remotes` (name to url, in git's own order) and
+    `resolved` (remote name, value) when one is set."""
+
+    def run(argv, **kwargs):
+        if seen is not None:
+            seen.append(kwargs.get("env"))
+        if argv[3:] == ["remote", "-v"]:
+            lines = [
+                f"{n}\t{u} ({k})"
+                for n, u in sorted(remotes.items())
+                for k in ("fetch", "push")
+            ]
+            return subprocess.CompletedProcess(
+                argv, 0, "".join(line + "\n" for line in lines), ""
+            )
+        if argv[3:5] == ["config", "--get-regexp"] and resolved:
+            return subprocess.CompletedProcess(
+                argv, 0, f"remote.{resolved[0]}.gh-resolved {resolved[1]}\n", ""
+            )
+        return subprocess.CompletedProcess(argv, 1, "", "")
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("remotes", "resolved", "owner"),
+    [
+        ({}, None, None),
+        ({"origin": "https://gitlab.com/other-org/x.git"}, None, None),
+        ({"origin": "git@github.com:Other-Org/x.git"}, None, "other-org/"),
+        (
+            {"origin": "ssh://git@ssh.github.com:443/other-org/x.git"},
+            None,
+            "other-org/",
+        ),
+        ({"origin": "https://github.com/example-org/x"}, None, "example-org/"),
+        (
+            {
+                "origin": "git@github.com:me/x.git",
+                "upstream": "git@github.com:other-org/x.git",
+            },
+            None,
+            "other-org/",
+        ),
+        (
+            {
+                "fork": "git@github.com:me/x.git",
+                "mine": "git@github.com:other-org/x.git",
+            },
+            None,
+            "me/",
+        ),
+        (
+            {
+                "origin": "git@github.com:me/x.git",
+                "upstream": "git@github.com:other-org/x.git",
+            },
+            ("origin", "base"),
+            "me/",
+        ),
+        (
+            {"origin": "git@github.com:me/x.git"},
+            ("origin", "other-org/x"),
+            "other-org/",
+        ),
+        ({"origin": "git@github.com:me/x.git"}, ("gone", "base"), "me/"),
+    ],
+)
+def test_checkout_owner(broker, monkeypatch, remotes, resolved, owner):
+    seen = []
+    monkeypatch.setattr(broker.subprocess, "run", fake_git(remotes, resolved, seen))
+    assert broker.checkout_owner("/w") == owner
+    assert all("GH_TOKEN" not in env for env in seen)
+
+
+def test_checkout_owner_outside_a_repository(broker, monkeypatch):
+    monkeypatch.setattr(broker.subprocess, "run", fake_git({}))
+    assert broker.checkout_owner("/absent") is None
+
+
+def test_git_lines_survives_a_hung_git(broker, monkeypatch):
+    def run(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, 10)
+
+    monkeypatch.setattr(broker.subprocess, "run", run)
+    assert broker.git_lines("/", "remote", "-v") == []
+
+
+def test_one_token_serves_every_request(broker, monkeypatch):
+    monkeypatch.setattr(broker, "DEFAULT_TOKEN", "t")
+    assert broker.request_token(["pr", "list"], "/") == ("t", None)
+
+
+@pytest.mark.parametrize(
+    ("argv", "token"),
+    [
+        ("pr view 1 -R other-org/x", "t-other"),
+        ("pr view 1 -R example-org/x", "t-default"),
+        ("issue view 1 -R upstream/project", "t-other"),
+        ("api graphql -f query={viewer{login}}", "t-other"),
+    ],
+)
+def test_the_token_of_the_owner_named(monkeypatch, argv, token):
+    fresh = two_owners(monkeypatch)
+    monkeypatch.setattr(
+        fresh.subprocess, "run", fake_git({"origin": "git@github.com:other-org/x.git"})
+    )
+    assert fresh.request_token(argv.split(), "/w") == (token, None)
+
+
+def test_the_token_of_the_checkout(monkeypatch):
+    fresh = two_owners(monkeypatch)
+    monkeypatch.setattr(
+        fresh.subprocess, "run", fake_git({"origin": "git@github.com:other-org/x.git"})
+    )
+    assert fresh.request_token(["pr", "list"], "/w") == ("t-other", None)
+
+
+def test_owners_with_different_tokens_are_asked_one_at_a_time(monkeypatch):
+    fresh = two_owners(monkeypatch)
+    token, why = fresh.request_token(
+        ["search", "prs", "--owner", "example-org", "--owner", "other-org"], "/"
+    )
+    assert token is None and "one owner at a time" in why
+
+
+def test_without_a_default_every_owner_has_its_own(monkeypatch):
+    fresh = two_owners(monkeypatch, default=None)
+    assert fresh.token_for("upstream/") == "t-other"
+    assert fresh.request_token(
+        ["issue", "view", "1", "-R", "upstream/project"], "/"
+    ) == ("t-other", None)
+
+
+def test_gh_hands_over_one_token(monkeypatch):
+    fresh = two_owners(monkeypatch)
+    seen = {}
+
+    def run(argv, **kwargs):
+        seen.update(argv=argv, **kwargs)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(fresh.subprocess, "run", run)
+    fresh.gh(["pr", "list"], "other-org/")
+    got = seen["env"]["GH_TOKEN"]
+    assert got == "t-other"
+    assert not any(
+        k.startswith("GH_TOKEN_") or k == "GH_BROKER_TOKENS" for k in seen["env"]
+    )
+    given = "given"
+    fresh.gh(["pr", "list"], token=given)
+    got = seen["env"]["GH_TOKEN"]
+    assert got == given
+
+
+def test_serve_runs_gh_with_the_owners_token(monkeypatch):
+    fresh = two_owners(monkeypatch)
+    seen = {}
+
+    def run(argv, **kwargs):
+        seen.update(argv=argv, **kwargs)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(fresh.subprocess, "run", run)
+    serve_request(fresh, b'{"argv": ["pr", "view", "1", "-R", "other-org/x"]}\n')
+    got = seen["env"]["GH_TOKEN"]
+    assert got == "t-other"
+
+
+def test_serve_refuses_owners_with_different_tokens(monkeypatch, capsys):
+    fresh = two_owners(monkeypatch)
+    request = {
+        "argv": ["search", "prs", "--owner", "example-org", "--owner", "other-org"]
+    }
+    reply = serve_request(fresh, json.dumps(request).encode() + b"\n")
+    assert reply["rc"] == 126
+    assert "one owner at a time" in reply["err"]
+    assert "one owner at a time" in capsys.readouterr().out
+
+
+def test_the_internal_reads_use_the_owner_of_the_repository(monkeypatch):
+    fresh = two_owners(monkeypatch)
+    tokens = []
+
+    def run(argv, **kwargs):
+        tokens.append(kwargs["env"]["GH_TOKEN"])
+        return subprocess.CompletedProcess(argv, 0, '{"protection": {}}', "")
+
+    monkeypatch.setattr(fresh.subprocess, "run", run)
+    fresh.gh_api("other-org/x", "repos/other-org/x/branches/main")
+    fresh.is_public("example-org/y")
+    assert tokens == ["t-other", "t-default"]
+
+
+@pytest.mark.parametrize(
+    ("env", "why"),
+    [
+        ({"GH_BROKER_TOKENS": "other-org=GH_TOKEN_1"}, "GH_BROKER_TOKENS: "),
+        (
+            {"GH_TOKEN_1": "t", "GH_BROKER_TOKENS": "other-org=GH_TOKEN_1"},
+            "example-org has no token of its own",
+        ),
+    ],
+)
+def test_main_needs_a_token_for_every_owner(monkeypatch, capsys, env, why):
+    fresh = load_broker(monkeypatch, "example-org,other-org")
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    with pytest.raises(SystemExit) as e:
+        fresh.main()
+    assert e.value.code == 1
+    assert why in capsys.readouterr().err
+
+
+def test_a_link_in_a_body_is_not_a_target(monkeypatch):
+    fresh = two_owners(monkeypatch)
+    monkeypatch.setattr(
+        fresh.subprocess, "run", fake_git({"origin": "git@github.com:other-org/x.git"})
+    )
+    argv = [
+        "pr",
+        "comment",
+        "5",
+        "--body",
+        "see https://github.com/example-org/y/issues/2",
+    ]
+    assert fresh.request_token(argv, "/w") == ("t-other", None)
+
+
+def test_a_public_read_outside_a_checkout(monkeypatch):
+    fresh = two_owners(monkeypatch)
+    monkeypatch.setattr(fresh.subprocess, "run", fake_git({}))
+    assert fresh.request_token(
+        ["issue", "view", "1", "-R", "upstream/project"], "/"
+    ) == ("t-default", None)
+
+
+def test_no_owner_and_no_default_is_refused(monkeypatch):
+    fresh = two_owners(monkeypatch, default=None)
+    monkeypatch.setattr(fresh.subprocess, "run", fake_git({}))
+    token, why = fresh.request_token(
+        ["api", "graphql", "-f", "query={viewer{login}}"], "/"
+    )
+    assert token is None and "-R OWNER/REPO" in why
+
+
+def test_the_public_read_token_follows_the_owners_order(monkeypatch):
+    fresh = load_broker(monkeypatch, "example-org,other-org")
+    fresh.DEFAULT_TOKEN, fresh.OWNER_TOKENS = (
+        None,
+        {"other-org/": "t-other", "example-org/": "t-example"},
+    )
+    assert fresh.token_for("upstream/") == "t-example"
+
+
+def test_git_output_that_is_not_utf8(broker, monkeypatch):
+    seen = {}
+
+    def run(argv, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            "origin\tgit@github.com:other-org/x\N{REPLACEMENT CHARACTER}.git (fetch)\n",
+            "",
+        )
+
+    monkeypatch.setattr(broker.subprocess, "run", run)
+    assert broker.checkout_owner("/w") == "other-org/"
+    assert seen["errors"] == "replace"
+
+
+def test_a_token_refusal_is_logged_as_a_refusal_only(monkeypatch, capsys):
+    fresh = two_owners(monkeypatch)
+    request = {
+        "argv": ["search", "prs", "--owner", "example-org", "--owner", "other-org"]
+    }
+    serve_request(fresh, json.dumps(request).encode() + b"\n")
+    out = capsys.readouterr().out
+    assert "REFUSE" in out and "RUN" not in out

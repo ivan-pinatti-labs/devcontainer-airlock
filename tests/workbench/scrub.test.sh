@@ -68,9 +68,10 @@ rule 'ps --filter label=workbench.agent *' 'printf "%s\n" "workbench-claude-s-ca
 rule 'exec workbench-claude-s-calm-yak cat /tmp/airlock-conversation' 'printf "%s\n" dddddddd-1111-4111-8111-111111111111 not-an-id'
 rule 'secret inspect --showsecret *' 'echo token-value-0123456789'
 echo 'TOKEN=x' >"${HOME}/.env.secrets"
+touch "${PODMAN_STATE}/secret/gh-acme"
 WORKBENCH_ACCOUNTS=personal WORKBENCH_HISTORY="claude-personal=~/.claude-personal" \
   WORKBENCH_SCRUB_HOMES="claude=~/extra" WORKBENCH_SCRUB_SECRETS="~/.env.secrets" WORKBENCH_SCRUB_QUIET=5 \
-  run "${wb}" scrub
+  WORKBENCH_GH_SECRETS="acme=gh-acme beta=gh-gone" run "${wb}" scrub # pragma: allowlist secret
 check "scrub looks at everything, waiting for a running scan" 0 calls "localhost/airlock-base:local python3 -I - scan --manual"
 for h in "host claude ${HOME}/.claude" "host codex ${HOME}/.codex" "host claude ${HOME}/.claude-personal" \
   "host claude ${HOME}/extra" "workbench claude ${data}/claude" "workbench claude ${data}/claude-personal" \
@@ -90,6 +91,8 @@ assert "so does a workspace workbench" grep -qx "busy-all ${data}/claude-persona
 assert "and the history folder it mounts" grep -qx "busy-all ${HOME}/.claude-personal" "${got}/context"
 assert "the gh token is searched for" test -f "${got}/known/gh-broker-token"
 check "read from its podman secret" 0 calls "podman secret inspect --showsecret --format {{.SecretData}} gh-devcontainer"
+assert "an owner's own token is searched for too" test -f "${got}/known/gh-broker-token-acme"
+assert "not one whose secret does not exist" test ! -e "${got}/known/gh-broker-token-beta"
 assert "and the ssh key" test -f "${got}/known/ssh-key"
 assert "and the files of secrets named" grep -qx "TOKEN=x" "${got}/known-env/1"
 kill "${host_claude}"

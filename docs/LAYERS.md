@@ -93,6 +93,41 @@ reaches GitHub only by `git push` over ssh, and `main` only through the
 merge queue. The
 key's public half is added to your GitHub account as an authentication key.
 
+A fine grained token reaches the repositories of one owner. To work for more
+than one, give each other owner a token of its own, made the same way for
+that owner, in a podman secret of its own. Add the owner to the
+`WORKBENCH_GH_OWNERS` line you have (the first line of a setting is the one
+read, so edit it rather than add another), and name the secret in
+`WORKBENCH_GH_SECRETS`, `OWNER=SECRET` pairs separated by spaces or commas:
+
+The broker image has to be one that reads them, so update the images first
+(`make workbench-pull` or `make workbench-build`).
+
+```shell
+podman secret create gh-other-org /path/to/a/file/holding/its/token
+# in ~/.config/workbench/config:
+#   WORKBENCH_GH_OWNERS=my-org,other-org
+#   WORKBENCH_GH_SECRETS=other-org=gh-other-org
+host/workbench restart-broker
+```
+
+The owners without one keep using `WORKBENCH_GH_SECRET`, which is needed
+only while one is left. Each request then runs with one token, never more:
+the token of the owner it names (`-R`, a URL given as an argument,
+`--owner`, a search qualifier, `gh repo view`'s `OWNER/REPO`, a `gh api`
+path, a GraphQL `owner` field or `owner:` in the query), else of the
+repository gh picks in the folder it was run from (the remote `gh repo
+set-default` marked, else upstream, github or origin, as gh does). So a
+GraphQL call that names only ids, such as resolving a review thread, is made
+from a checkout of that repository. A request with no owner to tell gets the
+default token, and is refused when every owner has a token of its own; name
+the repository then (`-R`, or for `gh api` a `repos/OWNER/REPO` path or an
+`owner` field), or run it in a checkout. One naming owners with different
+tokens is refused: ask for one owner at a time. A wrong guess fails closed,
+since another owner's token cannot write to the repository and reads only
+what is public. A running broker keeps the tokens it started with, so
+restart it after a change.
+
 Each day, from the repository you are working on:
 
 ```shell

@@ -7,7 +7,10 @@ is logged to stdout with its level, so `podman logs gh-broker` is the record
 of what the workbench did on GitHub.
 
 The token comes from the GH_TOKEN environment variable, which the host
-passes as a podman secret and which never leaves this container. Refused:
+passes as a podman secret and which never leaves this container. Owners can
+have tokens of their own (GH_BROKER_TOKENS, see read_tokens), and then each
+request runs with the token of the owner it names, or of the repository gh
+picks in the folder it came from. Refused:
 anything not in /etc/gh-broker/allowlist.json, any repository or owner
 outside the allowed owners (-R, --owner, a URL, a search qualifier), flags
 that read a file (a release's assets and a workflow input read from @path
@@ -114,6 +117,70 @@ POLICIES = level_policies()
 _OWNER_NAMES = [o.strip() for o in os.environ.get("GH_BROKER_OWNERS", "").split(",") if o.strip()] or ALLOW["owners"]
 OWNER_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 OWNERS = tuple(o.lower() + "/" for o in _OWNER_NAMES if OWNER_NAME.match(o))
+
+# The tokens. A fine grained token reaches the repositories of one owner, so
+# an installation that works for several owners can give each its own:
+# GH_BROKER_TOKENS lists them, comma separated, as OWNER=VARIABLE, the
+# environment variable holding that owner's token (the host passes each as a
+# podman secret). GH_TOKEN is the default, for every owner without a token
+# of its own and for a request that names no owner the broker can tell.
+TOKEN_VAR = re.compile(r"^GH_TOKEN_[A-Z0-9_]{1,64}$")
+
+
+def read_tokens(environ):
+    """(the default token or None, {owner/: token}) from `environ`, or
+    ValueError saying what is wrong with GH_BROKER_TOKENS."""
+    by_owner = {}
+    for pair in environ.get("GH_BROKER_TOKENS", "").split(","):
+        pair = pair.strip()
+        if not pair:
+            continue
+        owner, sep, var = (part.strip() for part in pair.partition("="))
+        key = owner.lower() + "/"
+        if not sep or key not in OWNERS:
+            raise ValueError(f"'{pair}' is not OWNER=VARIABLE for an owner in GH_BROKER_OWNERS")
+        if not TOKEN_VAR.match(var) or not environ.get(var):
+            raise ValueError(f"'{pair}' names no GH_TOKEN_<NAME> variable holding a token")
+        if key in by_owner:
+            raise ValueError(f"{owner} is given two tokens")
+        by_owner[key] = environ[var]
+    return environ.get("GH_TOKEN") or None, by_owner
+
+
+def without_tokens(environ):
+    """`environ` less every token, what gh runs with: each run is handed
+    the one token it needs."""
+    return {
+        k: v for k, v in environ.items()
+        if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_BROKER_TOKENS") and not k.startswith("GH_TOKEN_")
+    }
+
+
+# Read by main() as the broker starts.
+DEFAULT_TOKEN, OWNER_TOKENS = None, {}
+BASE_ENV = without_tokens(os.environ)
+
+
+def token_for(owner):
+    """The token for `owner` (lower cased, with its trailing /). An owner
+    outside the allowed ones is reached only by a public read, which any
+    fine grained token can make: the default, else the own token of the
+    first owner in GH_BROKER_OWNERS that has one."""
+    if owner in OWNER_TOKENS:
+        return OWNER_TOKENS[owner]
+    return DEFAULT_TOKEN or next((OWNER_TOKENS[o] for o in OWNERS if o in OWNER_TOKENS), None)
+
+
+def gh(args, owner=None, token=None, **kwargs):
+    """subprocess.run of gh with `token`, else the token for `owner` (see
+    token_for), and no other."""
+    env = dict(BASE_ENV, GH_TOKEN=token or token_for(owner) or "")
+    return subprocess.run(["gh", *args], env=env, **kwargs)
+
+
+def repo_owner(repo):
+    """The owner of owner/name, lower cased, with its trailing /."""
+    return repo.split("/", 1)[0].lower() + "/"
 # The folder holding a folder per level, each with that level's socket.
 SOCK_DIR = os.environ.get("GH_BROKER_DIR", "/run/gh-broker")
 REPO_FLAGS = ("-R", "--repo")
@@ -208,9 +275,9 @@ def is_public(repo):
     if hit and now - hit[1] < PUBLIC_TTL:
         return hit[0]
     try:
-        p = subprocess.run(
-            ["gh", "api", f"repos/{key}", "--jq", ".visibility"],
-            capture_output=True, text=True, timeout=30,
+        p = gh(
+            ["api", f"repos/{key}", "--jq", ".visibility"],
+            repo_owner(key), capture_output=True, text=True, timeout=30,
         )
     except (subprocess.TimeoutExpired, OSError):
         return False
@@ -370,13 +437,19 @@ def parse_api(argv):
     return method, path, fields
 
 
-def api_ok(argv, policy):
+def api_parts(argv):
+    """(method, path, fields) of a `gh api` command line, or None when it
+    asks for another host, custom headers or a body read from a file, or
+    names no path."""
     parsed = parse_api(argv)
-    if parsed is None:
+    return None if parsed is None or parsed[1] is None else parsed
+
+
+def api_ok(argv, policy):
+    parts = api_parts(argv)
+    if parts is None:
         return False
-    method, path, fields = parsed
-    if path is None:
-        return False
+    method, path, fields = parts
     # A field value of @file reads it from a file here, in the broker.
     if any("=@" in f or f.startswith("@") for f in fields):
         return False
@@ -540,9 +613,10 @@ def review_args(argv):
     return repo, int(target), body
 
 
-def gh_api(*args):
-    """A JSON answer from `gh api`, or ValueError saying why there is none."""
-    p = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=30)
+def gh_api(repo, *args):
+    """A JSON answer from `gh api` with the token for `repo`'s owner, or
+    ValueError saying why there is none."""
+    p = gh(["api", *args], repo_owner(repo), capture_output=True, text=True, timeout=30)
     if p.returncode != 0:
         raise ValueError(p.stderr.strip() or "gh api failed")
     return json.loads(p.stdout)
@@ -566,9 +640,9 @@ def required_checks(repo, base):
     any ruleset's. Read from the branch, not from what the commit reports, so
     a required check that has not reported at all is still counted."""
     branch = urllib.parse.quote(base, safe="")
-    protection = gh_api(f"repos/{repo}/branches/{branch}").get("protection") or {}
+    protection = gh_api(repo, f"repos/{repo}/branches/{branch}").get("protection") or {}
     names = set((protection.get("required_status_checks") or {}).get("contexts") or [])
-    rules = gh_api(f"repos/{repo}/rules/branches/{branch}?per_page=100")
+    rules = gh_api(repo, f"repos/{repo}/rules/branches/{branch}?per_page=100")
     # One page is read; a full one may have more behind it, which could hold
     # a required check, so it is not read as the whole set.
     if len(rules) >= 100:
@@ -626,7 +700,7 @@ def approval_refusal(repo, number, body):
     what was verified."""
     if not body.strip():
         return "an approval says what was verified: give it a body", None
-    pr = gh_api(f"repos/{repo}/pulls/{number}")
+    pr = gh_api(repo, f"repos/{repo}/pulls/{number}")
     author = pr["user"]["login"]
     if pr["state"] != "open" or pr["draft"]:
         return f"{repo}#{number} is not an open pull request ready for review", None
@@ -636,7 +710,7 @@ def approval_refusal(repo, number, body):
     if ((pr["head"]["repo"] or {}).get("full_name") or "").lower() != repo.lower():
         return f"{repo}#{number} comes from a branch outside {repo}", None
     head = pr["head"]["sha"]
-    commits = gh_api(f"repos/{repo}/pulls/{number}/commits?per_page=100")
+    commits = gh_api(repo, f"repos/{repo}/pulls/{number}/commits?per_page=100")
     if not commits or len(commits) >= 100:
         return f"{repo}#{number} has no commits, or too many to check", None
     for c in commits:
@@ -648,7 +722,7 @@ def approval_refusal(repo, number, body):
     if commits[-1]["sha"] != head:
         return f"{repo}#{number} moved while it was checked; ask again", None
     owner, name = repo.split("/")
-    answer = gh_api("graphql", "-f", f"query={CHECKS_QUERY}", "-f", f"owner={owner}",
+    answer = gh_api(repo, "graphql", "-f", f"query={CHECKS_QUERY}", "-f", f"owner={owner}",
                     "-f", f"name={name}", "-F", f"number={number}")
     commit = answer["data"]["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"]
     why = checks_refusal(commit, head, required_checks(repo, pr["base"]["ref"]))
@@ -668,11 +742,11 @@ def bot_approval(repo, number, body):
     # -f, never -F: the body is text, and -F would read a body of @path from
     # that file.
     approve = [
-        "gh", "api", "-X", "POST", f"repos/{repo}/pulls/{number}/reviews",
+        "api", "-X", "POST", f"repos/{repo}/pulls/{number}/reviews",
         "-f", "event=APPROVE", "-f", f"commit_id={head}", "-f", f"body={body}", "--jq", ".state",
     ]
     try:
-        p = subprocess.run(approve, capture_output=True, text=True, timeout=60)
+        p = gh(approve, repo_owner(repo), capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired:
         return {"rc": 124, "out": "", "err": f"gh-broker: the approval of {repo}#{number}"
                 " timed out after 60s; read the pull request before asking again\n"}
@@ -742,12 +816,12 @@ def read_pr(repo, number, after):
     from the cursor `after` (None for the first page)."""
     owner, name = repo.split("/")
     cursor = ["-F", "after=null"] if after is None else ["-f", f"after={after}"]
-    p = subprocess.run(
+    p = gh(
         [
-            "gh", "api", "graphql", "-f", f"query={WAIT_QUERY}", "-f", f"owner={owner}",
+            "api", "graphql", "-f", f"query={WAIT_QUERY}", "-f", f"owner={owner}",
             "-f", f"name={name}", "-F", f"number={number}", *cursor,
         ],
-        capture_output=True, text=True, timeout=WAIT_READ_TIMEOUT,
+        repo_owner(repo), capture_output=True, text=True, timeout=WAIT_READ_TIMEOUT,
     )
     # A failed call can still print partial data; it is not a reading.
     if p.returncode != 0:
@@ -956,6 +1030,134 @@ def refusal(argv, level="hardened"):
     return None
 
 
+# Which token serves a request, when owners have tokens of their own. A
+# wrong pick fails closed: another owner's token cannot write here, and
+# reads only what is public.
+# A URL given as an argument of its own (`gh pr view <url>`), not one
+# inside a body or a title, nor a body or title that is only a URL.
+URL_ARG = re.compile(r"^(?:https?://)?(?:www\.)?github\.com/([^/\s]+)/\S*$", re.I)
+TEXT_FLAGS = ("--body", "-b", "--title", "-t", "--notes", "-n", "--message", "-m", "--search", "-S")
+# An owner written into a GraphQL query: repository(owner: "x", ...).
+QUERY_OWNER = re.compile(r"\bowner\s*:\s*\\?\"([A-Za-z0-9-]+)\\?\"")
+# Or through a variable: repository(owner: $org, ...) with -f org=x.
+QUERY_OWNER_VAR = re.compile(r"\bowner\s*:\s*\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+# Where a command reads a flag differently: `gh label create -d` is a
+# description, free text; `gh pr merge -m` is --merge, which takes no value.
+TEXT_FLAGS_ADDED = {"label create": ("--description", "-d"), "label edit": ("--description", "-d")}
+TEXT_FLAGS_REMOVED = {"pr merge": ("-m",)}
+
+
+def free_text(argv):
+    """The indexes in argv of the values of flags that take free text, in
+    the command argv runs."""
+    command = " ".join(argv[:2])
+    flags = (set(TEXT_FLAGS) | set(TEXT_FLAGS_ADDED.get(command, ()))) - set(TEXT_FLAGS_REMOVED.get(command, ()))
+    out = set()
+    for i, a in enumerate(argv):
+        # A flag's value is text even when it looks like a flag
+        # (--description -d): pflag takes it whole, as here.
+        if i in out:
+            continue
+        if a in flags:
+            out.add(i + 1)
+        elif a.startswith(tuple(f + "=" for f in flags if f.startswith("--"))):
+            out.add(i)
+    return out
+GITHUB_REMOTE = re.compile(
+    r"^(?:(?:https?|ssh|git)://(?:[^@/]+@)?(?:ssh\.)?github\.com(?::[0-9]+)?/"
+    r"|[^@/\s]+@(?:ssh\.)?github\.com:)([A-Za-z0-9-]+)/",
+    re.I,
+)
+# gh's own order among a checkout's remotes, after one `gh repo set-default`
+# marked.
+REMOTE_ORDER = ("upstream", "github", "origin")
+
+
+def named_owners(argv):
+    """The owners a command line names (-R, --owner, a URL given as an
+    argument, a search qualifier, `gh repo`'s OWNER/REPO, a `gh api` path
+    or a GraphQL `owner` field), lower cased, each with its trailing /."""
+    text = free_text(argv)
+    # Free text is no selector, even when it reads like one (-Rx/y).
+    scan = ["" if i in text else a for i, a in enumerate(argv)]
+    found = [m.group(1) for a in scan if (m := URL_ARG.match(a))]
+    found += [v.split("/", 1)[0] for v in flag_values(scan, REPO_FLAGS)]
+    found += flag_values(scan, OWNER_FLAGS)
+    found += [value.split("/", 1)[0] for _, value in qualifiers(argv)]
+    if argv[:1] == ["repo"]:
+        found += [a.split("/", 1)[0] for i, a in enumerate(scan[2:], 2)
+                  if plain_repo(a) and not (scan[i - 1].startswith("-") and "=" not in scan[i - 1])][:1]
+    parts = api_parts(argv) if argv[:1] == ["api"] else None
+    if parts:
+        segments = parts[1].split("?", 1)[0].split("/")
+        if len(segments) > 1 and segments[0] in ("repos", "orgs", "users"):
+            found.append(segments[1])
+        found += [f.split("=", 1)[1] for f in parts[2] if f.startswith("owner=")]
+        queries = [f for f in parts[2] if f.startswith("query=")]
+        found += [o for q in queries for o in QUERY_OWNER.findall(q)]
+        names = {v for q in queries for v in QUERY_OWNER_VAR.findall(q)} - {"owner"}
+        found += [f.split("=", 1)[1] for f in parts[2] if f.split("=", 1)[0] in names]
+    return {o.lower() + "/" for o in found if o}
+
+
+def git_lines(cwd, *args):
+    """The output lines of a read only git command in `cwd`, or none."""
+    try:
+        p = subprocess.run(
+            ["git", "-C", cwd, *args], env=BASE_ENV, capture_output=True, text=True,
+            errors="replace", timeout=10,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return []
+    return p.stdout.splitlines() if p.returncode == 0 else []
+
+
+def checkout_owner(cwd):
+    """The owner of the repository gh picks in `cwd`, as gh does: the one
+    `gh repo set-default` recorded, else the first GitHub remote of
+    upstream, github and origin, else the first GitHub remote. None when
+    it has none."""
+    remotes = {}
+    for line in git_lines(cwd, "remote", "-v"):
+        parts = line.split()
+        match = GITHUB_REMOTE.match(parts[1]) if len(parts) > 1 else None
+        if match:
+            remotes.setdefault(parts[0], match.group(1).lower() + "/")
+    for line in git_lines(cwd, "config", "--get-regexp", r"^remote\..*\.gh-resolved$"):
+        key, _, value = line.partition(" ")
+        name, value = key[len("remote."):-len(".gh-resolved")], value.strip()
+        if value == "base" and name in remotes:
+            return remotes[name]
+        if value != "base" and plain_repo(value):
+            return repo_owner(value)
+    for name in REMOTE_ORDER:
+        if name in remotes:
+            return remotes[name]
+    return next(iter(remotes.values()), None)
+
+
+def request_token(argv, cwd):
+    """(the token a request runs with, None), or (None, why it has none)."""
+    if not OWNER_TOKENS:
+        return DEFAULT_TOKEN, None
+    named = named_owners(argv)
+    # Owners outside the allowed ones are public reads; gh still works on
+    # the checkout's repository then, so its owner's token is the one.
+    owners = {o for o in named if o in OWNERS} or ({checkout_owner(cwd)} - {None})
+    tokens = {token_for(o) for o in owners}
+    if len(tokens) > 1:
+        return None, "it names owners with different tokens; ask for one owner at a time"
+    if tokens:
+        return tokens.pop(), None
+    if named or DEFAULT_TOKEN:
+        return token_for(None), None
+    return None, ("it names no owner and was not run in a checkout of one, and there is"
+                  " no default token; name the repository (-R OWNER/REPO, or for gh api"
+                  " a repos/OWNER/REPO path or an owner field), or run it in a checkout")
+
+
 def serve(conn, level):
     """Answer one connection, which came in on the socket of `level`."""
     with conn:
@@ -972,6 +1174,13 @@ def serve(conn, level):
             msg = f"gh-broker: refused: {why} (images/gh-broker/{files})\n"
             conn.sendall(json.dumps({"rc": 126, "out": "", "err": msg}).encode())
             return
+        cwd = req.get("cwd")
+        cwd = cwd if isinstance(cwd, str) and os.path.isdir(cwd) else "/"
+        token, why = request_token(argv, cwd)
+        if why is not None:
+            print("REFUSE", level, json.dumps(argv), why, flush=True)
+            conn.sendall(json.dumps({"rc": 126, "out": "", "err": f"gh-broker: refused: {why}\n"}).encode())
+            return
         print("RUN", level, json.dumps(argv), "in", req.get("cwd"), flush=True)
         if " ".join(argv[:2]) in POLICIES[level]["broker_commands"]:
             conn.sendall(json.dumps(wait_pr(*wait_args(argv))).encode())
@@ -985,11 +1194,11 @@ def serve(conn, level):
                 print("REFUSE", level, json.dumps(argv), reply["err"].strip(), flush=True)
             conn.sendall(json.dumps(reply).encode())
             return
-        cwd = req.get("cwd")
-        cwd = cwd if isinstance(cwd, str) and os.path.isdir(cwd) else "/"
         try:
-            p = subprocess.run(["gh", *argv], cwd=cwd, input=req.get("stdin") or "",
-                              capture_output=True, text=True, timeout=300)
+            p = gh(
+                argv, token=token, cwd=cwd, input=req.get("stdin") or "",
+                capture_output=True, text=True, timeout=300,
+            )
             reply = {"rc": p.returncode, "out": p.stdout, "err": p.stderr}
         except subprocess.TimeoutExpired:
             reply = {"rc": 124, "out": "", "err": "gh-broker: timed out after 300s\n"}
@@ -1017,11 +1226,20 @@ def listen(level):
 
 
 def main():
-    if not os.environ.get("GH_TOKEN"):
-        print("gh-broker: GH_TOKEN is not set; start it with the token's podman secret", file=sys.stderr)
-        sys.exit(1)
+    global DEFAULT_TOKEN, OWNER_TOKENS, BASE_ENV
     if not OWNERS or len(OWNERS) != len(_OWNER_NAMES):
         print("gh-broker: set GH_BROKER_OWNERS to the GitHub owners it may act on, comma separated (host: WORKBENCH_GH_OWNERS)", file=sys.stderr)
+        sys.exit(1)
+    try:
+        DEFAULT_TOKEN, OWNER_TOKENS = read_tokens(os.environ)
+    except ValueError as e:
+        print(f"gh-broker: GH_BROKER_TOKENS: {e}", file=sys.stderr)
+        sys.exit(1)
+    BASE_ENV = without_tokens(os.environ)
+    left = [o.rstrip("/") for o in OWNERS if o not in OWNER_TOKENS]
+    if left and not DEFAULT_TOKEN:
+        print(f"gh-broker: GH_TOKEN is not set, and {', '.join(left)} has no token of its own;"
+              " start it with the token's podman secret", file=sys.stderr)
         sys.exit(1)
     if not os.path.isdir(os.path.join(SOCK_DIR, "hardened")):
         print(f"gh-broker: no {SOCK_DIR}/hardened to listen in; the host mounts a folder per level", file=sys.stderr)

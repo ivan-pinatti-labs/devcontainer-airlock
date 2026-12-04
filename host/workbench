@@ -165,6 +165,11 @@
                           broker may act on, comma separated. Required
     WORKBENCH_GH_SECRET   the podman secret holding the GitHub token.
                           Default: gh-devcontainer
+    WORKBENCH_GH_SECRETS  tokens of their own for some owners: OWNER=SECRET
+                          pairs, separated by spaces or commas, each SECRET
+                          a podman secret (a fine grained token reaches one
+                          owner). The others use WORKBENCH_GH_SECRET, which
+                          is then needed only while one is left. Default: none
     WORKBENCH_SSH_KEY     the private key the ssh-agent holds, best one made
                           for this alone. Default: ~/.ssh/devcontainer/id_ed25519
     WORKBENCH_ROOT        the folder every workspace lives under (above)
@@ -276,7 +281,7 @@ load_config() {
   while IFS='=' read -r key value || [ -n "${key}" ]; do
     case "${key}" in
     '' | '#'*) continue ;;
-    WORKBENCH_ROOT | WORKBENCH_TAG | WORKBENCH_TZ | WORKBENCH_VOICE | WORKBENCH_AGENTS | WORKBENCH_ACCOUNTS | WORKBENCH_HISTORY | WORKBENCH_GH_OWNERS | WORKBENCH_GH_SECRET | WORKBENCH_SSH_KEY | WORKBENCH_REGISTRY | WORKBENCH_MIRROR | WORKBENCH_MIRROR_MIN_AGE | WORKBENCH_MIRROR_HEAP | WORKBENCH_DNS | WORKBENCH_SCRUB | WORKBENCH_SCRUB_HOMES | WORKBENCH_SCRUB_SECRETS | WORKBENCH_SCRUB_QUIET) ;;
+    WORKBENCH_ROOT | WORKBENCH_TAG | WORKBENCH_TZ | WORKBENCH_VOICE | WORKBENCH_AGENTS | WORKBENCH_ACCOUNTS | WORKBENCH_HISTORY | WORKBENCH_GH_OWNERS | WORKBENCH_GH_SECRET | WORKBENCH_GH_SECRETS | WORKBENCH_SSH_KEY | WORKBENCH_REGISTRY | WORKBENCH_MIRROR | WORKBENCH_MIRROR_MIN_AGE | WORKBENCH_MIRROR_HEAP | WORKBENCH_DNS | WORKBENCH_SCRUB | WORKBENCH_SCRUB_HOMES | WORKBENCH_SCRUB_SECRETS | WORKBENCH_SCRUB_QUIET) ;;
     *) die "unknown setting '${key}' in ${CONFIG}" ;;
     esac
     # Set in the environment, even to nothing, wins over the file.
@@ -426,6 +431,7 @@ REVIEW_LOGIN="${DATA}/review/codex"
 # the GitHub owners the broker may act on.
 SSH_KEY="${WORKBENCH_SSH_KEY:-${HOME}/.ssh/devcontainer/id_ed25519}"
 GH_SECRET="${WORKBENCH_GH_SECRET:-gh-devcontainer}"
+GH_SECRETS="${WORKBENCH_GH_SECRETS:-}"
 GH_OWNERS="${WORKBENCH_GH_OWNERS:-}"
 # Where `pull` takes prebuilt images from.
 REGISTRY="${WORKBENCH_REGISTRY:-ghcr.io/ivan-pinatti-labs}"
@@ -1371,6 +1377,72 @@ gh_dir() {
   esac
 }
 
+# The broker's tokens from the settings, checked, as podman options in
+# BROKER_SECRETS and GH_BROKER_TOKENS's value in BROKER_TOKENS; dies on a
+# setting that is wrong. Run before a running broker is removed, so a typo
+# leaves it serving.
+broker_tokens() {
+  if [[ -z "${GH_SECRETS}" ]]; then
+    podman secret exists "${GH_SECRET}" ||
+      die "no podman secret ${GH_SECRET}; create it: podman secret create ${GH_SECRET} <file holding the token>"
+  fi
+  [ -n "${GH_OWNERS}" ] ||
+    die "set WORKBENCH_GH_OWNERS in ${CONFIG} to the GitHub owners (users or organizations) the broker may act on, comma separated"
+  # Each owner's own token goes in as GH_TOKEN_<n>, and GH_BROKER_TOKENS
+  # tells the broker whose it is. The default token is needed while an owner
+  # is left without one of its own.
+  local pair owner secret n=0 owned="," owners pairs
+  BROKER_SECRETS=() BROKER_TOKENS=""
+  # Spaces or commas between pairs; read into an array, so nothing globs.
+  IFS=', ' read -r -a pairs <<<"${GH_SECRETS}"
+  # Compared as the broker reads them: without spaces, in lower case, and
+  # held to the names it takes, so a broker that would refuse to start is
+  # caught here, before a running one is removed.
+  local -a names
+  IFS=, read -r -a names <<<"${GH_OWNERS,,}"
+  owners=""
+  for owner in "${names[@]}"; do
+    # Spaces around a name, as the broker strips them; none inside it.
+    owner="${owner#"${owner%%[! ]*}"}" owner="${owner%"${owner##*[! ]}"}"
+    [ -n "${owner}" ] || continue
+    [[ "${owner}" =~ ^[a-z0-9][a-z0-9-]{0,38}$ ]] ||
+      die "WORKBENCH_GH_OWNERS: '${owner}' is not a GitHub user or organization name"
+    owners="${owners:+${owners},}${owner}"
+  done
+  # Commas and spaces alone name nobody, and a broker given no owner would
+  # not start, after the running one was removed.
+  [ -n "${owners}" ] ||
+    die "WORKBENCH_GH_OWNERS names no GitHub user or organization"
+  for pair in "${pairs[@]}"; do
+    owner="${pair%%=*}" secret="${pair#*=}"
+    [[ "${owner}" != "${pair}" && -n "${owner}" && -n "${secret}" ]] && [[ "${secret}" != *=* ]] ||
+      die "WORKBENCH_GH_SECRETS: '${pair}' is not OWNER=SECRET"
+    owner="${owner,,}"
+    case ",${owners}," in
+    *",${owner},"*) ;;
+    *) die "WORKBENCH_GH_SECRETS: ${owner} is not in WORKBENCH_GH_OWNERS" ;;
+    esac
+    podman secret exists "${secret}" ||
+      die "no podman secret ${secret} (the token for ${owner}); create it: podman secret create ${secret} <file holding the token>"
+    n=$((n + 1))
+    BROKER_SECRETS+=(--secret "${secret},type=env,target=GH_TOKEN_${n}")
+    BROKER_TOKENS="${BROKER_TOKENS:+${BROKER_TOKENS},}${owner}=GH_TOKEN_${n}"
+    case "${owned}" in *",${owner},"*) die "WORKBENCH_GH_SECRETS: ${owner} is given two tokens" ;; esac
+    owned="${owned}${owner},"
+  done
+  for owner in ${owners//,/ }; do
+    case "${owned}" in
+    *",${owner},"*) ;;
+    *)
+      podman secret exists "${GH_SECRET}" ||
+        die "no podman secret ${GH_SECRET}; create it: podman secret create ${GH_SECRET} <file holding the token>"
+      BROKER_SECRETS+=(--secret "${GH_SECRET},type=env,target=GH_TOKEN")
+      break
+      ;;
+    esac
+  done
+}
+
 start_broker() {
   local level mounts=()
   # Made first, so a session can mount its level's folder whichever broker
@@ -1390,10 +1462,7 @@ start_broker() {
     done
     return 0
   fi
-  podman secret exists "${GH_SECRET}" ||
-    die "no podman secret ${GH_SECRET}; create it: podman secret create ${GH_SECRET} <file holding the token>"
-  [ -n "${GH_OWNERS}" ] ||
-    die "set WORKBENCH_GH_OWNERS in ${CONFIG} to the GitHub owners (users or organizations) the broker may act on, comma separated"
+  broker_tokens
   podman rm -f gh-broker >/dev/null 2>&1 || true
   # WORKBENCH_ROOT, read only and not relabelled: the broker can read only
   # what a workbench has already labelled for this category, which is enough
@@ -1401,7 +1470,7 @@ start_broker() {
   podman run -d --name gh-broker \
     --userns=keep-id:uid=1000,gid=1000 "${LABEL_OPTS[@]}" \
     --cap-drop=all --security-opt no-new-privileges --read-only --tmpfs /tmp \
-    --secret "${GH_SECRET},type=env,target=GH_TOKEN" -e GH_BROKER_OWNERS="${GH_OWNERS}" \
+    "${BROKER_SECRETS[@]}" -e GH_BROKER_OWNERS="${GH_OWNERS}" ${BROKER_TOKENS:+-e "GH_BROKER_TOKENS=${BROKER_TOKENS}"} \
     "${mounts[@]}" \
     -v "${ROOT}:${ROOT}:ro" \
     "${BROKER_IMAGE}" >/dev/null
@@ -1678,6 +1747,7 @@ cmd_restart_proxy() {
 
 cmd_restart_broker() {
   local s
+  broker_tokens
   for s in $(stale_level_sessions); do
     echo "workbench: session ${s} runs at a level the broker no longer serves, so its gh stops; stop it and attach it again, as hardened (docs/MODES.md)" >&2
   done
@@ -2293,6 +2363,11 @@ scrub_context() {
     fi
   done < <(podman ps --filter label=workbench.agent --format '{{.Names}} {{index .Labels "workbench.agent"}} {{index .Labels "workbench.session"}}' 2>/dev/null || true)
   if podman secret exists "${GH_SECRET}" 2>/dev/null; then echo "secret gh-broker-token ${GH_SECRET}"; fi
+  local pair pairs
+  IFS=', ' read -r -a pairs <<<"${GH_SECRETS}"
+  for pair in "${pairs[@]}"; do
+    if podman secret exists "${pair#*=}" 2>/dev/null; then echo "secret gh-broker-token-${pair%%=*} ${pair#*=}"; fi
+  done
   if [ -f "${SSH_KEY}" ]; then echo "known ssh-key ${SSH_KEY}"; fi
   for f in ${WORKBENCH_SCRUB_SECRETS:-}; do echo "env ${f/#\~/${HOME}}"; done
 }
