@@ -1056,6 +1056,10 @@ def free_text(argv):
     flags = (set(TEXT_FLAGS) | set(TEXT_FLAGS_ADDED.get(command, ()))) - set(TEXT_FLAGS_REMOVED.get(command, ()))
     out = set()
     for i, a in enumerate(argv):
+        # A flag's value is text even when it looks like a flag
+        # (--description -d): pflag takes it whole, as here.
+        if i in out:
+            continue
         if a in flags:
             out.add(i + 1)
         elif a.startswith(tuple(f + "=" for f in flags if f.startswith("--"))):

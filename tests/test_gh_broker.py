@@ -1755,6 +1755,12 @@ def test_without_tokens(broker):
             "label create triage -R other-org/x -d https://github.com/example-org/guide",
             {"other-org/"},
         ),
+        (
+            "label edit triage -R other-org/x --description https://github.com/example-org/guide",
+            {"other-org/"},
+        ),
+        # A value that looks like a flag is still the value, and what follows counts.
+        ("label create triage --description -d -R other-org/x", {"other-org/"}),
         # pr merge's -m is --merge, which takes no value: the -R after it counts.
         ("pr merge -m -R other-org/x 5", {"other-org/"}),
         ("pr merge 5 -t subject -R other-org/x", {"other-org/"}),
