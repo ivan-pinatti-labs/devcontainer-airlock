@@ -857,6 +857,10 @@ def api_refusal(argv, policy):
     document = " ".join(f.split("=", 1)[1] for f in fields if f.startswith("query="))
     # Outside its string literals, so a value holding the word is not taken
     # for an operation.
+    # A comment or an escape can hide the word or a quote from the scans
+    # below, so neither is read past.
+    if "#" in document or "\\" in document:
+        return GRAPHQL_SYNTAX + listed
     keywords = len(re.findall(r"\bmutation\b", re.sub(r'"[^"]*"', '""', document)))
     if keywords > 1:
         return f"this GraphQL document holds more than one mutation; the broker takes one per call, from: {listed}"
@@ -866,23 +870,30 @@ def api_refusal(argv, policy):
                 f" as a mutation; give that value without it. Allowed mutations: {listed}")
     ops = mutation_fields(query)
     if ops is None:
-        # api_ok scans every field: the character may be in a variable.
+        # api_ok scans every field: what it cannot read may be in a variable.
         if mutation_fields(document) is not None:
-            return ("a field other than the query holds a character the broker does not parse"
-                    f" (a #, a backslash, non ASCII); allowed mutations: {listed}")
+            return ("a field other than the query holds text the broker does not parse (a #,"
+                    " a backslash, non ASCII, a quoted string with spaces); allowed mutations:"
+                    f" {listed}")
         return GRAPHQL_SYNTAX + listed
+    # The scan reads an alias written with a space before its colon as a
+    # field of its own.
+    if mutation_fields(re.sub(r"\s+:", ":", query)) != ops:
+        return ("write an alias with no space before its colon (a: field), which the broker"
+                f" reads as a field otherwise; allowed mutations: {listed}")
     # A directive (`@include`) reads as a field to mutation_fields, so its
     # name is not taken for an operation.
     directives = set(re.findall(r"@\s*(\w+)", document))
-    refused = sorted({op for op in ops if op not in policy["graphql_mutations"] and op not in directives})
+    ops = [op for op in ops if op not in directives]
+    refused = sorted({op for op in ops if op not in policy["graphql_mutations"]})
     if refused:
         return f"this GraphQL mutation is not allowed: {', '.join(refused)} not one of: {listed}"
+    if len(ops) > 1:
+        return f"this GraphQL document runs more than one operation; send each as a call of its own, from: {listed}"
     if "@" in document:
         return GRAPHQL_SYNTAX + listed
     if not ops:
         return f"this GraphQL mutation runs no operation; allowed mutations: {listed}"
-    if len(ops) > 1:
-        return f"this GraphQL document runs more than one operation; send each as a call of its own, from: {listed}"
     return API_REFUSED
 
 

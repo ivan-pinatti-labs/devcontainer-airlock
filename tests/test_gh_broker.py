@@ -436,7 +436,7 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         ),
         (
             "api graphql -f query=mutation{resolveReviewThread(x){y}} -f body=a#b",
-            "a field other than the query holds a character",
+            "a field other than the query holds text the broker does not parse",
         ),
         (
             "api graphql -f query=mutation{addComment(x){clientMutationId@include(if:true)}}",
@@ -483,6 +483,14 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
             "syntax the broker does not parse",
         ),
         ("api graphql -f query=mutation{}", "runs no operation"),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x){y}}#mutation",
+            "syntax the broker does not parse",
+        ),
+        (
+            "api graphql -f query=mutation{a:resolveReviewThread(x){y@include(if:true)}b:resolveReviewThread(x){y}}",
+            "runs more than one operation",
+        ),
         ("api https://api.github.com/graphql -f query=mutation{x{y}}", "gh api call"),
         (
             "api graphql -H X-Foo:1 -f query=mutation{resolveReviewThread(x){y}}",
@@ -497,6 +505,24 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
 )
 def test_refusal_says_why(broker, command, why):
     assert why in broker.refusal(command.split())
+
+
+@pytest.mark.parametrize(
+    ("fields", "why"),
+    [
+        (
+            ["query=mutation{first : resolveReviewThread(x){y}}"],
+            "write an alias with no space before its colon",
+        ),
+        (
+            ["query=mutation{resolveReviewThread(x){y}}", 'id=two "quoted words"'],
+            "a field other than the query holds text the broker does not parse",
+        ),
+    ],
+)
+def test_a_graphql_refusal_with_spaces_says_why(broker, fields, why):
+    argv = ["api", "graphql"] + [a for f in fields for a in ("-f", f)]
+    assert why in broker.refusal(argv)
 
 
 def test_an_api_reason_never_names_what_api_ok_allows(broker):
