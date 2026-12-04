@@ -412,6 +412,59 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         ("pr merge 25 --admin", "merge queue"),
         ("api -X DELETE repos/example-org/x", "gh api call"),
         ("pr create -t t -dF -", "-dF is a short flag followed by more characters"),
+        # The gh api refusals that read as a broker bug say what to do
+        # instead, and only when that is what refused the call.
+        ("api search/repositories?q=x", "gh search issues or gh search prs"),
+        ("api /search/code?q=x", "code and repository searches are not available"),
+        ("api --jq .items search/issues?q=x", "gh search issues or gh search prs"),
+        (
+            "api https://api.github.com/Search/issues?q=x",
+            "gh search issues or gh search prs",
+        ),
+        ("api -X POST search/issues", "gh api call"),
+        ("api search/issues -f q=x", "gh api call"),
+        (
+            "api graphql -f query=mutation{a:resolveReviewThread(x){y}b:resolveReviewThread(x){y}}",
+            "runs more than one operation; send each as a call of its own, from: resolveReviewThread",
+        ),
+        (
+            "api /graphql -f query=mutation{a{b}}mutation{c{d}}",
+            "holds more than one mutation; the broker takes one per call",
+        ),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x){y}}mutation{addComment(x){y}}",
+            "holds more than one mutation; the broker takes one per call",
+        ),
+        (
+            "api graphql -f query=mutation{a(x)@include(if:true){y}}mutation{b{c}}",
+            "holds more than one mutation; the broker takes one per call",
+        ),
+        ("api graphql -f query=mutation{addComment(x){y}}", "addComment not one of"),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x){y}addComment(x){y}}",
+            "addComment not one of",
+        ),
+        (
+            "api graphql -f query=mutation{addComment(x){y}} -f id=a@b",
+            "addComment not one of",
+        ),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x)@include(if:true){y}}",
+            "syntax the broker does not parse",
+        ),
+        (
+            "api graphql -f query=mutation{resolveReviewThread(x){y}}#c",
+            "syntax the broker does not parse",
+        ),
+        ("api graphql -f query=mutation{}", "runs no operation"),
+        ("api https://api.github.com/graphql -f query=mutation{x{y}}", "gh api call"),
+        (
+            "api graphql -H X-Foo:1 -f query=mutation{resolveReviewThread(x){y}}",
+            "gh api call",
+        ),
+        ("api graphql -f query=@m.graphql", "gh api call"),
+        ("api repos/example-org/x --input search/body.json", "gh api call"),
+        ("api", "gh api call"),
         ("", "no command"),
         ("issue view 1 -R upstream/hidden", "allowed owner, and not public"),
     ],

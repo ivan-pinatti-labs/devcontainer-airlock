@@ -328,7 +328,10 @@ def mutation_fields(query):
     return names
 
 
-def api_ok(argv, policy):
+def parse_api(argv):
+    """A gh api call's (method, path, fields), or None when it uses a flag
+    the broker never takes: another host, custom headers, or a request body
+    read from a file."""
     rest = argv[1:]
     method = None
     path = None
@@ -336,12 +339,10 @@ def api_ok(argv, policy):
     i = 0
     while i < len(rest):
         a = rest[i]
-        # Nothing here needs another host, custom headers or a request body
-        # read from a file.
         if a in ("--hostname", "-H", "--header", "--input") or a.startswith(
             ("--hostname=", "--header=", "--input=", "-H")
         ):
-            return False
+            return None
         # Combined short forms, -XPOST and -fbody=..., split into flag and
         # value, which pflag reads without one leading `=` (-X=GET).
         if len(a) > 2 and a[:2] in ("-X", "-f", "-F") and not a.startswith("--"):
@@ -366,6 +367,14 @@ def api_ok(argv, policy):
         elif path is None and not a.startswith("-"):
             path = a.lstrip("/")
         i += 1
+    return method, path, fields
+
+
+def api_ok(argv, policy):
+    parsed = parse_api(argv)
+    if parsed is None:
+        return False
+    method, path, fields = parsed
     if path is None:
         return False
     # A field value of @file reads it from a file here, in the broker.
@@ -807,6 +816,53 @@ def wait_pr(repo, number, timeout, sleep=time.sleep, clock=time.monotonic):
             "err": f"gh-broker: {repo}#{number} unchanged after {timeout}s\n"}
 
 
+API_REFUSED = (
+    "this gh api call is not allowed: only reads, review comment replies and the"
+    " listed GraphQL mutations, on the allowed owners (reads of a public repository too)")
+
+
+def api_refusal(argv, policy):
+    """Why api_ok refused a gh api call, named where the generic answer reads
+    as a broker bug: a search endpoint, and a GraphQL document whose
+    mutations would each be allowed on their own. Read from the same parse
+    api_ok makes, and given only when that is what refused the call."""
+    parsed = parse_api(argv)
+    if parsed is None or parsed[1] is None:
+        return API_REFUSED
+    method, path, fields = parsed
+    if any("=@" in f or f.startswith("@") for f in fields):
+        return API_REFUSED
+    endpoint = re.sub(r"^https?://api\.github\.com/", "", path, flags=re.I).lower()
+    # A search read is refused for its endpoint alone: a write, or one with
+    # fields, is refused whatever its endpoint.
+    if endpoint.startswith("search/") and method in (None, "GET") and not fields:
+        return ("gh api search endpoints are not taken here: search issues and pull requests"
+                " with gh search issues or gh search prs; code and repository searches are"
+                " not available through the broker")
+    query = " ".join(fields)
+    # The exact path api_ok checks: a full URL to graphql is refused there
+    # for being a POST elsewhere, so no mutation reason is given for it.
+    if path != "graphql" or not re.search(r"\bmutation\b", query):
+        return API_REFUSED
+    listed = ", ".join(sorted(policy["graphql_mutations"])) or "none"
+    if len(re.findall(r"\bmutation\b", query)) != 1:
+        return f"this GraphQL document holds more than one mutation; the broker takes one per call, from: {listed}"
+    ops = mutation_fields(query)
+    # A directive (`@include`) in the document reads as a field to
+    # mutation_fields; another field's value may hold an `@` of its own.
+    document = " ".join(f.split("=", 1)[1] for f in fields if f.startswith("query="))
+    if ops is None or "@" in document:
+        return ("this GraphQL document uses syntax the broker does not parse (a comment,"
+                " an escape, a fragment, a directive, a string with spaces); allowed"
+                f" mutations: {listed}")
+    if not ops:
+        return f"this GraphQL mutation runs no operation; allowed mutations: {listed}"
+    refused = sorted({op for op in ops if op not in policy["graphql_mutations"]})
+    if refused:
+        return f"this GraphQL mutation is not allowed: {', '.join(refused)} not one of: {listed}"
+    return f"this GraphQL document runs more than one operation; send each as a call of its own, from: {listed}"
+
+
 def allowed(argv, level="hardened"):
     return refusal(argv, level) is None
 
@@ -831,10 +887,7 @@ def refusal(argv, level="hardened"):
                 " starts with - as --flag=value, or inside a quoted query that starts"
                 " with another term")
     if argv[0] == "api":
-        return None if api_ok(argv, policy) else (
-            "this gh api call is not allowed: only reads, review comment replies"
-            " and the listed GraphQL mutations, on the allowed owners (reads of a"
-            " public repository too)")
+        return None if api_ok(argv, policy) else api_refusal(argv, policy)
     if " ".join(argv[:2]) not in policy["commands"]:
         return f"'gh {' '.join(argv[:2])}' is not on the allowlist at the {level} level"
     if not repos_ok(argv) and not public_read_ok(argv, policy):
