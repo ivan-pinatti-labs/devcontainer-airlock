@@ -218,10 +218,12 @@ path and the paths under it (transcripts and memory, nothing else) is
 mounted into the matching workbench, so `claude --resume` there lists the
 sessions started on the host, and the other way round. A history folder
 counts as the workspace's when every session in it started in the
-workspace or under it, in a directory whose name is the folder's (where a
-session went afterwards does not matter); one with no transcripts yet
+workspace or under it; one with no transcripts yet
 counts only when it is the workspace's own. `up` names a folder it leaves
-out because of where a session in it started, and that directory. The
+out because of where a session in it started, and that directory. Where
+a session went after it started is not checked, so a host session that
+started in the workspace and then worked elsewhere is shared with what it
+read there. The
 workbench's own `projects` folder and its mount points
 are made as the user before the start, so Claude Code can still create a
 folder of its own beside them.
@@ -687,7 +689,11 @@ delete`, `secret`), repositories and owners outside `WORKBENCH_GH_OWNERS`
 qualifier in a search, `gh search`'s or a list's `--search`), `gh api` with
 a method other than GET, and GraphQL
 mutations, except the two writes `allowlist.json` names (a reply to a review
-comment, and `resolveReviewThread`). Reads are the exception to the owners:
+comment, and `resolveReviewThread`). So is an argument that groups short
+flags (`-dF`, which gh reads as `-d -F`) or attaches a value to one other
+than `-R`, `-F`, `-S` and `gh api`'s `-X` and `-f`: each flag goes as an
+argument of its own, and a value starting with `-` as `--flag=value` or
+inside a quoted query that starts with another term. Reads are the exception to the owners:
 the commands under `public_reads` (issue, pull request and release `list`
 and `view`) and `gh api` GETs under `repos/` may name a repository outside
 them when GitHub says it is public, so an upstream issue can be followed.
@@ -770,8 +776,23 @@ running the one review command it allows.
 
 ```shell
 host/workbench review-login                  # once, on the host
+git fetch --no-recurse-submodules origin +refs/heads/main:refs/remotes/origin/main
 l2 --review -- make cross-review             # in a workbench
 ```
+
+Fetch first, in the workbench, as a call of its own, from `origin` as the
+repository the pull request targets (not a fork), and start the review
+only once it succeeded. The script diffs the branch against `origin/main`,
+and the L2 run cannot fetch it (no network, no ssh-agent), so its own
+fetch fails and it reviews against whatever `origin/main` the clone last
+fetched. After a sibling pull request merges, that copy is stale; a fetch
+that failed (an ssh-agent holding no key, say) leaves it stale too. The
+explicit destination updates `origin/main` even in a clone that fetches
+only its own branch by default, and `--no-recurse-submodules` keeps git out
+of submodule metadata an L2 run can write. The fetch is an ordinary git
+command in the workbench, like the commit and the push around it; `l2`
+does not add a fetch of its own, so a review never reaches the network
+from the workbench unasked.
 
 `review-login` runs Codex's device login in the broker's image, on its
 network, into `~/.local/share/workbench/review/codex`, so the code to enter
