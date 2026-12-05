@@ -157,7 +157,7 @@ RUN_DOES='echo "${GIT_TOP}/evil" >"${GIT_COMMON}/commondir"' run "${l2}" make
 check "a run that plants a commondir fails" 3 err \
   "l2: during this run these files appeared, which change where git finds its directory or configuration:"
 check "naming it" 3 err "  ${repo}/.git/commondir"
-check "saying it is moved aside" 3 err "l2: each is moved aside, to its name plus .l2-made-TIME-PID."
+check "saying it is moved aside" 3 err "l2: each is moved aside, to its name plus .l2-made-RANDOM"
 assert "the commondir is gone" test ! -e "${repo}/.git/commondir"
 assert "kept under another name" made "${repo}/.git/commondir"
 /bin/rm -rf "${repo}"/.git/*.l2-made-*
@@ -180,29 +180,47 @@ check "are both reported" 3 err "  ${repo}/Makefile"
 check "and git status still suggested" 3 err "l2: review them (git status, git diff) before anything runs them."
 /bin/rm -rf "${repo}"/.git/*.l2-made-*
 
-# One that cannot be moved aside is named, and git status is not suggested.
+# One that cannot be moved aside is removed instead.
 stub mv 'exit 1'
 # shellcheck disable=SC2016
+RUN_DOES='echo x >"${GIT_COMMON}/commondir"' run "${l2}" make
+check "a planted file that cannot be moved aside" 3 err "  ${repo}/.git/commondir"
+assert "is removed" test ! -e "${repo}/.git/commondir"
+
+# One that can be neither is named, and git status is not suggested.
+stub rm 'exit 1'
+# shellcheck disable=SC2016
 RUN_DOES='echo x >"${GIT_COMMON}/commondir"; echo changed >>"${GIT_TOP}/Makefile"' run "${l2}" make
-/bin/rm "${__scratch}/bin/mv"
+/bin/rm "${__scratch}/bin/mv" "${__scratch}/bin/rm"
 check "a planted file that stays is named" 3 err \
-  "l2: and these could not be moved aside; remove them before running git in this tree:"
+  "l2: and these could be neither moved aside nor removed; remove them before running git in this tree:"
 check "and the review waits for it" 3 err "l2: review them (git diff) once the files above are removed"
 /bin/rm "${repo}/.git/commondir"
 echo "all:" >"${repo}/Makefile"
 
-# Stopped by a signal, l2 still moves them aside.
+# A signal is taken once podman returns: the checks still run, then l2 exits
+# with it.
 # shellcheck disable=SC2016
 RUN_DOES='echo x >"${GIT_COMMON}/commondir"; kill -TERM "${PPID}"' run "${l2}" make
-check "a run stopped by TERM still moves it aside" 143 err "  ${repo}/.git/commondir"
+check "a run stopped by TERM still moves a planted file aside" 3 err "  ${repo}/.git/commondir"
 assert "so it is gone" test ! -e "${repo}/.git/commondir"
-# shellcheck disable=SC2016
-RUN_DOES='echo x >"${GIT_COMMON}/commondir"; kill -HUP "${PPID}"' run "${l2}" make
-check "or by HUP" 129 err "  ${repo}/.git/commondir"
-# shellcheck disable=SC2016
-RUN_DOES='echo x >"${GIT_COMMON}/commondir"; kill -INT "${PPID}"' run "${l2}" make
-check "or by INT" 130 err "  ${repo}/.git/commondir"
 /bin/rm -rf "${repo}"/.git/*.l2-made-*
+RUN_DOES='kill -TERM "${PPID}"' run "${l2}" true
+check "and with nothing planted exits as stopped by TERM" 143 calls "podman run"
+RUN_DOES='kill -HUP "${PPID}"' run "${l2}" true
+check "or by HUP" 129 calls "podman run"
+RUN_DOES='kill -INT "${PPID}"' run "${l2}" true
+check "or by INT" 130 calls "podman run"
+
+# Every directory between the tree and a git directory inside it is pinned,
+# and submodules' git directories are read only.
+mkdir -p "${repo}/meta/git/modules"
+GIT_COMMON="${repo}/meta/git" GIT_DIR_OF="${repo}/meta/git" run "${l2}" true
+check "a git directory deeper in the tree pins each directory above it" 0 calls \
+  "-v ${repo}/meta:${repo}/meta:rw -v ${repo}/meta/git:${repo}/meta/git:rw"
+check "its submodules' git directories read only" 0 calls \
+  "-v ${repo}/meta/git/modules:${repo}/meta/git/modules:ro"
+/bin/rm -rf "${repo}/meta"
 
 # Those that exist are mounted read only; one left alone passes.
 echo "keep" >"${repo}/.git/config.worktree"

@@ -50,13 +50,16 @@
 # git finds its directory and configuration through (commondir, gitdir,
 # config.worktree, a .git file) are mounted read only when they exist; one
 # that appeared during the run is moved aside after it, and the run fails the
-# same way. Other worktrees' git directories are read only.
+# same way. Other worktrees' and submodules' git directories are read only.
 #
 # Exit status codes:
-#   2    usage error
-#   3    the run changed a path the workbench or the host execute
+#   2    usage error, or a git file above that is not a plain file
+#   3    the run changed a path the workbench or the host execute, or made
+#        one of git's files above
 #   4    this call ran inside Claude Code's command sandbox, where the
 #        engine's socket is blocked
+#   129, 130, 143
+#        l2 was stopped by HUP, INT or TERM (after the checks above)
 #   any  otherwise, the exit status of COMMAND
 
 set -o errexit
@@ -146,13 +149,27 @@ if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   gitdir="$(git rev-parse --path-format=absolute --git-dir)"
   args+=(-v "${top}:${top}:${mode}")
   # The git directories are mount points of their own, even inside the tree,
-  # so a run cannot move one aside and leave another in its place. Other
-  # worktrees' git directories are read only: a run has no business there,
-  # and their commondir would redirect git as surely as this one's.
+  # and so is every directory between the tree and them, so a run cannot
+  # move one aside and leave another in its place. Other worktrees' and
+  # submodules' git directories are read only: a run has no business there,
+  # and their config or commondir is read by the workbench's git as surely as
+  # this one's (git status looks into submodules).
   git_mode=rw
-  [[ "${common}/" == "${top}"/* ]] && git_mode="${mode}"
-  args+=(-v "${common}:${common}:${git_mode}")
-  [[ -d "${common}/worktrees" ]] && args+=(-v "${common}/worktrees:${common}/worktrees:ro")
+  chain=("${common}")
+  if [[ "${common}/" == "${top}"/* ]]; then
+    git_mode="${mode}"
+    d="${common%/*}"
+    while [[ "${d}" != "${top}" ]]; do
+      chain=("${d}" "${chain[@]}")
+      d="${d%/*}"
+    done
+  fi
+  for d in "${chain[@]}"; do
+    args+=(-v "${d}:${d}:${git_mode}")
+  done
+  for d in worktrees modules; do
+    [[ -d "${common}/${d}" ]] && args+=(-v "${common}/${d}:${common}/${d}:ro")
+  done
   [[ "${gitdir}" == "${common}" ]] || args+=(-v "${gitdir}:${gitdir}:${git_mode}")
   args+=(-v "${common}/config:${common}/config:ro")
   mkdir -p "${common}/hooks"
@@ -285,39 +302,41 @@ fi
 
 # Moves aside each guarded file that appeared during the run, so no later git
 # command reads it; a git command elsewhere may have made it, so it is kept,
-# under a name git does not read. Each is a direct child of a git directory
-# or of the tree, all mount points, so no link stands in the way.
+# under a name git does not read, or removed when it cannot be moved. Each is
+# a direct child of a git directory or of the tree, all mount points, so no
+# link stands in the way.
 planted=()
 stuck=()
 put_aside() {
-  local f aside
+  local f
   for f in "${absent[@]}"; do
     [[ -e "${f}" || -L "${f}" ]] || continue
     planted+=("${f}")
-    aside="${f}.l2-made-$(date +%s)-$$"
-    mv -T -- "${f}" "${aside}" || stuck+=("${f}")
+    mv -T -- "${f}" "$(mktemp -u "${f}.l2-made-XXXXXXXXXX")" || rm -rf -- "${f}" || stuck+=("${f}")
   done
   [[ ${#planted[@]} -gt 0 ]] || return 0
   echo "" >&2
   echo "l2: during this run these files appeared, which change where git finds its directory or configuration:" >&2
   printf '  %s\n' "${planted[@]}" >&2
   if [[ ${#stuck[@]} -gt 0 ]]; then
-    echo "l2: and these could not be moved aside; remove them before running git in this tree:" >&2
+    echo "l2: and these could be neither moved aside nor removed; remove them before running git in this tree:" >&2
     printf '  %s\n' "${stuck[@]}" >&2
   else
-    echo "l2: each is moved aside, to its name plus .l2-made-TIME-PID." >&2
+    echo "l2: each is moved aside, to its name plus .l2-made-RANDOM (or removed, failing that)." >&2
   fi
   echo "l2: a run that does this may be trying to run a command in the workbench; review what it ran." >&2
 }
-# Stopped by a signal, l2 still moves them aside (once podman has returned).
-trap 'put_aside; exit 129' HUP
-trap 'put_aside; exit 130' INT
-trap 'put_aside; exit 143' TERM
+# A signal is only noted, never acted on early: bash takes it once podman has
+# returned, and l2 then still moves the files aside and checks before exiting
+# with it.
+signalled=0
+trap 'signalled=129' HUP
+trap 'signalled=130' INT
+trap 'signalled=143' TERM
 
 before="$(snapshot)"
 status=0
 podman "${args[@]}" "${envs[@]}" "${image}" "$@" || status=$?
-trap - HUP INT TERM
 # 125 is podman's own failure; with --review, the likely one is an engine
 # started before the review broker existed, which has no folder to mount.
 if [[ "${review}" = true && "${status}" -eq 125 ]]; then
@@ -340,4 +359,5 @@ if [[ "${before}" != "${after}" ]]; then
   fi
 fi
 [[ "${changed}" = false ]] || exit 3
+[[ "${signalled}" -eq 0 ]] || exit "${signalled}"
 exit "${status}"
