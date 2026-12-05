@@ -717,8 +717,12 @@ than `-R`, `-F`, `-S` and `gh api`'s `-X` and `-f`: each flag goes as an
 argument of its own, and a value starting with `-` as `--flag=value` or
 inside a quoted query that starts with another term. Reads are the exception to the owners:
 the commands under `public_reads` (issue, pull request and release `list`
-and `view`) and `gh api` GETs under `repos/` may name a repository outside
-them when GitHub says it is public, so an upstream issue can be followed.
+and `view`, and `gh search` issues, prs, code and repos) and `gh api` GETs under `repos/` may name
+a repository outside them when GitHub says it is public, so an upstream
+issue can be followed. A search that names no repository or owner at all
+reaches whatever the token can read, so the token's own scope is what holds
+it; with only per-owner tokens it needs the default one, or a checkout to
+pick an owner's.
 The broker asks GitHub (`repos/<owner>/<repo>`, with the token) and keeps
 the answer for ten minutes; anything private, missing, or not plain
 `owner/name` stays refused, and so does every write. GraphQL queries are

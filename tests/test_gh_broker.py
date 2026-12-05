@@ -160,7 +160,8 @@ CASES = [
     (False, "secret list"),
     (False, "api user"),
     # Search is scoped by --owner as well as --repo, and by qualifiers in the
-    # query; each is held to the same owners.
+    # query; each is held to the same owners, or for a repository outside
+    # them, to one GitHub says is public.
     (True, "search issues flaky --owner example-org"),
     (True, "search prs --owner=EXAMPLE-ORG --state open"),
     (True, "search issues --repo example-org/x,example-org/y deadlock"),
@@ -215,7 +216,22 @@ CASES = [
     (False, "issue view 1 -R github.com/upstream/project"),
     (False, "issue view 1 -R upstream/.."),
     (False, "pr view https://github.com/upstream/hidden/pull/3"),
-    (False, "search issues repo:upstream/project"),
+    # Searches are reads too (#343): a repo: qualifier outside the owners
+    # must be public, and an org:, user: or owner: one there is refused.
+    (True, "search issues repo:upstream/project"),
+    (True, "search code JsonFormatter repo:upstream/project"),
+    (True, "search repos exporter"),
+    (True, "search code flaky --owner example-org"),
+    (False, "search code JsonFormatter repo:upstream/hidden"),
+    (False, "search code JsonFormatter org:upstream"),
+    (False, "search repos exporter --owner upstream"),
+    # An --owner among the owners may join a public repository outside them.
+    (True, "search issues flaky --owner example-org --repo upstream/project"),
+    (True, "search issues flaky --owner=EXAMPLE-ORG repo:upstream/project"),
+    (False, "search issues flaky --owner upstream --repo upstream/project"),
+    (False, "search issues flaky --owner example-org,upstream --repo upstream/project"),
+    (False, "search issues flaky --owner example-org --repo upstream/hidden"),
+    (False, "search issues flaky --owner= --repo upstream/project"),
     (True, "api repos/upstream/project/issues/1035"),
     (True, "api repos/upstream/project/releases?per_page=5"),
     (False, "api repos/upstream/hidden/issues/1"),
@@ -408,14 +424,18 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         ("auth token", "handles credentials, and is never run here"),
         ("repo delete example-org/x", "not on the allowlist"),
         ("pr view 1 -R evil/x", "allowed owner"),
-        ("search issues --owner evil", "allowed owner"),
+        (
+            "search issues --owner evil",
+            "an owner outside them (--owner, org:, user:) never",
+        ),
+        ("search code x repo:upstream/hidden", "only when it is public"),
         ("pr merge 25 --admin", "merge queue"),
         ("api -X DELETE repos/example-org/x", "gh api call"),
         ("pr create -t t -dF -", "-dF is a short flag followed by more characters"),
         # The gh api refusals that read as a broker bug say what to do
         # instead, and only when that is what refused the call.
-        ("api search/repositories?q=x", "gh search issues or gh search prs"),
-        ("api /search/code?q=x", "gh search issues or gh search prs"),
+        ("api search/repositories?q=x", "gh search issues, prs, code"),
+        ("api /search/code?q=x", "gh search issues, prs, code"),
         ("api search/../repos/example-org/x", "gh api call"),
         ("api search/%2E%2E/repos/example-org/x", "gh api call"),
         (
@@ -446,10 +466,10 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
             "api graphql -f query=mutation{addComment(x){clientMutationId@include(if:true)}}",
             "addComment not one of",
         ),
-        ("api --jq .items search/issues?q=x", "gh search issues or gh search prs"),
+        ("api --jq .items search/issues?q=x", "gh search issues, prs, code"),
         (
             "api https://api.github.com/Search/issues?q=x",
-            "gh search issues or gh search prs",
+            "gh search issues, prs, code",
         ),
         ("api -X POST search/issues", "gh api call"),
         ("api search/issues -f q=x", "gh api call"),
@@ -815,11 +835,11 @@ def test_the_trees_levels_each_hold_the_one_before(broker):
         ({"add": {"commands": ["gpg-key list"]}}, "they handle credentials"),
         (
             {"add": {"public_reads": ["pr comment"]}},
-            "a public read is a list or view command",
+            "a public read is a list or view or search command",
         ),
         (
             {"add": {"public_reads": ["status"]}},
-            "a public read is a list or view command",
+            "a public read is a list or view or search command",
         ),
     ],
 )
