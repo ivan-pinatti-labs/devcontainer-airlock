@@ -225,6 +225,13 @@ CASES = [
     (False, "search code JsonFormatter repo:upstream/hidden"),
     (False, "search code JsonFormatter org:upstream"),
     (False, "search repos exporter --owner upstream"),
+    # An --owner among the owners may join a public repository outside them.
+    (True, "search issues flaky --owner example-org --repo upstream/project"),
+    (True, "search issues flaky --owner=EXAMPLE-ORG repo:upstream/project"),
+    (False, "search issues flaky --owner upstream --repo upstream/project"),
+    (False, "search issues flaky --owner example-org,upstream --repo upstream/project"),
+    (False, "search issues flaky --owner example-org --repo upstream/hidden"),
+    (False, "search issues flaky --owner= --repo upstream/project"),
     (True, "api repos/upstream/project/issues/1035"),
     (True, "api repos/upstream/project/releases?per_page=5"),
     (False, "api repos/upstream/hidden/issues/1"),

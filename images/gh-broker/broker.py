@@ -306,8 +306,11 @@ def public_read_ok(argv, policy):
     """A read only command whose repositories outside the owners (named by
     -R, a URL or a repo: qualifier in its search) are all public. An org:,
     user: or owner: qualifier outside the owners names no one repository to
-    check, so it is refused."""
-    if " ".join(argv[:2]) not in policy["public_reads"] or flag_values(argv, OWNER_FLAGS):
+    check, so it is refused, as is an --owner flag naming one."""
+    if " ".join(argv[:2]) not in policy["public_reads"]:
+        return False
+    owners = [o.strip().lower() for v in flag_values(argv, OWNER_FLAGS) for o in v.split(",")]
+    if any(o + "/" not in OWNERS for o in owners):
         return False
     scopes = qualifiers(argv)
     if any(kind != "repo" and value + "/" not in OWNERS for kind, value in scopes):
