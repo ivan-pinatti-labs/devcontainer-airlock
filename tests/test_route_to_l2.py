@@ -297,3 +297,80 @@ def test_pre_commit_after_a_prefix_keeps_it(hook, monkeypatch, capsys, command):
     assert (
         out["updatedInput"]["command"] == f"l2 -- bash -c {hook.shlex.quote(command)}"
     )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "npm exec --yes --package=cowsay -- cowsay hello",
+        "cd .. && cd repo && pytest",
+        'python3 "$(cat notes.md)"',
+        "python3 notes.md",
+        "python3 -c 1 && ./run.sh",
+    ],
+)
+def test_only_given_python_code_is_left_alone_in_a_scratch_folder(
+    hook, monkeypatch, capsys, places, command
+):
+    scratch, _ = places
+    out = run(hook, monkeypatch, capsys, scratch_call(command, scratch))
+    assert out["updatedInput"]["command"].startswith("l2 ")
+
+
+def test_python_c_on_scratch_files_is_left_alone(hook, monkeypatch, capsys, places):
+    scratch, _ = places
+    command = "python3 -c 'print(open(\"notes.md\").read())'"
+    assert run(hook, monkeypatch, capsys, scratch_call(command, scratch)) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "routed"),
+    [
+        # A substitution may expand to nothing, so what follows can be the command.
+        ("$(printf '') pytest", True),
+        # Nothing in a comment runs.
+        ('pytest # example: "$(gh pr view)"', True),
+        ("ls # $(pytest)", False),
+        ("echo a#$(pytest)", True),
+    ],
+)
+def test_substitution_edges(hook, command, routed):
+    assert hook.classify(command)[0] is routed
+
+
+def test_a_comment_hides_no_gh(hook):
+    assert hook.outside_l2('pytest # example: "$(gh pr view)"', False) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "wrapped"),
+    [
+        ('"pre-commit" run --all-files', "l2-pre-commit run --all-files"),
+        ("pre-commit run --files build-$((1+2)).py", None),
+    ],
+)
+def test_pre_commit_rewrite_edges(hook, monkeypatch, capsys, command, wrapped):
+    out = run(hook, monkeypatch, capsys, call(command))
+    expected = wrapped or f"l2 -- bash -c {hook.shlex.quote(command)}"
+    assert out["updatedInput"]["command"] == expected
+
+
+def test_an_unreadable_first_word_is_none(hook):
+    assert hook.first_word("echo 'open") == ""
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 - ../repo/scripts/x.py <<'EOF'\nprint(1)\nEOF",
+        "python3 -c 'import sys' ../repo/scripts/*.py",
+        "python3 -c 1 --path=$REPO/scripts",
+    ],
+)
+def test_given_python_code_naming_a_repository_path_still_goes(
+    hook, monkeypatch, capsys, places, command
+):
+    scratch, repo = places
+    monkeypatch.setenv("REPO", str(repo))
+    out = run(hook, monkeypatch, capsys, scratch_call(command, scratch))
+    assert out["updatedInput"]["command"].startswith("l2 ")

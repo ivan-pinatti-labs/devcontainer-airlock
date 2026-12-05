@@ -15,9 +15,11 @@ exact `l2` command line to use instead, because Codex does not take a
 rewritten command from a hook.
 
 Commands that are not matched (git, gh, ls, cat, podman, l2 itself) are left
-alone, and so is one run from a folder outside every repository that names
-no file or folder inside one (python as a text tool on scratch files):
-there is no project code to run and no working tree to mount. A word is
+alone, and so is python running code it is given (`python3 -` with a
+heredoc, `python3 -c`) as a text tool on scratch files: from a folder
+outside every repository, naming nothing inside one, with nothing else
+that runs code, changes folder or substitutes a command's output. There is
+no project code to run then and no working tree to mount. A word is
 taken for a command only where a command goes, so a script path after a
 command substitution or an arithmetic one (`$( ... )`, `$(( ... ))`) or
 inside a `{ ...; }` group is not, while the commands inside a substitution
@@ -32,7 +34,7 @@ that points elsewhere. Operators inside quotes do not split a command, so
 policy for the agents, not a security boundary on its own: docs/LAYERS.md
 says what is.
 """
-# cspell:words commenters backquoted lexists isabs expandvars lstrip
+# cspell:words commenters backquoted lexists isabs expandvars lstrip pushd
 import glob
 import json
 import os
@@ -76,6 +78,8 @@ ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 OPERATOR = set(";&|()\n")
 GROUPING = {"{", "}", "!"}
 CASE = re.compile(r"\bcase\b")
+# What a command substitution becomes in the command around it.
+SUBSTITUTION = "\x00"
 
 
 def _closing(text, i, opening, closing):
@@ -126,6 +130,12 @@ def lift(command):
         elif c == '"':
             out.append(c)
             quote = None if quote else '"'
+        elif c == "#" and not quote and (i == 0 or command[i - 1] in " \t\n;&|()"):
+            # A comment, to the end of its line: nothing in it runs, so it
+            # is left out.
+            end = command.find("\n", i)
+            i = len(command) if end < 0 else end
+            continue
         elif command.startswith("$((", i):
             end = _closing(command, i + 3, "(", ")")
             if end is None or not command.startswith(")", end + 1):
@@ -147,7 +157,7 @@ def lift(command):
                 out.append(command[i:])
                 break
             inner.append(command[i + (2 if c == "$" else 1):end])
-            out.append("_")
+            out.append(SUBSTITUTION)
             i = end
         else:
             out.append(c)
@@ -191,14 +201,23 @@ def commands(command):
 
 def segments(command):
     for words in commands(command):
-        # Assignments, and the words that open or close a group or negate
-        # it, come before the command itself.
-        while words and (ASSIGNMENT.match(words[0]) or words[0] in GROUPING):
+        # Assignments, the words that open or close a group or negate it,
+        # and a substitution (which may expand to nothing), come before the
+        # command itself, or may.
+        while words and (ASSIGNMENT.match(words[0]) or words[0] in GROUPING or words[0] == SUBSTITUTION):
             words = words[1:]
         if words and words[0] in ("sudo", "env", "exec", "time", "nice"):
             words = words[1:]
         if words:
             yield words
+
+
+def first_word(command):
+    """The command's first word as the shell reads it, quotes removed."""
+    try:
+        return next(iter(shlex.split(command)), "")
+    except ValueError:
+        return ""
 
 
 def calls_l2(command):
@@ -261,12 +280,24 @@ def in_repository(path):
 
 
 def scratch_only(command, cwd):
-    """Whether the command runs from a folder outside every repository and
-    names no file or folder inside one: python as a text tool on scratch
-    files, say. There is no project code to run then, and no working tree
-    an L2 run could mount."""
+    """Whether the command is python running code it is given (`python3 -`
+    with a heredoc, or `python3 -c`) on scratch files: run from a folder
+    outside every repository, naming no file or folder inside one, with
+    nothing else that runs code, no change of folder, and no command
+    substitution (whose output could name a repository's script). There is
+    no project code to run then, and no working tree an L2 run could mount.
+    Anything else, a fetched package included, still goes to L2."""
     if not isinstance(cwd, str) or not os.path.isabs(cwd) or in_repository(cwd):
         return False
+    if lift(command)[1]:
+        return False
+    for words in segments(command):
+        head = words[0].rsplit("/", 1)[-1]
+        if head in ("cd", "pushd"):
+            return False
+        if (head in RUNS_CODE or classify(" ".join(shlex.quote(w) for w in words))[0]) and not (
+                head in ("python", "python3") and len(words) > 1 and words[1] in ("-", "-c")):
+            return False
     for words in commands(command):
         for word in words:
             # A path can follow a flag's `=`, be a variable to expand, or a
@@ -317,9 +348,10 @@ def main():
         return
     l2 = "l2 --net --" if net else "l2 --"
     words = next(segments(command), [])
-    # Only a command that starts with pre-commit itself: segments drops an
-    # assignment or a `!` before it, which the rewrite would lose.
-    if command.lstrip().startswith("pre-commit") and words[0] == "pre-commit" and not net \
+    # Only a command whose first word is pre-commit itself, with nothing for
+    # the shell to expand: segments drops an assignment or a `!` before it,
+    # and replaces a substitution, which the rewrite would lose.
+    if first_word(command) == "pre-commit" and lift(command)[0] == command and not net \
             and len(list(segments(command))) == 1:
         # pre-commit gets the protected path check the git hooks use.
         wrapped = "l2-pre-commit " + " ".join(shlex.quote(w) for w in words[1:])
