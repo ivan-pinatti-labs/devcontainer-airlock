@@ -365,7 +365,16 @@ from the repository's L2 image.
   `.git/config` and `.git/hooks` read only on top. Those are where a hook
   could plant code that later runs in the workbench. A fully read only git
   directory is not an option: pre-commit then fails to write `index.lock`
-  (measured 2026-09-24).
+  (measured 2026-09-24). The git directory is a mount point of its own, so
+  a run cannot move it aside and leave another in its place.
+- The files git finds its directory and configuration through
+  (`commondir`, `gitdir`, `config.worktree`, a `.git` file) read only when
+  they exist. One a run makes is removed after it, and the run fails (exit
+  3) naming it: a `commondir` pointing at a planted config would otherwise
+  run that config's `core.fsmonitor` command in the workbench at the next
+  `git status`. Until the run ends, such a file is in place, so a git
+  command the workbench runs meanwhile (an editor's git integration) can
+  still read it.
 - `.devcontainer`, `.vscode`, `.claude`, `.codex`, `Makefile` and `host`
   read only, because the workbench or the host execute them.
 - `/root` on a volume per repository, which is where pre-commit keeps its
