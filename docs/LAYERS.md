@@ -754,7 +754,9 @@ is in the `github` egress set: `curl
 https://github.com/<owner>/<repo>/actions/runs/<id>` fetches it from the
 workbench, but not from inside the agent's command sandbox, which has no
 route to the proxy: `curl` is not one of the commands that leave it, so
-Claude Code runs that call with the sandbox off for it. A private
+Claude Code runs that call with the sandbox off for it, or as `l2 --net --
+curl ...` (`l2` leaves the sandbox, and an L2 run with `--net` goes through
+the same proxy). A private
 repository's page needs a browser.
 
 **What the unattended level adds.** `allowlist.unattended.json` adds `gh
