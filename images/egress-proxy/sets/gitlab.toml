@@ -1,2 +1,2 @@
-description = "GitLab.com, where some upstream projects are developed, so an upstream-blocked issue that waits on a merge request or an issue there can be followed through its web pages and its API. Reads and writes alike: the proxy allows the host, not methods. Opt in per repository."
+description = "GitLab.com, where some upstream projects are developed, so an upstream-blocked issue that waits on a merge request or an issue there can be followed through its web pages and its API. Reads and writes alike: the proxy allows the host, not methods. A repository opts in through .devcontainer/egress-sets, and the proxy then allows it for its whole workspace."
 domains = ["gitlab.com"]
