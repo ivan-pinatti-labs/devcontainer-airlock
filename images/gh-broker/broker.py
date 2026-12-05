@@ -930,7 +930,7 @@ def api_refusal(argv, policy):
     ):
         return ("gh api search endpoints are not taken here: use gh search issues, prs, code"
                 " or repos, which the broker reads the scope of (a repository outside the"
-                " allowed owners must be public); user and commit searches are not available")
+                " allowed owners must be public); user, commit, topic and label searches are not available")
     query = " ".join(fields)
     # The exact path api_ok checks: a full URL to graphql is refused there
     # for being a POST elsewhere, so no mutation reason is given for it.
@@ -1018,6 +1018,9 @@ def refusal(argv, level="hardened"):
         return f"'gh {' '.join(argv[:2])}' is not on the allowlist at the {level} level"
     if not repos_ok(argv) and not public_read_ok(argv, policy):
         if " ".join(argv[:2]) in policy["public_reads"]:
+            if argv[0] == "search":
+                return ("a search may name a repository outside the allowed owners only when it"
+                        " is public, and an owner outside them (--owner, org:, user:) never")
             return "the repository is not under an allowed owner, and not public"
         return "the repository is not under an allowed owner"
     if not files_ok(argv):

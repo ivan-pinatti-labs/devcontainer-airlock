@@ -115,7 +115,7 @@ why_cases = [
   ("pr create -t t --body-file /tmp/body.md", "stdin"),
   ("auth token", "never run here"), ("repo delete example-org/x", "not on the allowlist"),
   ("pr view 1 -R evil/x", "allowed owner"),
-  ("search issues --owner evil", "allowed owner"),
+  ("search issues --owner evil", "allowed owners only when it is public"),
   ("pr merge 25 --admin", "merge queue"),
   ("api -X DELETE repos/example-org/x", "gh api call"),
   ("api search/repositories?q=x", "gh search issues, prs, code"),

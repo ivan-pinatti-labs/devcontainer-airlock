@@ -417,7 +417,11 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         ("auth token", "handles credentials, and is never run here"),
         ("repo delete example-org/x", "not on the allowlist"),
         ("pr view 1 -R evil/x", "allowed owner"),
-        ("search issues --owner evil", "allowed owner"),
+        (
+            "search issues --owner evil",
+            "an owner outside them (--owner, org:, user:) never",
+        ),
+        ("search code x repo:upstream/hidden", "only when it is public"),
         ("pr merge 25 --admin", "merge queue"),
         ("api -X DELETE repos/example-org/x", "gh api call"),
         ("pr create -t t -dF -", "-dF is a short flag followed by more characters"),
