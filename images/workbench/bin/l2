@@ -48,8 +48,9 @@
 # exists at all. A run that changed, added or removed one fails, naming it,
 # whether the path was mounted read only or (--protected-rw) not. The files
 # git finds its directory and configuration through (commondir, gitdir,
-# config.worktree, a .git file) are mounted read only when they exist; one a
-# run made is removed after it, and the run fails the same way.
+# config.worktree, a .git file) are mounted read only when they exist; one
+# that appeared during the run is moved aside after it, and the run fails the
+# same way. Other worktrees' git directories are read only.
 #
 # Exit status codes:
 #   2    usage error
@@ -145,10 +146,13 @@ if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   gitdir="$(git rev-parse --path-format=absolute --git-dir)"
   args+=(-v "${top}:${top}:${mode}")
   # The git directories are mount points of their own, even inside the tree,
-  # so a run cannot move one aside and leave another in its place.
+  # so a run cannot move one aside and leave another in its place. Other
+  # worktrees' git directories are read only: a run has no business there,
+  # and their commondir would redirect git as surely as this one's.
   git_mode=rw
   [[ "${common}/" == "${top}"/* ]] && git_mode="${mode}"
   args+=(-v "${common}:${common}:${git_mode}")
+  [[ -d "${common}/worktrees" ]] && args+=(-v "${common}/worktrees:${common}/worktrees:ro")
   [[ "${gitdir}" == "${common}" ]] || args+=(-v "${gitdir}:${gitdir}:${git_mode}")
   args+=(-v "${common}/config:${common}/config:ro")
   mkdir -p "${common}/hooks"
@@ -157,8 +161,8 @@ if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   # and gitdir in a git directory, config.worktree, and a .git file. One a run
   # wrote could point the workbench's next git command, even a `git status`
   # to review the run, at a config of its choosing (core.fsmonitor runs a
-  # command), outside L2. Those that exist are mounted read only; those that
-  # do not are removed after the run if it made them.
+  # command), outside L2. Those that exist are mounted read only; one that
+  # does not is moved aside after the run if one appeared.
   guarded=("${gitdir}/commondir" "${gitdir}/gitdir" "${gitdir}/config.worktree")
   [[ "${common}" == "${gitdir}" ]] || guarded+=("${common}/commondir" "${common}/config.worktree")
   [[ -d "${top}/.git" && ! -L "${top}/.git" ]] || guarded+=("${top}/.git")
@@ -279,37 +283,49 @@ if [[ -z "${common:-}" ]]; then
   exec podman "${args[@]}" "${envs[@]}" "${image}" "$@"
 fi
 
+# Moves aside each guarded file that appeared during the run, so no later git
+# command reads it; a git command elsewhere may have made it, so it is kept,
+# under a name git does not read. Each is a direct child of a git directory
+# or of the tree, all mount points, so no link stands in the way.
+planted=()
+stuck=()
+put_aside() {
+  local f aside
+  for f in "${absent[@]}"; do
+    [[ -e "${f}" || -L "${f}" ]] || continue
+    planted+=("${f}")
+    aside="${f}.l2-made-$(date +%s)-$$"
+    mv -T -- "${f}" "${aside}" || stuck+=("${f}")
+  done
+  [[ ${#planted[@]} -gt 0 ]] || return 0
+  echo "" >&2
+  echo "l2: during this run these files appeared, which change where git finds its directory or configuration:" >&2
+  printf '  %s\n' "${planted[@]}" >&2
+  if [[ ${#stuck[@]} -gt 0 ]]; then
+    echo "l2: and these could not be moved aside; remove them before running git in this tree:" >&2
+    printf '  %s\n' "${stuck[@]}" >&2
+  else
+    echo "l2: each is moved aside, to its name plus .l2-made-TIME-PID." >&2
+  fi
+  echo "l2: a run that does this may be trying to run a command in the workbench; review what it ran." >&2
+}
+# Stopped by a signal, l2 still moves them aside (once podman has returned).
+trap 'put_aside; exit 129' HUP
+trap 'put_aside; exit 130' INT
+trap 'put_aside; exit 143' TERM
+
 before="$(snapshot)"
 status=0
 podman "${args[@]}" "${envs[@]}" "${image}" "$@" || status=$?
+trap - HUP INT TERM
 # 125 is podman's own failure; with --review, the likely one is an engine
 # started before the review broker existed, which has no folder to mount.
 if [[ "${review}" = true && "${status}" -eq 125 ]]; then
   echo "l2: if podman could not mount /run/review-broker, this workspace's engine predates the review broker; on the host: host/workbench down, then up" >&2
 fi
+put_aside
 changed=false
-# Each is a direct child of a git directory or of the tree, which are mount
-# points, so no link can stand between it and where it is removed.
-planted=()
-stuck=()
-for f in "${absent[@]}"; do
-  [[ -e "${f}" || -L "${f}" ]] || continue
-  planted+=("${f}")
-  rm -rf -- "${f}" || stuck+=("${f}")
-done
-if [[ ${#planted[@]} -gt 0 ]]; then
-  changed=true
-  echo "" >&2
-  echo "l2: this run made files that change where git finds its directory or configuration:" >&2
-  printf '  %s\n' "${planted[@]}" >&2
-  if [[ ${#stuck[@]} -gt 0 ]]; then
-    echo "l2: and these could not be removed; remove them before running git in this tree:" >&2
-    printf '  %s\n' "${stuck[@]}" >&2
-  else
-    echo "l2: they are removed." >&2
-  fi
-  echo "l2: a run that does this may be trying to run a command in the workbench; review what it ran." >&2
-fi
+[[ ${#planted[@]} -eq 0 ]] || changed=true
 after="$(snapshot)"
 if [[ "${before}" != "${after}" ]]; then
   changed=true
@@ -317,7 +333,11 @@ if [[ "${before}" != "${after}" ]]; then
   echo "l2: this run changed files the workbench or the host execute:" >&2
   printf '%s\n' "${before}" "${after}" | sort | uniq -u |
     awk 'NF {print "  " $2}' | sort -u >&2
-  echo "l2: review them (git status, git diff) before anything runs them." >&2
+  if [[ ${#stuck[@]} -gt 0 ]]; then
+    echo "l2: review them (git diff) once the files above are removed, before anything runs them." >&2
+  else
+    echo "l2: review them (git status, git diff) before anything runs them." >&2
+  fi
 fi
 [[ "${changed}" = false ]] || exit 3
 exit "${status}"

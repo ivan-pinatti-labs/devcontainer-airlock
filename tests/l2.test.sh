@@ -67,6 +67,8 @@ touch "${__scratch}/main/.git/worktrees/x/config.worktree"
 GIT_COMMON="${__scratch}/main/.git" GIT_DIR_OF="${__scratch}/main/.git/worktrees/x" \
   run "${l2}" --ro --protected-rw --env A=1 --env B=2 --image other:2 -- true
 check "a worktree gets the clone's git directory" 0 calls "-v ${__scratch}/main/.git:${__scratch}/main/.git:rw"
+check "the other worktrees' read only" 0 calls \
+  "-v ${__scratch}/main/.git/worktrees:${__scratch}/main/.git/worktrees:ro"
 check "and its own, read write even with --ro" 0 calls \
   "-v ${__scratch}/main/.git/worktrees/x:${__scratch}/main/.git/worktrees/x:rw"
 check "its config.worktree read only" 0 calls \
@@ -148,39 +150,59 @@ RUN_STATUS=0 run "${l2}" --ro true
 check "a git directory inside the tree follows --ro" 0 calls "-v ${repo}/.git:${repo}/.git:ro"
 
 # A planted commondir would hand the workbench's next git command a config
-# of the run's choosing: it is removed, not only reported.
+# of the run's choosing: it is moved aside, not only reported.
+made() { compgen -G "${1}.l2-made-*" >/dev/null; }
 # shellcheck disable=SC2016 # expanded by the podman stub
 RUN_DOES='echo "${GIT_TOP}/evil" >"${GIT_COMMON}/commondir"' run "${l2}" make
 check "a run that plants a commondir fails" 3 err \
-  "l2: this run made files that change where git finds its directory or configuration:"
+  "l2: during this run these files appeared, which change where git finds its directory or configuration:"
 check "naming it" 3 err "  ${repo}/.git/commondir"
-check "saying it is removed" 3 err "l2: they are removed."
-assert "and the commondir is gone" test ! -e "${repo}/.git/commondir"
+check "saying it is moved aside" 3 err "l2: each is moved aside, to its name plus .l2-made-TIME-PID."
+assert "the commondir is gone" test ! -e "${repo}/.git/commondir"
+assert "kept under another name" made "${repo}/.git/commondir"
+/bin/rm -rf "${repo}"/.git/*.l2-made-*
 
-# Any kind of file, a link to a directory included; only the link goes.
+# Any kind of file, a link to a directory and a FIFO included.
 mkdir -p "${__scratch}/kept-dir"
 # shellcheck disable=SC2016
 RUN_DOES='ln -s '"${__scratch}/kept-dir"' "${GIT_COMMON}/config.worktree"; mkfifo "${GIT_COMMON}/gitdir"' run "${l2}" make
-check "a planted link is removed" 3 err "  ${repo}/.git/config.worktree"
+check "a planted link is moved aside" 3 err "  ${repo}/.git/config.worktree"
 check "and a planted FIFO" 3 err "  ${repo}/.git/gitdir"
-assert "the link alone" test -d "${__scratch}/kept-dir"
+assert "the link's target untouched" test -d "${__scratch}/kept-dir"
 assert "and both gone" test ! -e "${repo}/.git/gitdir" -a ! -L "${repo}/.git/config.worktree"
+/bin/rm -rf "${repo}"/.git/*.l2-made-*
 
 # Both kinds of change in one run are reported.
 # shellcheck disable=SC2016
 RUN_DOES='echo x >"${GIT_COMMON}/commondir"; echo changed >>"${GIT_TOP}/Makefile"' run "${l2}" make
 check "a planted file and a protected change" 3 err "  ${repo}/.git/commondir"
 check "are both reported" 3 err "  ${repo}/Makefile"
+check "and git status still suggested" 3 err "l2: review them (git status, git diff) before anything runs them."
+/bin/rm -rf "${repo}"/.git/*.l2-made-*
+
+# One that cannot be moved aside is named, and git status is not suggested.
+stub mv 'exit 1'
+# shellcheck disable=SC2016
+RUN_DOES='echo x >"${GIT_COMMON}/commondir"; echo changed >>"${GIT_TOP}/Makefile"' run "${l2}" make
+/bin/rm "${__scratch}/bin/mv"
+check "a planted file that stays is named" 3 err \
+  "l2: and these could not be moved aside; remove them before running git in this tree:"
+check "and the review waits for it" 3 err "l2: review them (git diff) once the files above are removed"
+/bin/rm "${repo}/.git/commondir"
 echo "all:" >"${repo}/Makefile"
 
-# One that cannot be removed is named as such.
-stub rm 'exit 1'
+# Stopped by a signal, l2 still moves them aside.
 # shellcheck disable=SC2016
-RUN_DOES='echo x >"${GIT_COMMON}/commondir"' run "${l2}" make
-/bin/rm "${__scratch}/bin/rm"
-check "a planted file that stays is named" 3 err \
-  "l2: and these could not be removed; remove them before running git in this tree:"
-/bin/rm "${repo}/.git/commondir"
+RUN_DOES='echo x >"${GIT_COMMON}/commondir"; kill -TERM "${PPID}"' run "${l2}" make
+check "a run stopped by TERM still moves it aside" 143 err "  ${repo}/.git/commondir"
+assert "so it is gone" test ! -e "${repo}/.git/commondir"
+# shellcheck disable=SC2016
+RUN_DOES='echo x >"${GIT_COMMON}/commondir"; kill -HUP "${PPID}"' run "${l2}" make
+check "or by HUP" 129 err "  ${repo}/.git/commondir"
+# shellcheck disable=SC2016
+RUN_DOES='echo x >"${GIT_COMMON}/commondir"; kill -INT "${PPID}"' run "${l2}" make
+check "or by INT" 130 err "  ${repo}/.git/commondir"
+/bin/rm -rf "${repo}"/.git/*.l2-made-*
 
 # Those that exist are mounted read only; one left alone passes.
 echo "keep" >"${repo}/.git/config.worktree"
@@ -199,7 +221,7 @@ check "a linked gitdir refuses the run" 2 err \
 refute "without starting it" "podman run"
 rm "${repo}/.git/config.worktree" "${repo}/.git/gitdir"
 
-# A linked worktree: its .git file read only, the clone's commondir removed.
+# A linked worktree: its .git file read only, the clone's commondir moved aside.
 linked="${__scratch}/work/linked"
 mkdir -p "${linked}" "${__scratch}/main/.git/worktrees/linked"
 echo "gitdir: ${__scratch}/main/.git/worktrees/linked" >"${linked}/.git"
@@ -208,7 +230,9 @@ cd "${linked}"
 GIT_TOP="${linked}" GIT_COMMON="${__scratch}/main/.git" GIT_DIR_OF="${__scratch}/main/.git/worktrees/linked" \
   RUN_DOES='echo x >"${GIT_COMMON}/commondir"' run "${l2}" make
 check "a linked worktree's .git file is read only" 3 calls "-v ${linked}/.git:${linked}/.git:ro"
-check "and the clone's commondir removed" 3 err "  ${__scratch}/main/.git/commondir"
+check "the other worktrees' git directories too" 3 calls \
+  "-v ${__scratch}/main/.git/worktrees:${__scratch}/main/.git/worktrees:ro -v ${__scratch}/main/.git/worktrees/linked:${__scratch}/main/.git/worktrees/linked:rw"
+check "and the clone's commondir moved aside" 3 err "  ${__scratch}/main/.git/commondir"
 assert "the commondir is gone" test ! -e "${__scratch}/main/.git/commondir"
 cd "${repo}"
 
