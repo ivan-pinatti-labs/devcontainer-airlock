@@ -141,6 +141,42 @@ check "naming what it changed" 3 err "  ${repo}/Makefile"
 check "or added" 3 err "  .claude"
 rm "${repo}/.claude"
 
+# A planted commondir would hand the workbench's next git command a config
+# of the run's choosing: it is removed, not only reported.
+# shellcheck disable=SC2016 # expanded by the podman stub
+RUN_DOES='echo "${GIT_TOP}/evil" >"${GIT_COMMON}/commondir"' run "${l2}" make
+check "a run that plants a commondir fails" 3 err \
+  "l2: this run changed where git finds its directory or configuration; put back:"
+check "naming it" 3 err "  ${repo}/.git/commondir"
+assert "and the commondir is gone" test ! -e "${repo}/.git/commondir"
+
+# One that was there is restored, content and link alike; one left alone stays.
+echo "keep" >"${repo}/.git/config.worktree"
+ln -s ../elsewhere "${repo}/.git/gitdir"
+# shellcheck disable=SC2016
+RUN_DOES='echo planted >"${GIT_COMMON}/config.worktree"; rm "${GIT_COMMON}/gitdir"; ln -s /tmp "${GIT_COMMON}/gitdir"' run "${l2}" make
+check "a changed config.worktree fails" 3 err "  ${repo}/.git/config.worktree"
+check "and a changed gitdir link" 3 err "  ${repo}/.git/gitdir"
+assert "the file is put back" grep -qx keep "${repo}/.git/config.worktree"
+assert "and the link" test "$(readlink "${repo}/.git/gitdir")" = ../elsewhere
+RUN_STATUS=0 run "${l2}" true
+check "a run that leaves them alone passes" 0 calls "podman run"
+rm "${repo}/.git/config.worktree" "${repo}/.git/gitdir"
+
+# A linked worktree: its .git file and the clone's commondir are kept too.
+linked="${__scratch}/work/linked"
+mkdir -p "${linked}" "${__scratch}/main/.git/worktrees/linked"
+echo "gitdir: ${__scratch}/main/.git/worktrees/linked" >"${linked}/.git"
+cd "${linked}"
+# shellcheck disable=SC2016
+GIT_TOP="${linked}" GIT_COMMON="${__scratch}/main/.git" GIT_DIR_OF="${__scratch}/main/.git/worktrees/linked" \
+  RUN_DOES='echo "gitdir: ${GIT_TOP}/evil" >"${GIT_TOP}/.git"; echo x >"${GIT_COMMON}/commondir"' run "${l2}" make
+check "a linked worktree's .git file is put back" 3 err "  ${linked}/.git"
+check "and the clone's commondir" 3 err "  ${__scratch}/main/.git/commondir"
+assert "the .git file as it was" grep -qx "gitdir: ${__scratch}/main/.git/worktrees/linked" "${linked}/.git"
+assert "and no commondir" test ! -e "${__scratch}/main/.git/commondir"
+cd "${repo}"
+
 cd "${__scratch}/work"
 GIT_TOP="" RUN_STATUS=6 run "${l2}" ls
 check "outside a repository, the current directory is the tree" 6 calls \
