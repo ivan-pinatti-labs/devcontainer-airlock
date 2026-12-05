@@ -15,7 +15,13 @@ exact `l2` command line to use instead, because Codex does not take a
 rewritten command from a hook.
 
 Commands that are not matched (git, gh, ls, cat, podman, l2 itself) are left
-alone. A command that both calls l2 and runs project code outside it (say
+alone, and so is one run from a folder outside every repository that names
+no file or folder inside one (python as a text tool on scratch files):
+there is no project code to run and no working tree to mount. A word is
+taken for a command only where a command goes, so a script path after a
+command substitution or an arithmetic one (`$( ... )`, `$(( ... ))`) or
+inside a `{ ...; }` group is not, while the commands inside a substitution
+are. A command that both calls l2 and runs project code outside it (say
 `pytest; l2 -- pytest`) is refused in either mode: wrapped whole, its l2
 would run inside L2, where there is no l2, and left alone, the bare part
 would run in the workbench. Run the two as separate commands. So is one that
@@ -26,8 +32,9 @@ that points elsewhere. Operators inside quotes do not split a command, so
 policy for the agents, not a security boundary on its own: docs/LAYERS.md
 says what is.
 """
-# cspell:words commenters
+# cspell:words commenters backquoted lexists isabs expandvars
 import json
+import os
 import re
 import shlex
 import sys
@@ -66,13 +73,91 @@ ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # (; & && | || ;; newlines, parentheses); one with < or > in it
 # is a redirection, which stays with its command.
 OPERATOR = set(";&|()\n")
+GROUPING = {"{", "}", "!"}
+
+
+def _closing(text, i, opening, closing):
+    """The index of the `closing` that ends a bracket opened just before i,
+    skipping quoted text and nested pairs, or None."""
+    depth, quote = 1, None
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c == "\\":
+            i += 1
+        elif c in "'\"":
+            quote = c
+        elif c == opening:
+            depth += 1
+        elif c == closing:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
+
+
+def lift(command):
+    """`command` with each command substitution, `$( ... )` or a backquoted
+    one, replaced by a plain word, and the commands inside them, which run
+    as commands of their own. Arithmetic, `$(( ... ))`, holds no command
+    and is replaced the same way. Single quoted text is left as it is; one
+    that never closes leaves the rest of the command as it is too."""
+    out, inner, i, quote = [], [], 0, None
+    while i < len(command):
+        c = command[i]
+        if quote == "'":
+            out.append(c)
+            if c == "'":
+                quote = None
+        elif c == "\\" and i + 1 < len(command):
+            out.append(command[i:i + 2])
+            i += 1
+        elif c == "'" and not quote:
+            out.append(c)
+            quote = "'"
+        elif c == '"':
+            out.append(c)
+            quote = None if quote else '"'
+        elif command.startswith("$((", i):
+            end = _closing(command, i + 3, "(", ")")
+            if end is None or not command.startswith(")", end + 1):
+                out.append(command[i:])
+                break
+            out.append("0")
+            i = end + 1
+        elif command.startswith("$(", i) or c == "`":
+            if c == "$":
+                end = _closing(command, i + 2, "(", ")")
+            else:
+                end = command.find("`", i + 1)
+            if end is None or end < 0:
+                out.append(command[i:])
+                break
+            inner.append(command[i + (2 if c == "$" else 1):end])
+            out.append("_")
+            i = end
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out), inner
 
 
 def commands(command):
     """The simple commands in `command`, as word lists, split at operators
     outside quotes: an operator inside a quoted argument (`sh -c 'a && b'`,
-    `sed 's|x|y|'`) does not split it. A command the lexer cannot read
+    `sed 's|x|y|'`) does not split it. The commands inside a command
+    substitution come as commands of their own, and the substitution
+    itself as one word of the command around it, so what follows it there
+    is never taken for a command. A command the lexer cannot read
     (unbalanced quotes) is split at every operator instead."""
+    command, inner = lift(command)
+    for text in inner:
+        yield from commands(text)
     lexer = shlex.shlex(command.replace("\\\n", " "), posix=True, punctuation_chars=";&|()<>\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
@@ -98,7 +183,9 @@ def commands(command):
 
 def segments(command):
     for words in commands(command):
-        while words and ASSIGNMENT.match(words[0]):
+        # Assignments, and the words that open or close a group or negate
+        # it, come before the command itself.
+        while words and (ASSIGNMENT.match(words[0]) or words[0] in GROUPING):
             words = words[1:]
         if words and words[0] in ("sudo", "env", "exec", "time", "nice"):
             words = words[1:]
@@ -152,6 +239,36 @@ def outside_l2(command, net):
     return None
 
 
+def in_repository(path):
+    """Whether `path` is in a git working tree or git directory: a folder
+    above it, or it, holds .git, or is one."""
+    path = os.path.realpath(path)
+    while True:
+        if os.path.basename(path) == ".git" or os.path.lexists(os.path.join(path, ".git")):
+            return True
+        parent = os.path.dirname(path)
+        if parent == path:
+            return False
+        path = parent
+
+
+def scratch_only(command, cwd):
+    """Whether the command runs from a folder outside every repository and
+    names no file or folder inside one: python as a text tool on scratch
+    files, say. There is no project code to run then, and no working tree
+    an L2 run could mount."""
+    if not isinstance(cwd, str) or not os.path.isabs(cwd) or in_repository(cwd):
+        return False
+    for words in commands(command):
+        for word in words:
+            # A path can follow a flag's `=`, or be a variable to expand.
+            for part in word.split("="):
+                path = os.path.join(cwd, os.path.expanduser(os.path.expandvars(part)))
+                if part and os.path.lexists(path) and in_repository(path):
+                    return False
+    return True
+
+
 def main():
     deny_mode = "--deny" in sys.argv[1:]
     try:
@@ -162,7 +279,7 @@ def main():
     if not isinstance(command, str) or not command.strip():
         return
     routed, net = classify(command)
-    if not routed:
+    if not routed or scratch_only(command, call.get("cwd")):
         return
     if calls_l2(command):
         json.dump({"hookSpecificOutput": {

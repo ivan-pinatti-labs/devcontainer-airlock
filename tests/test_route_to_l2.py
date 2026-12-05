@@ -1,4 +1,5 @@
 """Tests for images/workbench/bin/route-to-l2, the agents' PreToolUse hook."""
+# cspell:words rootdir
 
 from __future__ import annotations
 
@@ -61,6 +62,32 @@ def hook():
         ("(cd sub && pytest)", True, False),
         ("echo $(pytest)", True, False),
         ("l2 -- \\\n  pytest", False, False),
+        # A command substitution is one word of its command, its commands
+        # their own: what follows it is no command, what is inside it is.
+        (
+            (
+                "line=$(grep -n x scripts/x.sh | cut -d: -f1) && { head -n $((line-1)) scripts/x.sh;"
+                ' cat "$TMPDIR/part.sh"; tail -n +"$line" scripts/x.sh; } > "$TMPDIR/new.sh"'
+                ' && cp "$TMPDIR/new.sh" scripts/x.sh'
+            ),
+            False,
+            False,
+        ),
+        ("x=$((1 + (2 * 3))) scripts/run.sh", True, False),
+        ("echo `scripts/run.sh`", True, False),
+        ("echo `ls` scripts/x.sh", False, False),
+        ('echo "$(scripts/run.sh)"', True, False),
+        ("echo '$(scripts/run.sh)'", False, False),
+        ("echo $(echo ')' ; pytest)", True, False),
+        ("echo $(echo \\) ; pytest)", True, False),
+        ('echo $(echo "a\\"b" && ls) scripts/x.sh', False, False),
+        ("{ scripts/run.sh; }", True, False),
+        ("! pytest", True, False),
+        # Unclosed, the rest is left as it is and read as before.
+        ("echo $(ls", False, False),
+        ("echo $((1 + 2", False, False),
+        ("echo $((1)", False, False),
+        ("echo `ls", False, False),
     ],
 )
 def test_classify(hook, command, routed, net):
@@ -174,3 +201,69 @@ def test_a_bare_command_beside_l2_is_refused(hook, monkeypatch, capsys, args):
     assert out["permissionDecision"] == "deny"
     assert "updatedInput" not in out
     assert "as separate commands" in out["permissionDecisionReason"]
+
+
+@pytest.fixture
+def places(tmp_path):
+    """A scratch folder, and a repository beside it with a script, a
+    git directory and a file in it."""
+    scratch = tmp_path / "scratch"
+    repo = tmp_path / "repo"
+    (scratch).mkdir()
+    (repo / ".git").mkdir(parents=True)
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "x.py").write_text("print(1)\n")
+    (scratch / "notes.md").write_text("n\n")
+    return scratch, repo
+
+
+def scratch_call(command, cwd):
+    return json.dumps({"tool_input": {"command": command}, "cwd": str(cwd)})
+
+
+def test_python_on_scratch_files_is_left_alone(hook, monkeypatch, capsys, places):
+    scratch, _ = places
+    command = "python3 - notes.md <<'EOF'\nprint(open('notes.md').read())\nEOF"
+    assert run(hook, monkeypatch, capsys, scratch_call(command, scratch)) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python3 {repo}/scripts/x.py",
+        "python3 ../repo/scripts/x.py",
+        "cd {repo} && pytest",
+        "pytest --rootdir={repo}",
+        "python3 $REPO/scripts/x.py",
+        "python3 x.py --git-dir={repo}/.git",
+        "echo $(python3 {repo}/scripts/x.py)",
+    ],
+)
+def test_a_command_naming_a_repository_path_still_goes(
+    hook, monkeypatch, capsys, places, command
+):
+    scratch, repo = places
+    monkeypatch.setenv("REPO", str(repo))
+    out = run(
+        hook, monkeypatch, capsys, scratch_call(command.format(repo=repo), scratch)
+    )
+    assert out["updatedInput"]["command"].startswith("l2 ")
+
+
+def test_a_command_run_inside_a_repository_still_goes(
+    hook, monkeypatch, capsys, places
+):
+    _, repo = places
+    out = run(hook, monkeypatch, capsys, scratch_call("python3 -c 1", repo / "scripts"))
+    assert out["updatedInput"]["command"].startswith("l2 ")
+
+
+@pytest.mark.parametrize("cwd", [None, 5, "relative/dir"])
+def test_without_a_usable_cwd_nothing_changes(hook, monkeypatch, capsys, cwd):
+    stdin = json.dumps({"tool_input": {"command": "python3 -c 1"}, "cwd": cwd})
+    out = run(hook, monkeypatch, capsys, stdin)
+    assert out["updatedInput"]["command"].startswith("l2 ")
+
+
+def test_a_root_outside_any_repository_is_not_one(hook):
+    assert hook.in_repository("/") is False
