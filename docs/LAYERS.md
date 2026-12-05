@@ -695,7 +695,7 @@ than `-R`, `-F`, `-S` and `gh api`'s `-X` and `-f`: each flag goes as an
 argument of its own, and a value starting with `-` as `--flag=value` or
 inside a quoted query that starts with another term. Reads are the exception to the owners:
 the commands under `public_reads` (issue, pull request and release `list`
-and `view`, and every `gh search`) and `gh api` GETs under `repos/` may name
+and `view`, and `gh search` issues, prs, code and repos) and `gh api` GETs under `repos/` may name
 a repository outside them when GitHub says it is public, so an upstream
 issue can be followed. A search that names no repository or owner at all
 reaches whatever the token can read, so the token's own scope is what holds

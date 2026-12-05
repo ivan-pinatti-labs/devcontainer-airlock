@@ -160,7 +160,8 @@ CASES = [
     (False, "secret list"),
     (False, "api user"),
     # Search is scoped by --owner as well as --repo, and by qualifiers in the
-    # query; each is held to the same owners.
+    # query; each is held to the same owners, or for a repository outside
+    # them, to one GitHub says is public.
     (True, "search issues flaky --owner example-org"),
     (True, "search prs --owner=EXAMPLE-ORG --state open"),
     (True, "search issues --repo example-org/x,example-org/y deadlock"),
