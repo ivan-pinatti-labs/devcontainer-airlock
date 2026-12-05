@@ -117,7 +117,7 @@ why_cases = [
   ("search issues --owner evil", "allowed owner"),
   ("pr merge 25 --admin", "merge queue"),
   ("api -X DELETE repos/example-org/x", "gh api call"),
-  ("api search/repositories?q=x", "gh search issues or gh search prs"),
+  ("api search/repositories?q=x", "gh search issues, prs, code or repos"),
   ("api graphql -f query=mutation{addComment(x){y}}", "addComment not one of"),
   ("api graphql -H X-Foo:1 -f query=mutation{x{y}}", "gh api call"),
 ]

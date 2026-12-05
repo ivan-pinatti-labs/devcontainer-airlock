@@ -215,7 +215,15 @@ CASES = [
     (False, "issue view 1 -R github.com/upstream/project"),
     (False, "issue view 1 -R upstream/.."),
     (False, "pr view https://github.com/upstream/hidden/pull/3"),
-    (False, "search issues repo:upstream/project"),
+    # Searches are reads too (#343): a repo: qualifier outside the owners
+    # must be public, and an org:, user: or owner: one there is refused.
+    (True, "search issues repo:upstream/project"),
+    (True, "search code JsonFormatter repo:upstream/project"),
+    (True, "search repos exporter"),
+    (True, "search code flaky --owner example-org"),
+    (False, "search code JsonFormatter repo:upstream/hidden"),
+    (False, "search code JsonFormatter org:upstream"),
+    (False, "search repos exporter --owner upstream"),
     (True, "api repos/upstream/project/issues/1035"),
     (True, "api repos/upstream/project/releases?per_page=5"),
     (False, "api repos/upstream/hidden/issues/1"),
@@ -414,8 +422,8 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         ("pr create -t t -dF -", "-dF is a short flag followed by more characters"),
         # The gh api refusals that read as a broker bug say what to do
         # instead, and only when that is what refused the call.
-        ("api search/repositories?q=x", "gh search issues or gh search prs"),
-        ("api /search/code?q=x", "gh search issues or gh search prs"),
+        ("api search/repositories?q=x", "gh search issues, prs, code or repos"),
+        ("api /search/code?q=x", "gh search issues, prs, code or repos"),
         ("api search/../repos/example-org/x", "gh api call"),
         ("api search/%2E%2E/repos/example-org/x", "gh api call"),
         (
@@ -446,10 +454,10 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
             "api graphql -f query=mutation{addComment(x){clientMutationId@include(if:true)}}",
             "addComment not one of",
         ),
-        ("api --jq .items search/issues?q=x", "gh search issues or gh search prs"),
+        ("api --jq .items search/issues?q=x", "gh search issues, prs, code or repos"),
         (
             "api https://api.github.com/Search/issues?q=x",
-            "gh search issues or gh search prs",
+            "gh search issues, prs, code or repos",
         ),
         ("api -X POST search/issues", "gh api call"),
         ("api search/issues -f q=x", "gh api call"),
@@ -815,11 +823,11 @@ def test_the_trees_levels_each_hold_the_one_before(broker):
         ({"add": {"commands": ["gpg-key list"]}}, "they handle credentials"),
         (
             {"add": {"public_reads": ["pr comment"]}},
-            "a public read is a list or view command",
+            "a public read is a list or view or search command",
         ),
         (
             {"add": {"public_reads": ["status"]}},
-            "a public read is a list or view command",
+            "a public read is a list or view or search command",
         ),
     ],
 )
