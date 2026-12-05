@@ -739,16 +739,20 @@ the same reason `gh release create` takes the tag and no asset (gh would
 upload any further argument as a file read beside the token; CI attaches
 assets), and `gh workflow run` takes no input read from a file (`-F
 key=@path`). A refusal says which rule it hit. A GraphQL document holding
-several mutations is refused even when each is allowed; send each as a
-call of its own (a review comment reply also goes through REST:
-`gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body=...`).
+several mutations is refused even when each is allowed
+(`resolveReviewThread` is the one listed): send each as a call of its own.
+A reply to a review thread goes through REST, to the thread's first
+comment (GitHub takes no reply to a reply): `gh api
+repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body=...`.
 
 A workflow run that ends `startup_failure` gives its reason only on the
-run's web page, in its Annotations box: neither `gh run view` nor the runs
-or check runs API carries it. The page of a public repository is in the
-`github` egress set, so `curl
-https://github.com/<owner>/<repo>/actions/runs/<id>` fetches it; read the
-annotation there rather than guessing at the workflow file.
+run's web page, in its Annotations box: `gh run view` says only that the
+workflow file may be at fault, and the run never started a job, so no
+check run carries an annotation either. The page of a public repository
+is in the `github` egress set: `curl
+https://github.com/<owner>/<repo>/actions/runs/<id>` fetches it from the
+workbench, as a command outside the agent's command sandbox (which has no
+route to the proxy). A private repository's page needs a browser.
 
 **What the unattended level adds.** `allowlist.unattended.json` adds `gh
 workflow run`, `gh label create` and `edit`, and `gh pr review`, which is
