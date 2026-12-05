@@ -743,7 +743,8 @@ several mutations is refused even when each is allowed
 (`resolveReviewThread` is the one listed): send each as a call of its own.
 A reply to a review thread goes through REST, to the thread's first
 comment (GitHub takes no reply to a reply): `gh api
-repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body=...`.
+repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body=...`, whose
+body may not hold `=@` (the broker reads that as a file reference).
 
 A workflow run that ends `startup_failure` gives its reason only on the
 run's web page, in its Annotations box: `gh run view` says only that the
@@ -751,8 +752,10 @@ workflow file may be at fault, and the run never started a job, so no
 check run carries an annotation either. The page of a public repository
 is in the `github` egress set: `curl
 https://github.com/<owner>/<repo>/actions/runs/<id>` fetches it from the
-workbench, as a command outside the agent's command sandbox (which has no
-route to the proxy). A private repository's page needs a browser.
+workbench, but not from inside the agent's command sandbox, which has no
+route to the proxy: `curl` is not one of the commands that leave it, so
+Claude Code runs that call with the sandbox off for it. A private
+repository's page needs a browser.
 
 **What the unattended level adds.** `allowlist.unattended.json` adds `gh
 workflow run`, `gh label create` and `edit`, and `gh pr review`, which is
