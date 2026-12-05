@@ -60,6 +60,9 @@ check "with no network" 4 calls \
   "--network=none --http-proxy=false ghcr.io/example/l2:1 make test"
 check "the git directory is a mount point of its own" 4 calls "-v ${repo}/.git:${repo}/.git:rw"
 refute "a directory .git is not guarded as a file" "-v ${repo}/.git:${repo}/.git:ro"
+check "other worktrees' and submodules' git directories, made if missing, read only" 4 calls \
+  "-v ${repo}/.git/worktrees:${repo}/.git/worktrees:ro -v ${repo}/.git/modules:${repo}/.git/modules:ro"
+assert "the worktrees directory is made" test -d "${repo}/.git/worktrees"
 assert "the hooks directory is made if missing" test -d "${repo}/.git/hooks"
 
 mkdir -p "${__scratch}/main/.git/worktrees/x"
@@ -208,6 +211,26 @@ run "${l2}" true
 check "as does a gitdir there" 2 err "l2: ${repo}/.git/gitdir should not exist"
 /bin/rm "${repo}/.git/gitdir"
 
+# git has already followed a planted commondir to the common directory it
+# names, so the check looks where the file physically is.
+mkdir -p "${__scratch}/redirect"
+echo "${__scratch}/redirect" >"${repo}/.git/commondir"
+GIT_COMMON="${__scratch}/redirect" run "${l2}" true
+check "a commondir git followed elsewhere still refuses the run" 2 err \
+  "l2: ${repo}/.git/commondir should not exist"
+refute "without starting it" "podman run"
+/bin/rm "${repo}/.git/commondir"
+
+# In a linked worktree's git directory, only the ../.. git writes passes.
+mkdir -p "${__scratch}/main/.git/worktrees/odd" "${__scratch}/work/odd"
+echo "gitdir: ${__scratch}/main/.git/worktrees/odd" >"${__scratch}/work/odd/.git"
+echo "${__scratch}/redirect" >"${__scratch}/main/.git/worktrees/odd/commondir"
+GIT_TOP="${__scratch}/work/odd" GIT_COMMON="${__scratch}/redirect" \
+  GIT_DIR_OF="${__scratch}/main/.git/worktrees/odd" run "${l2}" true
+check "a linked worktree's commondir pointing elsewhere refuses the run" 2 err \
+  "l2: ${__scratch}/main/.git/worktrees/odd/commondir should not exist"
+/bin/rm -r "${__scratch}/main/.git/worktrees/odd" "${__scratch}/work/odd"
+
 # A signal is passed on to podman; the checks still run, then l2 exits with it.
 # shellcheck disable=SC2016
 RUN_DOES='echo x >"${GIT_COMMON}/commondir"; kill -TERM "${PPID}"' run "${l2}" make
@@ -270,7 +293,7 @@ check "a linked worktree's .git file is read only" 3 calls "-v ${linked}/.git:${
 check "and its git directory's commondir and gitdir" 3 calls \
   "-v ${__scratch}/main/.git/worktrees/linked/commondir:${__scratch}/main/.git/worktrees/linked/commondir:ro -v ${__scratch}/main/.git/worktrees/linked/gitdir:${__scratch}/main/.git/worktrees/linked/gitdir:ro"
 check "the other worktrees' git directories too" 3 calls \
-  "-v ${__scratch}/main/.git/worktrees:${__scratch}/main/.git/worktrees:ro -v ${__scratch}/main/.git/worktrees/linked:${__scratch}/main/.git/worktrees/linked:rw"
+  "-v ${__scratch}/main/.git/worktrees:${__scratch}/main/.git/worktrees:ro -v ${__scratch}/main/.git/modules:${__scratch}/main/.git/modules:ro -v ${__scratch}/main/.git/worktrees/linked:${__scratch}/main/.git/worktrees/linked:rw"
 check "and the clone's commondir moved aside" 3 err "  ${__scratch}/main/.git/commondir"
 assert "the commondir is gone" test ! -e "${__scratch}/main/.git/commondir"
 cd "${repo}"

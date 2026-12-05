@@ -149,6 +149,24 @@ args=(run --rm --interactive --user 0:0 --cap-drop=all --cap-add=setuid --cap-ad
 if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   common="$(git rev-parse --path-format=absolute --git-common-dir)"
   gitdir="$(git rev-parse --path-format=absolute --git-dir)"
+  # git writes commondir and gitdir only in a linked worktree's git
+  # directory, <common>/worktrees/<name>, and commondir always as ../.. .
+  # Anywhere else (in the clone's own, which a .git directory always is) one
+  # can only have been planted, by a run l2 could not clean up after, say,
+  # and git has already followed it to find ${common}: so these are checked
+  # where they physically are, and nothing runs until they are gone.
+  redirects=("${common}/commondir" "${common}/gitdir")
+  if [[ -d "${top}/.git" && ! -L "${top}/.git" ]] || [[ "${gitdir%/*}" != */worktrees ]] ||
+    [[ ! -f "${gitdir}/commondir" || -L "${gitdir}/commondir" ]] ||
+    [[ "$(<"${gitdir}/commondir")" != "../.." ]] || [[ ! "${gitdir%/*/*}" -ef "${common}" ]]; then
+    redirects+=("${gitdir}/commondir" "${gitdir}/gitdir")
+  fi
+  for f in "${redirects[@]}"; do
+    if [[ -e "${f}" || -L "${f}" ]]; then
+      echo "l2: ${f} should not exist (git writes one only in a linked worktree's git directory), and may have been planted to redirect git; check it and remove it" >&2
+      exit 2
+    fi
+  done
   args+=(-v "${top}:${top}:${mode}")
   # The git directories are mount points of their own, even inside the tree,
   # and so is every directory between the tree and them, so a run cannot
@@ -169,8 +187,10 @@ if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   for d in "${chain[@]}"; do
     args+=(-v "${d}:${d}:${git_mode}")
   done
+  # Made when missing, as hooks is, so a run cannot make one either.
   for d in worktrees modules; do
-    [[ -d "${common}/${d}" ]] && args+=(-v "${common}/${d}:${common}/${d}:ro")
+    mkdir -p "${common}/${d}"
+    args+=(-v "${common}/${d}:${common}/${d}:ro")
   done
   [[ "${gitdir}" == "${common}" ]] || args+=(-v "${gitdir}:${gitdir}:${git_mode}")
   args+=(-v "${common}/config:${common}/config:ro")
@@ -181,16 +201,7 @@ if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   # wrote could point the workbench's next git command, even a `git status`
   # to review the run, at a config of its choosing (core.fsmonitor runs a
   # command), outside L2. Those that exist are mounted read only; one that
-  # does not is moved aside after the run if one appeared. git writes
-  # commondir and gitdir only in a linked worktree's git directory, so in the
-  # clone's own they can only have been planted (by a run l2 could not clean
-  # up after, say) and nothing runs until they are gone.
-  for f in "${common}/commondir" "${common}/gitdir"; do
-    if [[ -e "${f}" || -L "${f}" ]]; then
-      echo "l2: ${f} should not exist (git writes one only in a linked worktree's git directory), and may have been planted to redirect git; check it and remove it" >&2
-      exit 2
-    fi
-  done
+  # does not is moved aside after the run if one appeared.
   guarded=("${gitdir}/commondir" "${gitdir}/gitdir" "${gitdir}/config.worktree")
   [[ "${common}" == "${gitdir}" ]] || guarded+=("${common}/commondir" "${common}/gitdir" "${common}/config.worktree")
   [[ -d "${top}/.git" && ! -L "${top}/.git" ]] || guarded+=("${top}/.git")
