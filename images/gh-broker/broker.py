@@ -57,8 +57,16 @@ COMMAND_NAME = re.compile(r"^[a-z][a-z-]*( [a-z][a-z-]*)?$")
 # prints the broker's own), refused here at every level, whatever a list
 # says: a list naming one stops the broker.
 NEVER = frozenset({"auth", "secret", "ssh-key", "gpg-key"})
-# The verbs a public read may have: the commands that only read.
+# The verbs a public read may have: the commands that only read. Every
+# `gh search` command only reads, whatever its second word.
 READ_VERBS = frozenset({"list", "view"})
+READ_GROUPS = frozenset({"search"})
+
+
+def is_read(command):
+    """Whether a command (its one or two words) only reads."""
+    words = command.split()
+    return words[-1] in READ_VERBS or words[0] in READ_GROUPS
 
 
 def read_override(level):
@@ -102,8 +110,8 @@ def level_policies():
             raise ValueError(f"{level}: no list names {', '.join(sorted(NEVER))}: they handle credentials")
         # A public read reaches a repository outside the owners, so it has to
         # be one that writes nothing there.
-        if not all(c.split()[-1] in READ_VERBS for c in current["public_reads"]):
-            raise ValueError(f"{level}: a public read is a {' or '.join(sorted(READ_VERBS))} command")
+        if not all(is_read(c) for c in current["public_reads"]):
+            raise ValueError(f"{level}: a public read is a {' or '.join(sorted(READ_VERBS))} or search command")
         if not current["broker_commands"] <= OWN_COMMANDS:
             raise ValueError(f"{level}: broker_commands names only {', '.join(sorted(OWN_COMMANDS))}")
         policies[level] = current
@@ -920,8 +928,9 @@ def api_refusal(argv, policy):
         and not fields
         and not any(s in (".", "..") or "%2e" in s for s in segments)
     ):
-        return ("gh api search endpoints are not taken here: search issues and pull requests"
-                " with gh search issues or gh search prs")
+        return ("gh api search endpoints are not taken here: use gh search issues, prs, code"
+                " or repos, which the broker reads the scope of (a repository outside the"
+                " allowed owners must be public); user, commit, topic and label searches are not available")
     query = " ".join(fields)
     # The exact path api_ok checks: a full URL to graphql is refused there
     # for being a POST elsewhere, so no mutation reason is given for it.
@@ -1009,6 +1018,9 @@ def refusal(argv, level="hardened"):
         return f"'gh {' '.join(argv[:2])}' is not on the allowlist at the {level} level"
     if not repos_ok(argv) and not public_read_ok(argv, policy):
         if " ".join(argv[:2]) in policy["public_reads"]:
+            if argv[0] == "search":
+                return ("a search may name a repository outside the allowed owners only when it"
+                        " is public, and an owner outside them (--owner, org:, user:) never")
             return "the repository is not under an allowed owner, and not public"
         return "the repository is not under an allowed owner"
     if not files_ok(argv):

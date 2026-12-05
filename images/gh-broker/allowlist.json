@@ -30,6 +30,8 @@
     "label list",
     "search issues",
     "search prs",
+    "search code",
+    "search repos",
     "status"
   ],
   "broker_commands": ["wait pr"],
@@ -39,7 +41,11 @@
     "pr list",
     "pr view",
     "release list",
-    "release view"
+    "release view",
+    "search issues",
+    "search prs",
+    "search code",
+    "search repos"
   ],
   "api": {
     "methods": ["GET"],

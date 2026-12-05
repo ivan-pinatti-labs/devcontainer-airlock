@@ -50,7 +50,8 @@ cases = [
   (False, "pr merge https://github.com/evil/x/pull/1 --auto"),
   (False, "auth token"), (False, "repo delete example-org/x --yes"), (False, "secret list"), (False, "api user"),
   # Search is scoped by --owner as well as --repo, and by qualifiers in the
-  # query; each is held to the same owners.
+  # query; each is held to the same owners, or for a repository outside
+  # them, to one GitHub says is public.
   (True,  "search issues flaky --owner example-org"), (True, "search prs --owner=EXAMPLE-ORG --state open"),
   (True,  "search issues --repo example-org/x,example-org/y deadlock"),
   (True,  "search issues repo:example-org/x is:open"), (True, "search prs org:example-org review"),
@@ -114,10 +115,10 @@ why_cases = [
   ("pr create -t t --body-file /tmp/body.md", "stdin"),
   ("auth token", "never run here"), ("repo delete example-org/x", "not on the allowlist"),
   ("pr view 1 -R evil/x", "allowed owner"),
-  ("search issues --owner evil", "allowed owner"),
+  ("search issues --owner evil", "allowed owners only when it is public"),
   ("pr merge 25 --admin", "merge queue"),
   ("api -X DELETE repos/example-org/x", "gh api call"),
-  ("api search/repositories?q=x", "gh search issues or gh search prs"),
+  ("api search/repositories?q=x", "gh search issues, prs, code"),
   ("api graphql -f query=mutation{addComment(x){y}}", "addComment not one of"),
   ("api graphql -H X-Foo:1 -f query=mutation{x{y}}", "gh api call"),
 ]
