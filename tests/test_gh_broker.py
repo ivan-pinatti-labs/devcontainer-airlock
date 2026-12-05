@@ -422,8 +422,8 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         ("pr create -t t -dF -", "-dF is a short flag followed by more characters"),
         # The gh api refusals that read as a broker bug say what to do
         # instead, and only when that is what refused the call.
-        ("api search/repositories?q=x", "gh search issues, prs, code or repos"),
-        ("api /search/code?q=x", "gh search issues, prs, code or repos"),
+        ("api search/repositories?q=x", "gh search issues, prs, code"),
+        ("api /search/code?q=x", "gh search issues, prs, code"),
         ("api search/../repos/example-org/x", "gh api call"),
         ("api search/%2E%2E/repos/example-org/x", "gh api call"),
         (
@@ -454,10 +454,10 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
             "api graphql -f query=mutation{addComment(x){clientMutationId@include(if:true)}}",
             "addComment not one of",
         ),
-        ("api --jq .items search/issues?q=x", "gh search issues, prs, code or repos"),
+        ("api --jq .items search/issues?q=x", "gh search issues, prs, code"),
         (
             "api https://api.github.com/Search/issues?q=x",
-            "gh search issues, prs, code or repos",
+            "gh search issues, prs, code",
         ),
         ("api -X POST search/issues", "gh api call"),
         ("api search/issues -f q=x", "gh api call"),

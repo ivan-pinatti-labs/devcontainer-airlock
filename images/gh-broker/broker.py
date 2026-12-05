@@ -928,9 +928,9 @@ def api_refusal(argv, policy):
         and not fields
         and not any(s in (".", "..") or "%2e" in s for s in segments)
     ):
-        return ("gh api search endpoints are not taken here, since the broker cannot scope"
-                " their query: use gh search issues, prs, code or repos, which it holds to"
-                " the allowed owners and public repositories")
+        return ("gh api search endpoints are not taken here: use gh search issues, prs, code"
+                " or repos, which the broker reads the scope of (a repository outside the"
+                " allowed owners must be public)")
     query = " ".join(fields)
     # The exact path api_ok checks: a full URL to graphql is refused there
     # for being a POST elsewhere, so no mutation reason is given for it.
