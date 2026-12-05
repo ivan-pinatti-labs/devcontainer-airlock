@@ -53,13 +53,15 @@
 # same way. Other worktrees' and submodules' git directories are read only.
 #
 # Exit status codes:
-#   2    usage error, or a git file above that is not a plain file
+#   2    usage error, or a git file above that is not a plain file or
+#        should not exist
 #   3    the run changed a path the workbench or the host execute, or made
-#        one of git's files above
+#        one of git's files above (also when l2 was stopped by a signal)
 #   4    this call ran inside Claude Code's command sandbox, where the
 #        engine's socket is blocked
 #   129, 130, 143
-#        l2 was stopped by HUP, INT or TERM (after the checks above)
+#        l2 was stopped by HUP, INT or TERM, passed on to podman; the
+#        checks above still ran and passed
 #   any  otherwise, the exit status of COMMAND
 
 set -o errexit
@@ -179,9 +181,18 @@ if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   # wrote could point the workbench's next git command, even a `git status`
   # to review the run, at a config of its choosing (core.fsmonitor runs a
   # command), outside L2. Those that exist are mounted read only; one that
-  # does not is moved aside after the run if one appeared.
+  # does not is moved aside after the run if one appeared. git writes
+  # commondir and gitdir only in a linked worktree's git directory, so in the
+  # clone's own they can only have been planted (by a run l2 could not clean
+  # up after, say) and nothing runs until they are gone.
+  for f in "${common}/commondir" "${common}/gitdir"; do
+    if [[ -e "${f}" || -L "${f}" ]]; then
+      echo "l2: ${f} should not exist (git writes one only in a linked worktree's git directory), and may have been planted to redirect git; check it and remove it" >&2
+      exit 2
+    fi
+  done
   guarded=("${gitdir}/commondir" "${gitdir}/gitdir" "${gitdir}/config.worktree")
-  [[ "${common}" == "${gitdir}" ]] || guarded+=("${common}/commondir" "${common}/config.worktree")
+  [[ "${common}" == "${gitdir}" ]] || guarded+=("${common}/commondir" "${common}/gitdir" "${common}/config.worktree")
   [[ -d "${top}/.git" && ! -L "${top}/.git" ]] || guarded+=("${top}/.git")
   absent=()
   for f in "${guarded[@]}"; do
@@ -312,7 +323,8 @@ put_aside() {
   for f in "${absent[@]}"; do
     [[ -e "${f}" || -L "${f}" ]] || continue
     planted+=("${f}")
-    mv -T -- "${f}" "$(mktemp -u "${f}.l2-made-XXXXXXXXXX")" || rm -rf -- "${f}" || stuck+=("${f}")
+    # rm without -r: a directory is left for a person to look at.
+    mv -T -- "${f}" "$(mktemp -u "${f}.l2-made-XXXXXXXXXX")" || rm -f -- "${f}" || stuck+=("${f}")
   done
   [[ ${#planted[@]} -gt 0 ]] || return 0
   echo "" >&2
@@ -326,17 +338,33 @@ put_aside() {
   fi
   echo "l2: a run that does this may be trying to run a command in the workbench; review what it ran." >&2
 }
-# A signal is only noted, never acted on early: bash takes it once podman has
-# returned, and l2 then still moves the files aside and checks before exiting
-# with it.
+# A signal is passed on to podman, which stops the container, and l2 waits
+# for it to return, then still moves the files aside and checks before
+# exiting with the signal's status (unless the checks fail, exit 3).
 signalled=0
-trap 'signalled=129' HUP
-trap 'signalled=130' INT
-trap 'signalled=143' TERM
+pass_on() {
+  signalled="$1"
+  interrupted=true
+  kill -s "$2" "${pid}" 2>/dev/null || true
+}
+trap 'pass_on 129 HUP' HUP
+trap 'pass_on 130 INT' INT
+trap 'pass_on 143 TERM' TERM
 
 before="$(snapshot)"
-status=0
-podman "${args[@]}" "${envs[@]}" "${image}" "$@" || status=$?
+# In the background so a signal reaches the trap at once; bash would give a
+# background command /dev/null as its input, hence the explicit 0<&0.
+podman "${args[@]}" "${envs[@]}" "${image}" "$@" 0<&0 &
+pid=$!
+# wait returns early when a trap runs; while podman is still there, wait
+# again. (After a signal, its status does not decide l2's.)
+while :; do
+  interrupted=false
+  status=0
+  wait "${pid}" || status=$?
+  [[ "${interrupted}" = true ]] || break
+  kill -0 "${pid}" 2>/dev/null || break
+done
 # 125 is podman's own failure; with --review, the likely one is an engine
 # started before the review broker existed, which has no folder to mount.
 if [[ "${review}" = true && "${status}" -eq 125 ]]; then

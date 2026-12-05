@@ -187,30 +187,49 @@ RUN_DOES='echo x >"${GIT_COMMON}/commondir"' run "${l2}" make
 check "a planted file that cannot be moved aside" 3 err "  ${repo}/.git/commondir"
 assert "is removed" test ! -e "${repo}/.git/commondir"
 
-# One that can be neither is named, and git status is not suggested.
-stub rm 'exit 1'
+# A directory is not removed: it is named, and git status is not suggested.
 # shellcheck disable=SC2016
-RUN_DOES='echo x >"${GIT_COMMON}/commondir"; echo changed >>"${GIT_TOP}/Makefile"' run "${l2}" make
-/bin/rm "${__scratch}/bin/mv" "${__scratch}/bin/rm"
-check "a planted file that stays is named" 3 err \
+RUN_DOES='mkdir "${GIT_COMMON}/commondir"; echo changed >>"${GIT_TOP}/Makefile"' run "${l2}" make
+/bin/rm "${__scratch}/bin/mv"
+check "a planted directory that stays is named" 3 err \
   "l2: and these could be neither moved aside nor removed; remove them before running git in this tree:"
 check "and the review waits for it" 3 err "l2: review them (git diff) once the files above are removed"
-/bin/rm "${repo}/.git/commondir"
 echo "all:" >"${repo}/Makefile"
 
-# A signal is taken once podman returns: the checks still run, then l2 exits
-# with it.
+# Left in the clone's git directory, where git never writes one, it stops the
+# next run; so does a gitdir there.
+run "${l2}" true
+check "a commondir in the clone's git directory refuses the run" 2 err \
+  "l2: ${repo}/.git/commondir should not exist (git writes one only in a linked worktree's git directory)"
+refute "without starting it" "podman run"
+/bin/rm -r "${repo}/.git/commondir"
+echo x >"${repo}/.git/gitdir"
+run "${l2}" true
+check "as does a gitdir there" 2 err "l2: ${repo}/.git/gitdir should not exist"
+/bin/rm "${repo}/.git/gitdir"
+
+# A signal is passed on to podman; the checks still run, then l2 exits with it.
 # shellcheck disable=SC2016
 RUN_DOES='echo x >"${GIT_COMMON}/commondir"; kill -TERM "${PPID}"' run "${l2}" make
 check "a run stopped by TERM still moves a planted file aside" 3 err "  ${repo}/.git/commondir"
 assert "so it is gone" test ! -e "${repo}/.git/commondir"
 /bin/rm -rf "${repo}"/.git/*.l2-made-*
-RUN_DOES='kill -TERM "${PPID}"' run "${l2}" true
+# shellcheck disable=SC2016
+RUN_DOES='trap "echo podman got TERM >>\"\${STUB_LOG}\"; exit 0" TERM; kill -TERM "${PPID}"; "${REAL_SLEEP}" 5 & wait' \
+  run "${l2}" true
 check "and with nothing planted exits as stopped by TERM" 143 calls "podman run"
+check "having passed it on to podman" 143 calls "podman got TERM"
+# shellcheck disable=SC2016
 RUN_DOES='kill -HUP "${PPID}"' run "${l2}" true
 check "or by HUP" 129 calls "podman run"
+# shellcheck disable=SC2016
 RUN_DOES='kill -INT "${PPID}"' run "${l2}" true
 check "or by INT" 130 calls "podman run"
+
+# podman runs in the background, still reading l2's input.
+# shellcheck disable=SC2016
+RUN_DOES='read -r line; echo "podman read ${line}" >>"${STUB_LOG}"' run "${l2}" true <<<"hello"
+check "podman reads l2's input" 0 calls "podman read hello"
 
 # Every directory between the tree and a git directory inside it is pinned,
 # and submodules' git directories are read only.
@@ -224,30 +243,32 @@ check "its submodules' git directories read only" 0 calls \
 
 # Those that exist are mounted read only; one left alone passes.
 echo "keep" >"${repo}/.git/config.worktree"
-echo "../elsewhere" >"${repo}/.git/gitdir"
 RUN_STATUS=0 run "${l2}" true
 check "an existing config.worktree is read only" 0 calls \
   "-v ${repo}/.git/config.worktree:${repo}/.git/config.worktree:ro"
-check "and an existing gitdir" 0 calls "-v ${repo}/.git/gitdir:${repo}/.git/gitdir:ro"
 
 # One that is not a plain file cannot be mounted read only: no run.
-rm "${repo}/.git/gitdir"
-ln -s ../elsewhere "${repo}/.git/gitdir"
+rm "${repo}/.git/config.worktree"
+ln -s ../elsewhere "${repo}/.git/config.worktree"
 run "${l2}" true
-check "a linked gitdir refuses the run" 2 err \
-  "l2: ${repo}/.git/gitdir is not a plain file, so l2 cannot keep it read only"
+check "a linked config.worktree refuses the run" 2 err \
+  "l2: ${repo}/.git/config.worktree is not a plain file, so l2 cannot keep it read only"
 refute "without starting it" "podman run"
-rm "${repo}/.git/config.worktree" "${repo}/.git/gitdir"
+rm "${repo}/.git/config.worktree"
 
 # A linked worktree: its .git file read only, the clone's commondir moved aside.
 linked="${__scratch}/work/linked"
 mkdir -p "${linked}" "${__scratch}/main/.git/worktrees/linked"
 echo "gitdir: ${__scratch}/main/.git/worktrees/linked" >"${linked}/.git"
+echo "../.." >"${__scratch}/main/.git/worktrees/linked/commondir"
+echo "${linked}/.git" >"${__scratch}/main/.git/worktrees/linked/gitdir"
 cd "${linked}"
 # shellcheck disable=SC2016
 GIT_TOP="${linked}" GIT_COMMON="${__scratch}/main/.git" GIT_DIR_OF="${__scratch}/main/.git/worktrees/linked" \
   RUN_DOES='echo x >"${GIT_COMMON}/commondir"' run "${l2}" make
 check "a linked worktree's .git file is read only" 3 calls "-v ${linked}/.git:${linked}/.git:ro"
+check "and its git directory's commondir and gitdir" 3 calls \
+  "-v ${__scratch}/main/.git/worktrees/linked/commondir:${__scratch}/main/.git/worktrees/linked/commondir:ro -v ${__scratch}/main/.git/worktrees/linked/gitdir:${__scratch}/main/.git/worktrees/linked/gitdir:ro"
 check "the other worktrees' git directories too" 3 calls \
   "-v ${__scratch}/main/.git/worktrees:${__scratch}/main/.git/worktrees:ro -v ${__scratch}/main/.git/worktrees/linked:${__scratch}/main/.git/worktrees/linked:rw"
 check "and the clone's commondir moved aside" 3 err "  ${__scratch}/main/.git/commondir"
