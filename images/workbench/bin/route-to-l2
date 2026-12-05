@@ -32,7 +32,8 @@ that points elsewhere. Operators inside quotes do not split a command, so
 policy for the agents, not a security boundary on its own: docs/LAYERS.md
 says what is.
 """
-# cspell:words commenters backquoted lexists isabs expandvars
+# cspell:words commenters backquoted lexists isabs expandvars lstrip
+import glob
 import json
 import os
 import re
@@ -74,6 +75,7 @@ ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # is a redirection, which stays with its command.
 OPERATOR = set(";&|()\n")
 GROUPING = {"{", "}", "!"}
+CASE = re.compile(r"\bcase\b")
 
 
 def _closing(text, i, opening, closing):
@@ -104,8 +106,9 @@ def _closing(text, i, opening, closing):
 def lift(command):
     """`command` with each command substitution, `$( ... )` or a backquoted
     one, replaced by a plain word, and the commands inside them, which run
-    as commands of their own. Arithmetic, `$(( ... ))`, holds no command
-    and is replaced the same way. Single quoted text is left as it is; one
+    as commands of their own. Arithmetic, `$(( ... ))`, is no command itself
+    and is replaced the same way, the substitutions inside it lifted too.
+    Single quoted text is left as it is; one
     that never closes leaves the rest of the command as it is too."""
     out, inner, i, quote = [], [], 0, None
     while i < len(command):
@@ -128,6 +131,8 @@ def lift(command):
             if end is None or not command.startswith(")", end + 1):
                 out.append(command[i:])
                 break
+            # Arithmetic runs the substitutions inside it.
+            inner.extend(lift(command[i + 3:end])[1])
             out.append("0")
             i = end + 1
         elif command.startswith("$(", i) or c == "`":
@@ -135,7 +140,10 @@ def lift(command):
                 end = _closing(command, i + 2, "(", ")")
             else:
                 end = command.find("`", i + 1)
-            if end is None or end < 0:
+            # A case pattern's `)` would end the substitution early, so a
+            # substitution holding a case is not lifted: the rest of the
+            # command is read as before, split at every parenthesis.
+            if end is None or end < 0 or CASE.search(command[i:end]):
                 out.append(command[i:])
                 break
             inner.append(command[i + (2 if c == "$" else 1):end])
@@ -261,10 +269,12 @@ def scratch_only(command, cwd):
         return False
     for words in commands(command):
         for word in words:
-            # A path can follow a flag's `=`, or be a variable to expand.
+            # A path can follow a flag's `=`, be a variable to expand, or a
+            # pattern the shell expands to files.
             for part in word.split("="):
                 path = os.path.join(cwd, os.path.expanduser(os.path.expandvars(part)))
-                if part and os.path.lexists(path) and in_repository(path):
+                named = glob.glob(path) or [path]
+                if part and any(os.path.lexists(p) and in_repository(p) for p in named):
                     return False
     return True
 
@@ -279,7 +289,9 @@ def main():
     if not isinstance(command, str) or not command.strip():
         return
     routed, net = classify(command)
-    if not routed or scratch_only(command, call.get("cwd")):
+    # A command that fetches packages (npx, pip install) runs code from
+    # outside, scratch folder or not, so it always goes.
+    if not routed or (not net and scratch_only(command, call.get("cwd"))):
         return
     if calls_l2(command):
         json.dump({"hookSpecificOutput": {
@@ -305,7 +317,10 @@ def main():
         return
     l2 = "l2 --net --" if net else "l2 --"
     words = next(segments(command), [])
-    if words and words[0] == "pre-commit" and not net and len(list(segments(command))) == 1:
+    # Only a command that starts with pre-commit itself: segments drops an
+    # assignment or a `!` before it, which the rewrite would lose.
+    if command.lstrip().startswith("pre-commit") and words[0] == "pre-commit" and not net \
+            and len(list(segments(command))) == 1:
         # pre-commit gets the protected path check the git hooks use.
         wrapped = "l2-pre-commit " + " ".join(shlex.quote(w) for w in words[1:])
     else:

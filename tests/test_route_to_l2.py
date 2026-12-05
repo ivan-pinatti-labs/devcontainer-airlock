@@ -80,6 +80,10 @@ def hook():
         ("echo '$(scripts/run.sh)'", False, False),
         ("echo $(echo ')' ; pytest)", True, False),
         ("echo $(echo \\) ; pytest)", True, False),
+        # Arithmetic runs the substitutions inside it.
+        ("echo $(( $(python3 -c 'print(2)') + 1 ))", True, False),
+        # A case pattern's `)` inside a substitution: read as before.
+        ("echo $(case x in x) pytest;; esac)", True, False),
         ('echo $(echo "a\\"b" && ls) scripts/x.sh', False, False),
         ("{ scripts/run.sh; }", True, False),
         ("! pytest", True, False),
@@ -267,3 +271,29 @@ def test_without_a_usable_cwd_nothing_changes(hook, monkeypatch, capsys, cwd):
 
 def test_a_root_outside_any_repository_is_not_one(hook):
     assert hook.in_repository("/") is False
+
+
+def test_a_pattern_naming_repository_files_still_goes(
+    hook, monkeypatch, capsys, places
+):
+    scratch, _ = places
+    command = "python3 ../repo/scripts/*.py"
+    out = run(hook, monkeypatch, capsys, scratch_call(command, scratch))
+    assert out["updatedInput"]["command"].startswith("l2 ")
+
+
+@pytest.mark.parametrize("command", ["npx cowsay hello", "pip install x"])
+def test_a_package_fetch_from_a_scratch_folder_still_goes(
+    hook, monkeypatch, capsys, places, command
+):
+    scratch, _ = places
+    out = run(hook, monkeypatch, capsys, scratch_call(command, scratch))
+    assert out["updatedInput"]["command"].startswith("l2 --net ")
+
+
+@pytest.mark.parametrize("command", ["! pre-commit run", "SKIP=x pre-commit run"])
+def test_pre_commit_after_a_prefix_keeps_it(hook, monkeypatch, capsys, command):
+    out = run(hook, monkeypatch, capsys, call(command))
+    assert (
+        out["updatedInput"]["command"] == f"l2 -- bash -c {hook.shlex.quote(command)}"
+    )
