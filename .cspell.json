@@ -114,6 +114,7 @@
     "getresponse",
     "GHSA",
     "gitdir",
+    "githubstatus",
     "gmtime",
     "gocryptfs",
     "GOFLAGS",

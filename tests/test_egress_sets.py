@@ -53,6 +53,14 @@ def domains(name):
         ("openai", "api.openai.com"),
         ("openai", "auth.openai.com"),
         ("openai", "chatgpt.com"),
+        # An upstream merge request or issue hosted on GitLab, which
+        # docker-torrent-box-with-vpn's issue 584 waits on (issue 342).
+        ("gitlab", "gitlab.com"),
+        # GitHub's documentation, the short links its own error annotations
+        # use, and its status page (issue 342).
+        ("github-docs", "docs.github.com"),
+        ("github-docs", "gh.io"),
+        ("github-docs", "www.githubstatus.com"),
     ],
 )
 def test_the_set_holds_the_destination(name, domain):

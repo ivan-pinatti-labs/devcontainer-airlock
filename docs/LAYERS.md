@@ -936,6 +936,8 @@ What a proxy allows is built from **egress sets**, one per service, in
 | `gcr` | every request to `gcr.io`, Google Container Registry (the proxy allows the host, not particular paths or methods). Added to read a tag list and the upload time it gives each digest; image pulls fetch their layers from another host, which is not measured and not in the set | |
 | `hashicorp`, `opentofu` | the Terraform and OpenTofu registries and downloads | |
 | `alpine`, `fedora`, `trivy`, `sigstore` | Alpine and Fedora packages (and Alpine's GitLab, for aports issues), trivy's database, sigstore's trust root | |
+| `gitlab` | GitLab.com, to follow an upstream merge request or issue hosted there (its pages and API; the proxy allows the host, not methods) | |
+| `github-docs` | GitHub's docs (`docs.github.com`, and `gh.io`, the short links its error annotations use) and its status page (`www.githubstatus.com`), served from a CDN outside GitHub's ranges | |
 | `aws` | AWS service APIs, and ECR Public with its CloudFront download host | AWS's ranges from `ip-ranges.amazonaws.com`, enforced |
 | `sonarqube-cloud` | SonarQube for IDE in connected mode: SonarQube Cloud (EU region), its scanner and events hosts, SonarSource's analyzer downloads | |
 | `claude-connectors` | Claude Code's claude.ai connectors, through Anthropic's MCP proxy: every connector the account has linked, not one alone | |
