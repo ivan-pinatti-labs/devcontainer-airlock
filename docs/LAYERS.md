@@ -365,7 +365,27 @@ from the repository's L2 image.
   `.git/config` and `.git/hooks` read only on top. Those are where a hook
   could plant code that later runs in the workbench. A fully read only git
   directory is not an option: pre-commit then fails to write `index.lock`
-  (measured 2026-09-24).
+  (measured 2026-09-24). The git directory is a mount point of its own, as
+  is every directory between the tree and it, so a run cannot move it
+  aside and leave another in its place (nor can a step that cleans up the
+  tree remove or rename those directories). Other worktrees' and
+  submodules' git directories (`.git/worktrees`, `.git/modules`) are read
+  only, so `git worktree add` or `prune`, and `git submodule update`, fail
+  in L2.
+- The files git finds its directory and configuration through
+  (`commondir`, `gitdir`, `config.worktree`, a `.git` file) read only when
+  they exist. One that appears during a run is moved aside after it (to its
+  name plus `.l2-made-` and a random suffix, which git does not read, or
+  removed when that fails), also when `l2` is stopped by HUP, INT or TERM
+  (passed on to podman), and the run fails (exit 3) naming it: a
+  `commondir` pointing at a planted config would otherwise run that
+  config's `core.fsmonitor` command in the workbench at the next `git
+  status`. A `commondir` or `gitdir` in the clone's own git directory,
+  where git never writes one, stops the next run until it is removed.
+  Until the run ends, such a file is in place, so a git command the
+  workbench runs meanwhile (an editor's git integration) can still read it,
+  and a `kill -9` of `l2` leaves it there. A submodule the run stages
+  itself is not covered yet.
 - `.devcontainer`, `.vscode`, `.claude`, `.codex`, `Makefile` and `host`
   read only, because the workbench or the host execute them.
 - `/root` on a volume per repository, which is where pre-commit keeps its
