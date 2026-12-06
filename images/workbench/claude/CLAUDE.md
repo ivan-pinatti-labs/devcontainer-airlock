@@ -52,7 +52,11 @@ devcontainer-airlock has the full picture):
   authentication. Run `ssh-add -l`: "no identities" means the agent holds
   no key, so ask the user to run `make unlock` on the host. When it lists a
   key, GitHub refused that key (not added to the account, or removed), which
-  the user has to look into; unlocking again will not help.
+  the user has to look into; unlocking again will not help. The key goes
+  at the time in `/run/devcontainer-ssh/key-expires` (seconds since the
+  epoch, written by the last unlock): check it before a long wait that
+  ends in a push, and push earlier, or ask for an unlock, when it would
+  run out first.
 - The pull request flow is yours to run: push the branch, open it with
   `gh pr create --draft`, follow `gh pr checks`, and `gh pr ready` once they
   are green (that starts the CodeRabbit review). Answer the review, then

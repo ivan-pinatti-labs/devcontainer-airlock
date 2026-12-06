@@ -106,8 +106,16 @@ run "${wb}" unlock
 check "unlock adds the key for 12 hours" 0 calls \
   "podman exec -it -e SSH_AUTH_SOCK=/sock/agent.sock devcontainer-ssh-agent ssh-add -t 43200 /key/id"
 refute "an agent holding the key is kept" "podman rm"
+expires="${XDG_RUNTIME_DIR}/devcontainer-ssh/key-expires"
+assert "when it goes is written for the sessions" test "$(($(cat "${expires}") - $(date +%s)))" -ge 43190
 run "${wb}" unlock 48
 check "or for as many hours as asked" 0 calls "ssh-add -t 172800 /key/id"
+assert "and when it goes with it" test "$(($(cat "${expires}") - $(date +%s)))" -ge 172790
+chmod 500 "${XDG_RUNTIME_DIR}/devcontainer-ssh"
+run "${wb}" unlock
+chmod 700 "${XDG_RUNTIME_DIR}/devcontainer-ssh"
+check "a time it cannot write is said, and the key is still added" 0 err \
+  "workbench: could not write ${expires}; the sessions cannot tell when the key goes"
 for bad in 0 49 12h x; do
   run "${wb}" unlock "${bad}"
   check "but not ${bad}" 1 err "workbench: unlock: hours is a whole number from 1 to 48, not '${bad}'"
@@ -117,6 +125,7 @@ run "${wb}" unlock
 check "an agent from before, with the key's folder, is started again" 0 calls \
   "podman rm -f -t 3 devcontainer-ssh-agent"
 check "with the key itself" 0 calls "-v ${key}:/key/id:ro,Z --entrypoint ssh-agent"
+assert "a new agent forgets the old time, then unlock writes the new one" test -s "${expires}"
 check "then takes the key" 0 calls "ssh-add -t 43200 /key/id"
 unrule
 

@@ -1568,6 +1568,8 @@ start_ssh_agent() {
       >"${SSH_DIR}/known_hosts"
   fi
   podman rm -f devcontainer-ssh-agent >/dev/null 2>&1 || true
+  # A new agent holds no key, whatever the last unlock said.
+  rm -f "${SSH_DIR}/key-expires"
   podman run -d --name devcontainer-ssh-agent \
     --network=none --cap-drop=all --read-only --security-opt no-new-privileges \
     --userns=keep-id "${LABEL_OPTS[@]}" \
@@ -1925,10 +1927,22 @@ hours_ok() { [[ "$1" =~ ^[1-9][0-9]?$ ]] && [ "$1" -le "${MAX_HOURS}" ]; }
 # lifetime is never shorter than an unattended session still due to run
 # needs: it lasts to the latest of now plus $1 hours and every session
 # record's `ends=` still ahead.
+#
+# When the agent will drop it goes in key-expires beside its socket, as
+# seconds since the epoch, which every workbench sees at
+# /run/devcontainer-ssh/key-expires: the status line shows the time left,
+# and an unattended session can push before it runs out.
 unlock_key() {
   hours_ok "$1" || die "unlock: hours is a whole number from 1 to ${MAX_HOURS}, not '$1'"
+  local seconds
+  seconds="$(key_lifetime "$1")"
+  # Its status checked here: a caller may test unlock_key, which turns
+  # errexit off inside it.
   podman exec -it -e SSH_AUTH_SOCK=/sock/agent.sock devcontainer-ssh-agent \
-    ssh-add -t "$(key_lifetime "$1")" /key/id
+    ssh-add -t "${seconds}" /key/id || return
+  printf '%s\n' "$(($(date +%s) + seconds))" >"${SSH_DIR}/key-expires.new" &&
+    mv "${SSH_DIR}/key-expires.new" "${SSH_DIR}/key-expires" ||
+    echo "workbench: could not write ${SSH_DIR}/key-expires; the sessions cannot tell when the key goes" >&2
 }
 
 # The seconds unlock_key adds the key for (above).

@@ -55,4 +55,20 @@ line '{"cwd": "/home/dev-host/src"}'
 assert "with no host home known, the path as it is" \
   grep -qx "workbench-claude-s-brave-otter | /home/dev-host/src" "${__scratch}/out"
 
+# The ssh key's time left, from what unlock wrote.
+export AIRLOCK_SSH_DIR="${__scratch}/ssh"
+mkdir -p "${AIRLOCK_SSH_DIR}"
+echo "$(($(date +%s) + 3 * 3600 + 60))" >"${AIRLOCK_SSH_DIR}/key-expires"
+line '{}'
+assert "hours left on the key" grep -qx "workbench-claude-s-brave-otter | ssh key 3h" "${__scratch}/out"
+echo "$(($(date +%s) + 600))" >"${AIRLOCK_SSH_DIR}/key-expires"
+line '{}'
+assert "minutes under an hour" grep -Eqx "workbench-claude-s-brave-otter \| ssh key (9|10)m" "${__scratch}/out"
+echo "$(($(date +%s) - 5))" >"${AIRLOCK_SSH_DIR}/key-expires"
+line '{}'
+assert "locked once past" grep -qx "workbench-claude-s-brave-otter | ssh key locked" "${__scratch}/out"
+echo "soon" >"${AIRLOCK_SSH_DIR}/key-expires"
+line '{}'
+assert "anything else left out" grep -qx "workbench-claude-s-brave-otter" "${__scratch}/out"
+
 finish

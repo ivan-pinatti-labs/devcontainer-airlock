@@ -789,6 +789,12 @@ login without ever handing over the key. The connection runs to
 is checked against keys fetched from GitHub's own API. `host/workbench
 unlock` adds the key for twelve hours at a time, or as many as you give it
 up to 48 (an unattended session unlocks it for the hours it was given).
+Once that time is up the agent drops the key, and the next push fails with
+`Permission denied (publickey)`. So that a session can see it coming, unlock
+writes when the key goes to `/run/devcontainer-ssh/key-expires` (seconds
+since the epoch, as `date +%s` counts), the status line shows the time
+left (`ssh key 11h`, `ssh key 42m`, `ssh key locked`), and a restarted
+agent, which holds no key, removes the file.
 
 ## Review broker
 
@@ -827,7 +833,12 @@ it has a login the broker does not start, and `airlock-review` in L2 says
 to run `review-login`.
 
 **What an L2 run gets.** `l2 --review` mounts the broker's socket folder
-into that one run, and nothing else: no network, no credential. The script
+into that one run, and nothing else: no network, no credential. Since the
+run cannot reach GitHub, `l2` fetches `origin main` in the workbench first
+and passes the commit it points at in as `REVIEW_BASE`, so the review diffs
+against the current `main` without fetching anything itself (a fetch that
+fails, with the ssh key locked say, is said, and the last fetched one is
+used; a `REVIEW_BASE` given with `--env` is left as it is). The script
 pipes its prompt (the instructions and the diff) to `airlock-review`, in the
 L2 image, which sends it with a tar of the tree at HEAD (the regular files
 git holds there, not the files on disk; links and submodules left out) and
