@@ -1,5 +1,7 @@
 # The images
 
+<!-- cspell:words sethostname libpod -->
+
 ## What is here
 
 Ten images, each built from `images/<name>/Dockerfile` (the two workbenches
@@ -234,6 +236,26 @@ Measured on 2026-09-15:
   `unable to execute "nft"`, which is why the image carries nftables.
 - With both arguments, a nested container got an address on the bridge,
   a second nested container reached it there, and both reached the internet.
+
+Three more things a run that starts containers of its own meets, measured
+on 2026-12-06 in a workspace's engine (#345):
+
+- **Names on a network the run makes.** Containers on a `podman network
+  create` network resolve each other by name through aardvark-dns, which
+  podman pulls in only as a recommends of netavark. The image installs it
+  since then; before, a lookup got `Connection refused` from the network's
+  gateway.
+- **Pods.** A pod's infra container gets a UTS namespace of its own and
+  sets its host name there, which the nested runtime refuses (`crun:
+  sethostname: Operation not permitted`), so `podman pod create` then `podman
+  run --pod` fails with `internal libpod error`. A pod made with `--uts host`
+  (the engine's own default for containers) works: `podman pod create
+  --share net,ipc --uts host`. Containers sharing one container's network
+  (`--network container:<name>`) need no pod at all.
+- **The proxy.** `l2 --net` passes the proxy settings in, and a container the
+  run starts inherits them. `l2` puts `localhost,127.0.0.1,::1` in `NO_PROXY`
+  and `no_proxy`, so such a container reaches its own loopback directly
+  rather than through the egress proxy or the mirror's gate.
 
 What `unmask=/proc/sys` exposes, measured as root of the dev account's user
 namespace (where nested podman runs): every `kernel`, `vm` and `fs` setting is
