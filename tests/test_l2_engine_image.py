@@ -10,6 +10,7 @@ up (docs/IMAGES.md). A build would not notice either missing.
 from __future__ import annotations
 
 import re
+import shlex
 
 import pytest
 from conftest import REPO_ROOT
@@ -18,13 +19,22 @@ TEXT = (REPO_ROOT / "images/l2-engine/Dockerfile").read_text()
 
 
 def installed() -> set[str]:
-    """The packages the image's apt-get install line names."""
-    match = re.search(
-        r"apt-get install -y --no-install-recommends \\\n((?:\s+[a-z0-9.+-]+ \\\n)+)",
-        TEXT,
-    )
-    assert match, "no apt-get install step found"
-    return {word for word in match.group(1).split() if word != "\\"}
+    """The packages every apt-get install in the image names, however its
+    lines are broken: each RUN instruction is joined and read as words."""
+    joined = re.sub(r"\\\n", " ", TEXT)
+    packages = set()
+    for line in joined.splitlines():
+        if not line.startswith("RUN "):
+            continue
+        for command in re.split(r"&&|;", line[4:]):
+            words = shlex.split(command)
+            if words[:2] == ["apt-get", "install"]:
+                packages |= {w for w in words[2:] if not w.startswith("-")}
+    return packages
+
+
+def test_the_engine_installs_with_apt():
+    assert installed()
 
 
 @pytest.mark.parametrize(

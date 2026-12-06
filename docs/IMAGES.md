@@ -254,7 +254,8 @@ on 2026-12-06 in a workspace's engine (#345):
   (`--network container:<name>`) need no pod at all.
 - **The proxy.** A container the run starts gets the engine's proxy settings
   (podman passes its own service's, not the run's), whose `NO_PROXY` and
-  `no_proxy` hold `localhost`, `127.0.0.1` and the mirror's gate, so a
+  `no_proxy` hold `localhost` and `127.0.0.1` (and the mirror's gate, when the
+  host runs one), so a
   client that honors them reaches its own `127.0.0.1` directly. `[::1]` is
   not listed, and a client that ignores `no_proxy` still goes to the proxy:
   start such a container with `--http-proxy=false`, or pass the client its
