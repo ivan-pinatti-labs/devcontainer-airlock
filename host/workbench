@@ -1957,6 +1957,14 @@ unlock_key() {
     echo "workbench: another unlock has held ${RUN}/workbench/unlock.lock too long" >&2
     return 1
   fi
+  # The old time goes first: this unlock may shorten the key's lifetime,
+  # and a time that cannot be removed would then overstate it, so the key
+  # is left as it is.
+  if ! rm -f "${KEY_DIR}/key-expires" 2>/dev/null; then
+    exec {lock}>&-
+    echo "workbench: could not remove ${KEY_DIR}/key-expires; the key is left as it was" >&2
+    return 1
+  fi
   seconds="$(key_lifetime "$1")"
   podman exec -it -e SSH_AUTH_SOCK=/sock/agent.sock devcontainer-ssh-agent \
     ssh-add -t "${seconds}" /key/id {lock}>&- || status=$?
@@ -1966,8 +1974,7 @@ unlock_key() {
 }
 
 # Writes when the key goes to KEY_DIR/key-expires, whole: a new file renamed
-# into place. Should that fail, the old time is removed, since it no longer
-# holds.
+# into place. Should that fail, the time is left unknown rather than wrong.
 write_key_expires() {
   if printf '%s\n' "$1" >"${KEY_DIR}/key-expires.new" 2>/dev/null &&
     mv -fT "${KEY_DIR}/key-expires.new" "${KEY_DIR}/key-expires" 2>/dev/null; then

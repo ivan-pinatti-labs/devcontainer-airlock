@@ -117,10 +117,18 @@ check "or for as many hours as asked" 0 calls "ssh-add -t 172800 /key/id"
 assert "and when it goes with it" test "$(($(cat "${expires}") - $(date +%s)))" -ge 172790
 chmod 500 "${XDG_RUNTIME_DIR}/workbench-key"
 run "${wb}" unlock
+check "an old time it cannot remove is said" 1 err \
+  "workbench: could not remove ${expires}; the key is left as it was"
+refute "and no key is added, so the old time stays true" "ssh-add"
+chmod 700 "${XDG_RUNTIME_DIR}/workbench-key"
+rm -f "${expires}"
+chmod 500 "${XDG_RUNTIME_DIR}/workbench-key"
+run "${wb}" unlock
 chmod 700 "${XDG_RUNTIME_DIR}/workbench-key"
 check "a time it cannot write is said, and the key is still added" 0 err \
   "workbench: could not write ${expires}; the sessions cannot tell when the key goes"
-assert "the old time stays only where it cannot be removed either" test -f "${expires}"
+check "for its own lifetime" 0 calls "ssh-add -t 43200 /key/id"
+assert "and the time is left unknown" test ! -e "${expires}"
 # One unlock at a time (flock is a stub here): one that cannot get the
 # lock in time is given up.
 run "${wb}" unlock
@@ -137,13 +145,12 @@ check "a lock it cannot open is said, and no key added" 1 err \
   "workbench: could not open ${XDG_RUNTIME_DIR}/workbench/unlock.lock"
 rmdir "${XDG_RUNTIME_DIR}/workbench/unlock.lock"
 mv "${XDG_RUNTIME_DIR}/workbench/unlock.lock.bak" "${XDG_RUNTIME_DIR}/workbench/unlock.lock"
-# One that cannot replace what is there (a folder) is said, and leaves no
-# temporary file behind.
+# What cannot be removed (a folder) stops it too, before any file is made.
 rm -f "${expires}"
 mkdir "${expires}"
 run "${wb}" unlock
-check "a time that cannot replace what is there is said" 0 err \
-  "workbench: could not write ${expires}; the sessions cannot tell when the key goes"
+check "an old time that is no file is said" 1 err \
+  "workbench: could not remove ${expires}; the key is left as it was"
 assert "and leaves no temporary file" test ! -e "${expires}.new"
 rmdir "${expires}"
 for bad in 0 49 12h x; do
