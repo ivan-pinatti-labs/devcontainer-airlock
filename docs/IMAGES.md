@@ -1,5 +1,7 @@
 # The images
 
+<!-- cspell:words sethostname libpod noproxy -->
+
 ## What is here
 
 Ten images, each built from `images/<name>/Dockerfile` (the two workbenches
@@ -234,6 +236,31 @@ Measured on 2026-09-15:
   `unable to execute "nft"`, which is why the image carries nftables.
 - With both arguments, a nested container got an address on the bridge,
   a second nested container reached it there, and both reached the internet.
+
+Three more things a run that starts containers of its own meets, measured
+on 2026-12-06 in a workspace's engine (#345):
+
+- **Names on a network the run makes.** Containers on a `podman network
+  create` network resolve each other by name through aardvark-dns, which
+  podman pulls in only as a recommends of netavark. The image now installs
+  it; without it, a lookup got `Connection refused` from the network's
+  gateway.
+- **Pods.** A pod's infra container gets a UTS namespace of its own and
+  sets its host name there, which the nested runtime refuses (`crun:
+  sethostname: Operation not permitted`), so `podman pod create` then `podman
+  run --pod` fails with `internal libpod error`. A pod made with `--uts host`
+  (the engine's own default for containers) works: `podman pod create
+  --share net,ipc --uts host`. Containers sharing one container's network
+  (`--network container:<name>`) need no pod at all.
+- **The proxy.** A container the run starts gets the engine's proxy settings
+  (podman passes its own service's, not the run's), whose `NO_PROXY` and
+  `no_proxy` hold `localhost` and `127.0.0.1` (and the mirror's gate, when
+  the host runs one), so a client that honors them reaches its own
+  `127.0.0.1` directly. `[::1]` is not listed, and a client that ignores
+  `no_proxy` still goes to the proxy: start such a container with
+  `--http-proxy=false` (which drops the settings the engine adds, not those
+  the image sets in its own `ENV`), or pass the client its own bypass (`curl
+  --noproxy '*'`).
 
 What `unmask=/proc/sys` exposes, measured as root of the dev account's user
 namespace (where nested podman runs): every `kernel`, `vm` and `fs` setting is
