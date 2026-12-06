@@ -791,10 +791,13 @@ unlock` adds the key for twelve hours at a time, or as many as you give it
 up to 48 (an unattended session unlocks it for the hours it was given).
 Once that time is up the agent drops the key, and the next push fails with
 `Permission denied (publickey)`. So that a session can see it coming, unlock
-writes when the key goes to `/run/devcontainer-ssh/key-expires` (seconds
-since the epoch, as `date +%s` counts), the status line shows the time
-left (`ssh key 11h`, `ssh key 42m`, `ssh key locked`), and a restarted
-agent, which holds no key, removes the file.
+writes when the key goes to `/run/workbench-key/key-expires` (seconds since
+the epoch, as `date +%s` counts), a folder of its own the workbenches get
+read only (the ssh-agent's folder is one they can write, so nothing the
+host writes goes there), the status line shows the time left (`ssh key
+11h`, `ssh key 42m`, `ssh key locked`), and a restarted agent, which holds
+no key, removes the file. Unlocks wait for each other, so the time written
+is the one the agent kept.
 
 ## Review broker
 

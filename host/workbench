@@ -420,6 +420,9 @@ GH_LEVELS="${RUN}/workbench-gh"
 EGRESS_DIR="${RUN}/workbench/egress"
 MIRROR_DIR="${RUN}/workbench/mirror"
 SSH_DIR="${RUN}/devcontainer-ssh"
+# When the ssh key goes (unlock_key), in a folder of its own that the
+# workbenches get read only: SSH_DIR they can write.
+KEY_DIR="${RUN}/workbench-key"
 # Per Claude workbench, the folder a voice session's microphone pipe appears
 # in (docs/LAYERS.md, Voice).
 VOICE_ROOT="${RUN}/workbench/voice"
@@ -1569,7 +1572,7 @@ start_ssh_agent() {
   fi
   podman rm -f devcontainer-ssh-agent >/dev/null 2>&1 || true
   # A new agent holds no key, whatever the last unlock said.
-  rm -f "${SSH_DIR}/key-expires"
+  rm -f "${KEY_DIR}/key-expires" 2>/dev/null || true
   podman run -d --name devcontainer-ssh-agent \
     --network=none --cap-drop=all --read-only --security-opt no-new-privileges \
     --userns=keep-id "${LABEL_OPTS[@]}" \
@@ -1649,7 +1652,7 @@ start_workbench() {
   name="$(wb_name "${ws}" "${agent}")"
   check_owner "${name}" "$(ws_label)" "${ws}"
   running "${name}" && return
-  mkdir -p "${DATA}/${agent}"
+  mkdir -p "${DATA}/${agent}" "${KEY_DIR}"
   set_proxy_env "${ws}"
   mapfile -t gitdir < <(ws_mounts "${ws}")
   # Captured in this shell, so a history setting that is wrong stops the
@@ -1679,6 +1682,7 @@ start_workbench() {
     --hostname "${name:0:63}" \
     -v "$(gh_dir "${S_LEVEL:-hardened}"):/run/gh-broker" \
     -v "${SSH_DIR}:/run/devcontainer-ssh" \
+    -v "${KEY_DIR}:/run/workbench-key:ro,z" \
     -v "$(engine_dir "${ws}"):/run/l2-engine" \
     "${voice[@]}" "${level[@]}" \
     -e AGENT_POLICY_MODE="${S_LEVEL:-hardened}" \
@@ -1928,26 +1932,27 @@ hours_ok() { [[ "$1" =~ ^[1-9][0-9]?$ ]] && [ "$1" -le "${MAX_HOURS}" ]; }
 # needs: it lasts to the latest of now plus $1 hours and every session
 # record's `ends=` still ahead.
 #
-# When the agent will drop it goes in key-expires beside its socket, as
-# seconds since the epoch, which every workbench sees at
-# /run/devcontainer-ssh/key-expires: the status line shows the time left,
-# and an unattended session can push before it runs out.
+# When the agent will drop it goes in KEY_DIR/key-expires, as seconds since
+# the epoch, which every workbench sees read only at
+# /run/workbench-key/key-expires: the status line shows the time left, and
+# an unattended session can push before it runs out.
 unlock_key() {
   hours_ok "$1" || die "unlock: hours is a whole number from 1 to ${MAX_HOURS}, not '$1'"
-  local seconds
-  seconds="$(key_lifetime "$1")"
-  mkdir -p "${RUN}/workbench"
-  # One unlock at a time, so the time written is the one the agent kept.
-  # The lock is the host's own file, never one in SSH_DIR, which every
-  # workbench can write; podman gets no copy of its descriptor.
-  local lock status=0
+  local lock seconds status=0
+  mkdir -p "${RUN}/workbench" "${KEY_DIR}"
+  # One unlock at a time, so the time written is the one the agent kept, and
+  # its lifetime is worked out once the lock is held, so a session recorded
+  # meanwhile counts. podman gets no copy of the lock's descriptor. A caller
+  # may test unlock_key, which turns errexit off inside it, so every status
+  # is checked here, and nothing dies: a session start has to stop its
+  # containers.
   exec {lock}>"${RUN}/workbench/unlock.lock"
   if ! flock -w "${WORKBENCH_UNLOCK_WAIT:-600}" "${lock}"; then
     exec {lock}>&-
-    die "another unlock has held ${RUN}/workbench/unlock.lock too long"
+    echo "workbench: another unlock has held ${RUN}/workbench/unlock.lock too long" >&2
+    return 1
   fi
-  # Its status checked here: a caller may test unlock_key, which turns
-  # errexit off inside it.
+  seconds="$(key_lifetime "$1")"
   podman exec -it -e SSH_AUTH_SOCK=/sock/agent.sock devcontainer-ssh-agent \
     ssh-add -t "${seconds}" /key/id {lock}>&- || status=$?
   [ "${status}" -ne 0 ] || write_key_expires "$(($(date +%s) + seconds))"
@@ -1955,20 +1960,16 @@ unlock_key() {
   return "${status}"
 }
 
-# Writes when the key goes to SSH_DIR/key-expires. A workbench can write
-# that folder, so the file is made new under a name nothing else holds and
-# renamed into place, which replaces a link planted there instead of
-# following it. Should that fail, the old time is removed, since it no
-# longer holds.
+# Writes when the key goes to KEY_DIR/key-expires, whole: a new file renamed
+# into place. Should that fail, the old time is removed, since it no longer
+# holds.
 write_key_expires() {
-  local tmp
-  if tmp="$(mktemp "${SSH_DIR}/.key-expires.XXXXXX" 2>/dev/null)" &&
-    printf '%s\n' "$1" >"${tmp}" && chmod 644 "${tmp}" && mv -fT "${tmp}" "${SSH_DIR}/key-expires" 2>/dev/null; then
+  if printf '%s\n' "$1" >"${KEY_DIR}/key-expires.new" 2>/dev/null &&
+    mv -fT "${KEY_DIR}/key-expires.new" "${KEY_DIR}/key-expires" 2>/dev/null; then
     return 0
   fi
-  [ -z "${tmp:-}" ] || rm -f "${tmp}"
-  rm -f "${SSH_DIR}/key-expires" 2>/dev/null || true
-  echo "workbench: could not write ${SSH_DIR}/key-expires; the sessions cannot tell when the key goes" >&2
+  rm -f "${KEY_DIR}/key-expires.new" "${KEY_DIR}/key-expires" 2>/dev/null || true
+  echo "workbench: could not write ${KEY_DIR}/key-expires; the sessions cannot tell when the key goes" >&2
 }
 
 # The seconds unlock_key adds the key for (above).

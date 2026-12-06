@@ -21,7 +21,7 @@ case "$*" in
   "rev-parse --show-toplevel") echo "${GIT_TOP}" ;;
   "rev-parse --path-format=absolute --git-common-dir") echo "${GIT_COMMON}" ;;
   "rev-parse --path-format=absolute --git-dir") echo "${GIT_DIR_OF}" ;;
-  "rev-parse --verify --quiet refs/remotes/origin/main^{commit}") [ -n "${BASE_SHA:-}" ] || exit 1; echo "${BASE_SHA}" ;;
+  "show-ref --verify --hash refs/remotes/origin/main") [ -n "${BASE_SHA:-}" ] || exit 1; echo "${BASE_SHA}" ;;
 esac'
 # shellcheck disable=SC2016
 stub podman '

@@ -106,16 +106,17 @@ run "${wb}" unlock
 check "unlock adds the key for 12 hours" 0 calls \
   "podman exec -it -e SSH_AUTH_SOCK=/sock/agent.sock devcontainer-ssh-agent ssh-add -t 43200 /key/id"
 refute "an agent holding the key is kept" "podman rm"
-expires="${XDG_RUNTIME_DIR}/devcontainer-ssh/key-expires"
+expires="${XDG_RUNTIME_DIR}/workbench-key/key-expires"
 assert "when it goes is written for the sessions" test "$(($(cat "${expires}") - $(date +%s)))" -ge 43190
 run "${wb}" unlock 48
 check "or for as many hours as asked" 0 calls "ssh-add -t 172800 /key/id"
 assert "and when it goes with it" test "$(($(cat "${expires}") - $(date +%s)))" -ge 172790
-chmod 500 "${XDG_RUNTIME_DIR}/devcontainer-ssh"
+chmod 500 "${XDG_RUNTIME_DIR}/workbench-key"
 run "${wb}" unlock
-chmod 700 "${XDG_RUNTIME_DIR}/devcontainer-ssh"
+chmod 700 "${XDG_RUNTIME_DIR}/workbench-key"
 check "a time it cannot write is said, and the key is still added" 0 err \
   "workbench: could not write ${expires}; the sessions cannot tell when the key goes"
+assert "the old time stays only where it cannot be removed either" test -f "${expires}"
 # One unlock at a time (flock is a stub here): one that cannot get the
 # lock in time is given up.
 run "${wb}" unlock
@@ -124,21 +125,14 @@ FLOCK_FAILS=1 run "${wb}" unlock
 refute "one that gets no lock adds no key" "ssh-add"
 check "and is given up" 1 err \
   "workbench: another unlock has held ${XDG_RUNTIME_DIR}/workbench/unlock.lock too long"
-# A link a workbench planted there is replaced, never followed.
-echo keep >"${__scratch}/outside"
-rm -f "${expires}"
-ln -s "${__scratch}/outside" "${expires}"
-run "${wb}" unlock
-assert "a planted link is not followed" grep -qx keep "${__scratch}/outside"
-assert "but replaced by the time" test -f "${expires}" -a ! -L "${expires}"
-# One that cannot be replaced (a folder there) is said, and no temporary
-# file is left behind.
+# One that cannot replace what is there (a folder) is said, and leaves no
+# temporary file behind.
 rm -f "${expires}"
 mkdir "${expires}"
 run "${wb}" unlock
 check "a time that cannot replace what is there is said" 0 err \
   "workbench: could not write ${expires}; the sessions cannot tell when the key goes"
-assert "and leaves no temporary file" test -z "$(find "${XDG_RUNTIME_DIR}/devcontainer-ssh" -name '.key-expires.*')"
+assert "and leaves no temporary file" test ! -e "${expires}.new"
 rmdir "${expires}"
 for bad in 0 49 12h x; do
   run "${wb}" unlock "${bad}"

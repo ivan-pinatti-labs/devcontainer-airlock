@@ -53,7 +53,7 @@ devcontainer-airlock has the full picture):
   no key, so ask the user to run `make unlock` on the host. When it lists a
   key, GitHub refused that key (not added to the account, or removed), which
   the user has to look into; unlocking again will not help. The key goes
-  at the time in `/run/devcontainer-ssh/key-expires` (seconds since the
+  at the time in `/run/workbench-key/key-expires` (seconds since the
   epoch, written by the last unlock): check it before a long wait that
   ends in a push, and push earlier, or ask for an unlock, when it would
   run out first.

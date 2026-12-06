@@ -281,14 +281,16 @@ if [[ "${review}" = true ]]; then
   # only failed (and said so with an ssh error). The base the clone last
   # fetched is passed in as a commit instead, which the review uses without
   # fetching; fetching it first stays the caller's own step, in the
-  # workbench (docs/LAYERS.md). A base the caller set with --env stays
+  # workbench (docs/LAYERS.md). The ref is read as a ref, never through
+  # revision lookup (where a tag could stand in for it), and no object is
+  # fetched for it (a partial clone would). A base the caller set with --env stays
   # theirs.
   given=false
   for e in "${envs[@]}"; do
     [[ "${e}" != REVIEW_BASE=* ]] || given=true
   done
   if [[ -n "${common:-}" && "${given}" = false ]] &&
-    base="$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')"; then
+    base="$(GIT_NO_LAZY_FETCH=1 git show-ref --verify --hash refs/remotes/origin/main 2>/dev/null)"; then
     envs+=(-e "REVIEW_BASE=${base}")
   fi
 fi

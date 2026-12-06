@@ -34,9 +34,11 @@ fi
 
 # How long the ssh key stays unlocked, from what host/workbench unlock wrote:
 # hours, minutes under one, "locked" once past. Nothing when no unlock said.
-expires="$(head -n 1 "${AIRLOCK_SSH_DIR:-/run/devcontainer-ssh}/key-expires" 2>/dev/null)"
-if [[ "${expires}" =~ ^[0-9]+$ ]]; then
-  left=$((expires - $(date +%s)))
+key="${AIRLOCK_KEY_DIR:-/run/workbench-key}/key-expires"
+expires=""
+[ ! -f "${key}" ] || expires="$(head -c 32 "${key}" 2>/dev/null | head -n 1)"
+if [[ "${expires}" =~ ^[0-9]{1,15}$ ]]; then
+  left=$((10#${expires} - $(date +%s)))
   if [ "${left}" -le 0 ]; then
     parts+=("ssh key locked")
   elif [ "${left}" -lt 3600 ]; then
