@@ -218,6 +218,17 @@ def test_a_bare_command_beside_l2_is_refused(hook, monkeypatch, capsys, args):
         ("ls # $(pytest)", True),
         # A case anywhere in a substitution: the rest is read as commands.
         ('echo "$(printf %s case; pytest)"', True),
+        # A wrapper before the substitution, and what follows them both.
+        ("env $(printf '') pytest", True),
+        ("sudo env FOO=1 pytest", True),
+        # A redirection before the command, its target a substitution or not.
+        (">$(printf /tmp/result) pytest", True),
+        ("> /tmp/result pytest", True),
+        ("2>/dev/null pytest", True),
+        ("2 >&1 pytest", True),
+        ("exec >log", False),
+        # The target of a redirection after the command is no command.
+        ("cat > scripts/x.sh", False),
     ],
 )
 def test_substitution_edges(hook, command, routed):
@@ -233,8 +244,21 @@ def test_substitution_edges(hook, command, routed):
             "L2_SKIP_HOOKS='lychee x' pre-commit run -a",
             "L2_SKIP_HOOKS='lychee x' l2-pre-commit run -a",
         ),
+        # What the shell expands or redirects stays as written.
+        (
+            'L2_SKIP_HOOKS="$L2_SKIP_HOOKS" pre-commit run -a',
+            'L2_SKIP_HOOKS="$L2_SKIP_HOOKS" l2-pre-commit run -a',
+        ),
+        (
+            '! pre-commit run --files "$PWD/a.py"',
+            '! l2-pre-commit run --files "$PWD/a.py"',
+        ),
+        ("! pre-commit run > out.txt", "! l2-pre-commit run > out.txt"),
+        ("pre-commit run;", "l2-pre-commit run;"),
         ("pre-commit run --files build-$((1+2)).py", None),
+        ('pre-commit run --files "${x@P}"', None),
         ("FOO=1 ./pre-commit run", None),
+        ("env pre-commit run", None),
     ],
 )
 def test_pre_commit_rewrite_edges(hook, monkeypatch, capsys, command, wrapped):
@@ -244,4 +268,14 @@ def test_pre_commit_rewrite_edges(hook, monkeypatch, capsys, command, wrapped):
 
 
 def test_an_unreadable_pre_commit_call_is_none(hook):
-    assert hook.pre_commit_call("pre-commit run 'open") == ([], [])
+    assert hook.pre_commit_rewrite("pre-commit run 'open") is None
+
+
+def test_word_spans_keep_quotes_and_escapes(hook):
+    command = 'a \'b c\'\t"d\\" e" f\\ g\n'
+    assert [command[s:e] for s, e in hook.word_spans(command)] == [
+        "a",
+        "'b c'",
+        '"d\\" e"',
+        "f\\ g",
+    ]

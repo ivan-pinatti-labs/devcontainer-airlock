@@ -30,7 +30,7 @@ that points elsewhere. Operators inside quotes do not split a command, so
 policy for the agents, not a security boundary on its own: docs/LAYERS.md
 says what is.
 """
-# cspell:words commenters backquoted lstrip
+# cspell:words commenters backquoted lstrip isdigit redirections
 import json
 import re
 import shlex
@@ -71,6 +71,7 @@ ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # is a redirection, which stays with its command.
 OPERATOR = set(";&|()\n")
 GROUPING = {"{", "}", "!"}
+WRAPPERS = {"sudo", "env", "exec", "time", "nice"}
 CASE = re.compile(r"\bcase\b")
 # What a command substitution becomes in the command around it.
 SUBSTITUTION = "\x00"
@@ -191,41 +192,85 @@ def commands(command):
     yield words
 
 
+def redirection(word):
+    """Whether `word` is a redirection operator (`>`, `>>`, `<`, `>&`,
+    `&>`, `<<`), which the lexer gives apart from its target."""
+    return bool(word) and set(word) <= set("<>&|") and bool(set(word) & set("<>"))
+
+
+def head(words):
+    """`words` from the command name on. Assignments, the words that open
+    or close a group or negate it, a substitution (which may expand to
+    nothing), a redirection with its target (its file descriptor too, as
+    the lexer gives `2>` apart) and the wrappers that run the rest
+    (sudo, env, exec, time, nice) come before the name, in any order, so
+    they are taken off until none is left."""
+    while words:
+        word = words[0]
+        if ASSIGNMENT.match(word) or word in GROUPING or word == SUBSTITUTION or word in WRAPPERS:
+            words = words[1:]
+        elif redirection(word):
+            words = words[2:]
+        elif word.isdigit() and redirection(words[1] if len(words) > 1 else ""):
+            words = words[3:]
+        elif word.startswith(SUBSTITUTION):
+            # A substitution joined to the start of the command name: what
+            # follows it may be the name (`$(printf ./)scripts/run.sh`).
+            words = [word.lstrip(SUBSTITUTION)] + words[1:]
+        else:
+            break
+    return words
+
+
 def segments(command):
     for words in commands(command):
-        # Assignments, the words that open or close a group or negate it,
-        # and a substitution (which may expand to nothing), come before the
-        # command itself, or may.
-        while words and (ASSIGNMENT.match(words[0]) or words[0] in GROUPING or words[0] == SUBSTITUTION):
-            words = words[1:]
-        # A substitution joined to the start of the command name: what
-        # follows it may be the name (`$(printf ./)scripts/run.sh`).
-        if words and words[0].startswith(SUBSTITUTION):
-            words = [words[0].lstrip(SUBSTITUTION)] + words[1:]
-        if words and words[0] in ("sudo", "env", "exec", "time", "nice"):
-            words = words[1:]
+        words = head(words)
         if words:
             yield words
 
 
-def pre_commit_call(command):
-    """For a command that is one pre-commit call with nothing for the shell
-    to expand, the words before it (a `!`, assignments), quoted again for
-    the shell, and its own words; otherwise ([], [])."""
-    if lift(command)[0] != command or len(list(segments(command))) != 1:
-        return [], []
+def word_spans(command):
+    """Where each word of `command` starts and ends, split at blanks outside
+    quotes, as the shell splits a simple command."""
+    spans, i = [], 0
+    while i < len(command):
+        if command[i] in " \t\n":
+            i += 1
+            continue
+        start, quote = i, None
+        while i < len(command) and (quote or command[i] not in " \t\n"):
+            c = command[i]
+            if quote == "'":
+                quote = None if c == "'" else quote
+            elif c == "\\":
+                i += 1
+            elif c == quote:
+                quote = None
+            elif c in "'\"" and not quote:
+                quote = c
+            i += 1
+        spans.append((start, i))
+    return spans
+
+
+def pre_commit_rewrite(command):
+    """For a command that is one pre-commit call, with no command
+    substitution in it and no `${...}` (whose `@P` form runs them), the
+    same command with l2-pre-commit in place of pre-commit; otherwise
+    None. Everything else is kept as written (a `!`, assignments,
+    redirections, `$VAR`), so the shell still expands it as it would have."""
+    if lift(command)[0] != command or "${" in command or len(list(segments(command))) != 1:
+        return None
     try:
-        words = shlex.split(command)
+        shlex.split(command)
     except ValueError:
-        return [], []
-    prefix = []
-    while words and (words[0] == "!" or ASSIGNMENT.match(words[0])):
-        name, _, value = words[0].partition("=")
-        prefix.append("!" if words[0] == "!" else f"{name}={shlex.quote(value)}")
-        words = words[1:]
-    if words[:1] != ["pre-commit"]:
-        return [], []
-    return prefix, words
+        return None
+    start, end = next(
+        (start, end) for start, end in word_spans(command)
+        if not (command[start:end] == "!" or ASSIGNMENT.match(command[start:end])))
+    if shlex.split(command[start:end]) != ["pre-commit"]:
+        return None
+    return command[:start] + "l2-pre-commit" + command[end:]
 
 
 def calls_l2(command):
@@ -309,12 +354,10 @@ def main():
             sys.stdout)
         return
     l2 = "l2 --net --" if net else "l2 --"
-    prefix, words = pre_commit_call(command)
-    if words and not net:
-        # pre-commit gets the protected path check the git hooks use, with
-        # what came before it (a `!`, assignments such as L2_SKIP_HOOKS).
-        wrapped = " ".join(prefix + ["l2-pre-commit"] + [shlex.quote(w) for w in words[1:]])
-    else:
+    # pre-commit gets the protected path check the git hooks use, with
+    # what came before it (a `!`, assignments such as L2_SKIP_HOOKS).
+    wrapped = None if net else pre_commit_rewrite(command)
+    if wrapped is None:
         wrapped = f"{l2} bash -c {shlex.quote(command)}"
     reason = ("Runs project code, so it goes to L2 (no credentials, "
               + ("network through the egress proxy only)." if net else "no network)."))
