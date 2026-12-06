@@ -1,4 +1,5 @@
 """Tests for images/workbench/bin/route-to-l2, the agents' PreToolUse hook."""
+# cspell:words rootdir
 
 from __future__ import annotations
 
@@ -61,6 +62,36 @@ def hook():
         ("(cd sub && pytest)", True, False),
         ("echo $(pytest)", True, False),
         ("l2 -- \\\n  pytest", False, False),
+        # A command substitution is one word of its command, its commands
+        # their own: what follows it is no command, what is inside it is.
+        (
+            (
+                "line=$(grep -n x scripts/x.sh | cut -d: -f1) && { head -n $((line-1)) scripts/x.sh;"
+                ' cat "$TMPDIR/part.sh"; tail -n +"$line" scripts/x.sh; } > "$TMPDIR/new.sh"'
+                ' && cp "$TMPDIR/new.sh" scripts/x.sh'
+            ),
+            False,
+            False,
+        ),
+        ("x=$((1 + (2 * 3))) scripts/run.sh", True, False),
+        ("echo `scripts/run.sh`", True, False),
+        ("echo `ls` scripts/x.sh", False, False),
+        ('echo "$(scripts/run.sh)"', True, False),
+        ("echo '$(scripts/run.sh)'", False, False),
+        ("echo $(echo ')' ; pytest)", True, False),
+        ("echo $(echo \\) ; pytest)", True, False),
+        # Arithmetic runs the substitutions inside it.
+        ("echo $(( $(python3 -c 'print(2)') + 1 ))", True, False),
+        # A case pattern's `)` inside a substitution: read as before.
+        ("echo $(case x in x) pytest;; esac)", True, False),
+        ('echo $(echo "a\\"b" && ls) scripts/x.sh', False, False),
+        ("{ scripts/run.sh; }", True, False),
+        ("! pytest", True, False),
+        # Unclosed, the rest is left as it is and read as before.
+        ("echo $(ls", False, False),
+        ("echo $((1 + 2", False, False),
+        ("echo $((1)", False, False),
+        ("echo `ls", False, False),
     ],
 )
 def test_classify(hook, command, routed, net):
@@ -174,3 +205,103 @@ def test_a_bare_command_beside_l2_is_refused(hook, monkeypatch, capsys, args):
     assert out["permissionDecision"] == "deny"
     assert "updatedInput" not in out
     assert "as separate commands" in out["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    ("command", "routed"),
+    [
+        # A substitution may expand to nothing, so what follows can be the command.
+        ("$(printf '') pytest", True),
+        # Or be joined to the start of the command name.
+        ("$(printf ./)scripts/run.sh", True),
+        # A comment's text is still read, as before.
+        ("ls # $(pytest)", True),
+        # A case anywhere in a substitution: the rest is read as commands.
+        ('echo "$(printf %s case; pytest)"', True),
+        # A wrapper before the substitution, and what follows them both.
+        ("env $(printf '') pytest", True),
+        ("sudo env FOO=1 pytest", True),
+        # A redirection before the command, its target a substitution or not.
+        (">$(printf /tmp/result) pytest", True),
+        ("> /tmp/result pytest", True),
+        ("2>/dev/null pytest", True),
+        ("2 >&1 pytest", True),
+        ("exec >log", False),
+        # Substitutions nested in double quotes keep their own quotes.
+        ('echo $(echo "$(echo "$(pytest; echo ")")")")', True),
+        # The target of a redirection after the command is no command.
+        ("cat > scripts/x.sh", False),
+    ],
+)
+def test_substitution_edges(hook, command, routed):
+    assert hook.classify(command)[0] is routed
+
+
+@pytest.mark.parametrize(
+    ("command", "wrapped"),
+    [
+        ('"pre-commit" run --all-files', "l2-pre-commit run --all-files"),
+        ("! pre-commit run", "! l2-pre-commit run"),
+        (
+            "L2_SKIP_HOOKS='lychee x' pre-commit run -a",
+            "L2_SKIP_HOOKS='lychee x' l2-pre-commit run -a",
+        ),
+        # What the shell expands or redirects stays as written.
+        (
+            'L2_SKIP_HOOKS="$L2_SKIP_HOOKS" pre-commit run -a',
+            'L2_SKIP_HOOKS="$L2_SKIP_HOOKS" l2-pre-commit run -a',
+        ),
+        (
+            '! pre-commit run --files "$PWD/a.py"',
+            '! l2-pre-commit run --files "$PWD/a.py"',
+        ),
+        ("! pre-commit run > out.txt", "! l2-pre-commit run > out.txt"),
+        ("pre-commit run;", "l2-pre-commit run;"),
+        ("pre-commit run --files build-$((1+2)).py", None),
+        ('pre-commit run --files "${x@P}"', None),
+        ("FOO=1 ./pre-commit run", None),
+        ("env pre-commit run", None),
+    ],
+)
+def test_pre_commit_rewrite_edges(hook, monkeypatch, capsys, command, wrapped):
+    out = run(hook, monkeypatch, capsys, call(command))
+    expected = wrapped or f"l2 -- bash -c {hook.shlex.quote(command)}"
+    assert out["updatedInput"]["command"] == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pre-commit run 'open",
+        # The word after an assignment glued to an operator is no command name.
+        "MODE=1;pytest> pre-commit",
+        "MODE=1;pytest",
+    ],
+)
+def test_no_pre_commit_rewrite(hook, command):
+    assert hook.pre_commit_rewrite(command) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "end"),
+    [
+        # A substitution nested in double quotes has quotes of its own.
+        ('echo "$(echo ")")") x', 18),
+        ("a `)` b)", 7),
+        ("a $((1)) b)", 10),
+        ("a $(b", None),
+        ("a `b", None),
+    ],
+)
+def test_closing(hook, text, end):
+    assert hook._closing(text, 0) == end
+
+
+def test_word_spans_keep_quotes_and_escapes(hook):
+    command = 'a \'b c\'\t"d\\" e" f\\ g\n'
+    assert [command[s:e] for s, e in hook.word_spans(command)] == [
+        "a",
+        "'b c'",
+        '"d\\" e"',
+        "f\\ g",
+    ]
