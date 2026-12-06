@@ -227,6 +227,8 @@ def test_a_bare_command_beside_l2_is_refused(hook, monkeypatch, capsys, args):
         ("2>/dev/null pytest", True),
         ("2 >&1 pytest", True),
         ("exec >log", False),
+        # Substitutions nested in double quotes keep their own quotes.
+        ('echo $(echo "$(echo "$(pytest; echo ")")")")', True),
         # The target of a redirection after the command is no command.
         ("cat > scripts/x.sh", False),
     ],
@@ -267,8 +269,32 @@ def test_pre_commit_rewrite_edges(hook, monkeypatch, capsys, command, wrapped):
     assert out["updatedInput"]["command"] == expected
 
 
-def test_an_unreadable_pre_commit_call_is_none(hook):
-    assert hook.pre_commit_rewrite("pre-commit run 'open") is None
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pre-commit run 'open",
+        # The word after an assignment glued to an operator is no command name.
+        "MODE=1;pytest> pre-commit",
+        "MODE=1;pytest",
+    ],
+)
+def test_no_pre_commit_rewrite(hook, command):
+    assert hook.pre_commit_rewrite(command) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "end"),
+    [
+        # A substitution nested in double quotes has quotes of its own.
+        ('echo "$(echo ")")") x', 18),
+        ("a `)` b)", 7),
+        ("a $((1)) b)", 10),
+        ("a $(b", None),
+        ("a `b", None),
+    ],
+)
+def test_closing(hook, text, end):
+    assert hook._closing(text, 0) == end
 
 
 def test_word_spans_keep_quotes_and_escapes(hook):

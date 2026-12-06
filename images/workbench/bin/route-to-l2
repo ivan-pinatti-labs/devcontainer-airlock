@@ -77,24 +77,32 @@ CASE = re.compile(r"\bcase\b")
 SUBSTITUTION = "\x00"
 
 
-def _closing(text, i, opening, closing):
-    """The index of the `closing` that ends a bracket opened just before i,
-    skipping quoted text and nested pairs, or None."""
+def _closing(text, i):
+    """The index of the `)` that ends a parenthesis opened just before i,
+    skipping quoted text and nested pairs, or None. A substitution nested
+    in it, double quoted or not, has quotes of its own (`"$(echo ")")"`),
+    so it is skipped whole, as is a backquoted one."""
     depth, quote = 1, None
     while i < len(text):
         c = text[i]
-        if quote:
-            if c == "\\" and quote == '"':
-                i += 1
-            elif c == quote:
-                quote = None
+        if quote == "'":
+            quote = None if c == "'" else quote
         elif c == "\\":
             i += 1
-        elif c in "'\"":
-            quote = c
-        elif c == opening:
+        elif text.startswith("$(", i) or c == "`":
+            end = _closing(text, i + 2) if c == "$" else text.find("`", i + 1)
+            if end is None or end < 0:
+                return None
+            i = end
+        elif c == '"':
+            quote = None if quote else '"'
+        elif quote:
+            pass
+        elif c == "'":
+            quote = "'"
+        elif c == "(":
             depth += 1
-        elif c == closing:
+        elif c == ")":
             depth -= 1
             if depth == 0:
                 return i
@@ -126,7 +134,7 @@ def lift(command):
             out.append(c)
             quote = None if quote else '"'
         elif command.startswith("$((", i):
-            end = _closing(command, i + 3, "(", ")")
+            end = _closing(command, i + 3)
             if end is None or not command.startswith(")", end + 1):
                 out.append(command[i:])
                 break
@@ -136,7 +144,7 @@ def lift(command):
             i = end + 1
         elif command.startswith("$(", i) or c == "`":
             if c == "$":
-                end = _closing(command, i + 2, "(", ")")
+                end = _closing(command, i + 2)
             else:
                 end = command.find("`", i + 1)
             if end is None or end < 0:
@@ -265,10 +273,16 @@ def pre_commit_rewrite(command):
         shlex.split(command)
     except ValueError:
         return None
-    start, end = next(
+    names = (
         (start, end) for start, end in word_spans(command)
         if not (command[start:end] == "!" or ASSIGNMENT.match(command[start:end])))
-    if shlex.split(command[start:end]) != ["pre-commit"]:
+    span = next(names, None)
+    if span is None:
+        return None
+    start, end = span
+    # What comes before it is one simple command, or the word is no command
+    # name: in `MODE=1;pytest> pre-commit` it is pytest's redirect target.
+    if len(list(commands(command[:start]))) != 1 or shlex.split(command[start:end]) != ["pre-commit"]:
         return None
     return command[:start] + "l2-pre-commit" + command[end:]
 
