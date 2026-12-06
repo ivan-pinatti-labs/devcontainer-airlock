@@ -1,5 +1,5 @@
 """Tests for images/workbench/bin/route-to-l2, the agents' PreToolUse hook."""
-# cspell:words rootdir
+# cspell:words rootdir backquoted
 
 from __future__ import annotations
 
@@ -229,6 +229,10 @@ def test_a_bare_command_beside_l2_is_refused(hook, monkeypatch, capsys, args):
         ("exec >log", False),
         # Substitutions nested in double quotes keep their own quotes.
         ('echo $(echo "$(echo "$(pytest; echo ")")")")', True),
+        # An escaped backquote does not end a backquoted substitution.
+        (r"""echo $(echo `printf '\`'`; echo "$(pytest)")""", True),
+        # And one nested in another is read once the escapes are dropped.
+        (r"echo `echo \`pytest\``", True),
         # The target of a redirection after the command is no command.
         ("cat > scripts/x.sh", False),
     ],
@@ -276,6 +280,7 @@ def test_pre_commit_rewrite_edges(hook, monkeypatch, capsys, command, wrapped):
         # The word after an assignment glued to an operator is no command name.
         "MODE=1;pytest> pre-commit",
         "MODE=1;pytest",
+        "MODE=1> pre-commit pytest",
     ],
 )
 def test_no_pre_commit_rewrite(hook, command):
@@ -288,6 +293,7 @@ def test_no_pre_commit_rewrite(hook, command):
         # A substitution nested in double quotes has quotes of its own.
         ('echo "$(echo ")")") x', 18),
         ("a `)` b)", 7),
+        (r"a `\`)` b)", 9),
         ("a $((1)) b)", 10),
         ("a $(b", None),
         ("a `b", None),

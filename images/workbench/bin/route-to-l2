@@ -30,7 +30,7 @@ that points elsewhere. Operators inside quotes do not split a command, so
 policy for the agents, not a security boundary on its own: docs/LAYERS.md
 says what is.
 """
-# cspell:words commenters backquoted lstrip isdigit redirections
+# cspell:words commenters backquote backquoted lstrip isdigit redirections
 import json
 import re
 import shlex
@@ -77,6 +77,16 @@ CASE = re.compile(r"\bcase\b")
 SUBSTITUTION = "\x00"
 
 
+def _backquote_end(text, i):
+    """The index of the backquote that ends one opened just before i, past
+    escaped ones (`\\``), or -1."""
+    while i < len(text):
+        if text[i] == "`":
+            return i
+        i += 2 if text[i] == "\\" else 1
+    return -1
+
+
 def _closing(text, i):
     """The index of the `)` that ends a parenthesis opened just before i,
     skipping quoted text and nested pairs, or None. A substitution nested
@@ -90,7 +100,7 @@ def _closing(text, i):
         elif c == "\\":
             i += 1
         elif text.startswith("$(", i) or c == "`":
-            end = _closing(text, i + 2) if c == "$" else text.find("`", i + 1)
+            end = _closing(text, i + 2) if c == "$" else _backquote_end(text, i + 1)
             if end is None or end < 0:
                 return None
             i = end
@@ -146,7 +156,7 @@ def lift(command):
             if c == "$":
                 end = _closing(command, i + 2)
             else:
-                end = command.find("`", i + 1)
+                end = _backquote_end(command, i + 1)
             if end is None or end < 0:
                 out.append(command[i:])
                 break
@@ -157,7 +167,10 @@ def lift(command):
                 inner.append(command[i + (2 if c == "$" else 1):])
                 out.append(SUBSTITUTION)
                 break
-            inner.append(command[i + (2 if c == "$" else 1):end])
+            text = command[i + (2 if c == "$" else 1):end]
+            # In a backquoted one the shell drops the backslash before a
+            # backquote, a `$` or a backslash before reading the commands.
+            inner.append(text if c == "$" else re.sub(r"\\([`$\\])", r"\1", text))
             out.append(SUBSTITUTION)
             i = end
         else:
@@ -280,9 +293,13 @@ def pre_commit_rewrite(command):
     if span is None:
         return None
     start, end = span
-    # What comes before it is one simple command, or the word is no command
-    # name: in `MODE=1;pytest> pre-commit` it is pytest's redirect target.
-    if len(list(commands(command[:start]))) != 1 or shlex.split(command[start:end]) != ["pre-commit"]:
+    # What comes before it is a `!` and assignments alone, or the word is
+    # no command name: in `MODE=1> pre-commit` or `MODE=1;pytest> pre-commit`
+    # it is a redirect target.
+    before = list(commands(command[:start]))
+    if len(before) != 1 or not all(w == "!" or ASSIGNMENT.match(w) for w in before[0]):
+        return None
+    if shlex.split(command[start:end]) != ["pre-commit"]:
         return None
     return command[:start] + "l2-pre-commit" + command[end:]
 
