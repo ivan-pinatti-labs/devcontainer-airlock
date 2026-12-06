@@ -21,8 +21,7 @@ case "$*" in
   "rev-parse --show-toplevel") echo "${GIT_TOP}" ;;
   "rev-parse --path-format=absolute --git-common-dir") echo "${GIT_COMMON}" ;;
   "rev-parse --path-format=absolute --git-dir") echo "${GIT_DIR_OF}" ;;
-  "fetch --quiet origin main") exit "${FETCH_STATUS:-0}" ;;
-  "rev-parse --verify --quiet origin/main^{commit}") [ -n "${BASE_SHA:-}" ] || exit 1; echo "${BASE_SHA}" ;;
+  "rev-parse --verify --quiet refs/remotes/origin/main^{commit}") [ -n "${BASE_SHA:-}" ] || exit 1; echo "${BASE_SHA}" ;;
 esac'
 # shellcheck disable=SC2016
 stub podman '
@@ -87,24 +86,21 @@ run "${l2}" --review -- make cross-review
 check "--review mounts the review broker's folder, read only" 0 calls \
   "-v /run/review-broker:/run/review-broker:ro -e REVIEW_BROKER_SOCKET=/run/review-broker/review.sock"
 check "and still no network" 0 calls "--network=none --http-proxy=false"
-check "it fetches origin main first" 0 calls "git fetch --quiet origin main"
-refute "and with no base found passes none" calls "REVIEW_BASE="
+refute "nothing is fetched" "git fetch"
+refute "and with no base found passes none" "REVIEW_BASE="
 BASE_SHA=abc123 run "${l2}" --review -- make cross-review
-check "and passes the fetched base in as a commit" 0 calls "-e REVIEW_BASE=abc123"
-BASE_SHA=abc123 FETCH_STATUS=128 run "${l2}" --review -- make cross-review
-check "a failed fetch is said" 0 err "l2: could not fetch origin main (ssh key locked? host/workbench unlock)"
-check "and the last fetched base is used" 0 calls "-e REVIEW_BASE=abc123"
+check "the last fetched origin/main is passed in as a commit" 0 calls "-e REVIEW_BASE=abc123"
 BASE_SHA=abc123 run "${l2}" --review --env REVIEW_BASE=origin/dev -- make cross-review
-refute "a base the caller set stays theirs" calls "REVIEW_BASE=abc123"
-refute "and nothing is fetched for it" calls "git fetch"
+refute "a base the caller set stays theirs" "REVIEW_BASE=abc123"
+BASE_SHA=abc123 run "${l2}" --review --env 'NOTE=see REVIEW_BASE=x' -- make cross-review
+check "a value that only mentions it is no base" 0 calls "-e REVIEW_BASE=abc123"
 run "${l2}" make test
-refute "without --review, no review broker" calls "/run/review-broker"
-refute "and no fetch" calls "git fetch"
+refute "without --review, no review broker" "/run/review-broker"
 RUN_STATUS=125 run "${l2}" --review -- make cross-review
 check "a podman failure under --review points at an old engine" 125 err \
   "l2: if podman could not mount /run/review-broker, this workspace's engine predates the review broker"
 RUN_STATUS=125 run "${l2}" make test
-refute "not without --review" err "predates the review broker"
+assert "not without --review" sh -c '! grep -qF "predates the review broker" "$1"' _ "${__scratch}/err"
 
 echo "ghcr.io/example/project-l2:3" >"${repo}/.devcontainer/l2-image"
 run "${l2}" true

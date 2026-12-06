@@ -19,8 +19,9 @@
 #             the reviewer's login and returns only review text; the run
 #             gets no credential and no network from it. An --engine run
 #             can reach it as well, by starting a container given it. In a
-#             repository, origin main is fetched here first and passed in as
-#             REVIEW_BASE, a commit, since L2 cannot reach GitHub
+#             repository, the origin/main it last fetched is passed in as
+#             REVIEW_BASE, a commit, so the review fetches nothing (fetch
+#             first, in the workbench)
 #   --protected-rw
 #             leave PROTECTED writable too. Only for the git hooks, which
 #             compare those paths before and after and refuse a commit a
@@ -276,16 +277,19 @@ if [[ "${review}" = true ]]; then
   # folder rather than the socket, so a restarted broker's new socket is
   # still the one this run sees.
   args+=(-v /run/review-broker:/run/review-broker:ro -e REVIEW_BROKER_SOCKET=/run/review-broker/review.sock)
-  # L2 has no route to GitHub, so the review's base is fetched here, where
-  # git reaches it over ssh, and passed in as a commit: the review then
-  # diffs against the current origin/main and fetches nothing itself. A
-  # base the caller set with --env stays theirs.
-  if [[ -n "${common:-}" && " ${envs[*]} " != *" REVIEW_BASE="* ]]; then
-    git fetch --quiet origin main 2>/dev/null ||
-      echo "l2: could not fetch origin main (ssh key locked? host/workbench unlock), so the review diffs against the last fetched origin/main" >&2
-    if base="$(git rev-parse --verify --quiet 'origin/main^{commit}')"; then
-      envs+=(-e "REVIEW_BASE=${base}")
-    fi
+  # L2 has no route to GitHub, so a review that fetched its base itself
+  # only failed (and said so with an ssh error). The base the clone last
+  # fetched is passed in as a commit instead, which the review uses without
+  # fetching; fetching it first stays the caller's own step, in the
+  # workbench (docs/LAYERS.md). A base the caller set with --env stays
+  # theirs.
+  given=false
+  for e in "${envs[@]}"; do
+    [[ "${e}" != REVIEW_BASE=* ]] || given=true
+  done
+  if [[ -n "${common:-}" && "${given}" = false ]] &&
+    base="$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')"; then
+    envs+=(-e "REVIEW_BASE=${base}")
   fi
 fi
 

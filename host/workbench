@@ -1936,13 +1936,39 @@ unlock_key() {
   hours_ok "$1" || die "unlock: hours is a whole number from 1 to ${MAX_HOURS}, not '$1'"
   local seconds
   seconds="$(key_lifetime "$1")"
+  mkdir -p "${RUN}/workbench"
+  # One unlock at a time, so the time written is the one the agent kept.
+  # The lock is the host's own file, never one in SSH_DIR, which every
+  # workbench can write; podman gets no copy of its descriptor.
+  local lock status=0
+  exec {lock}>"${RUN}/workbench/unlock.lock"
+  if ! flock -w "${WORKBENCH_UNLOCK_WAIT:-600}" "${lock}"; then
+    exec {lock}>&-
+    die "another unlock has held ${RUN}/workbench/unlock.lock too long"
+  fi
   # Its status checked here: a caller may test unlock_key, which turns
   # errexit off inside it.
   podman exec -it -e SSH_AUTH_SOCK=/sock/agent.sock devcontainer-ssh-agent \
-    ssh-add -t "${seconds}" /key/id || return
-  printf '%s\n' "$(($(date +%s) + seconds))" >"${SSH_DIR}/key-expires.new" &&
-    mv "${SSH_DIR}/key-expires.new" "${SSH_DIR}/key-expires" ||
-    echo "workbench: could not write ${SSH_DIR}/key-expires; the sessions cannot tell when the key goes" >&2
+    ssh-add -t "${seconds}" /key/id {lock}>&- || status=$?
+  [ "${status}" -ne 0 ] || write_key_expires "$(($(date +%s) + seconds))"
+  exec {lock}>&-
+  return "${status}"
+}
+
+# Writes when the key goes to SSH_DIR/key-expires. A workbench can write
+# that folder, so the file is made new under a name nothing else holds and
+# renamed into place, which replaces a link planted there instead of
+# following it. Should that fail, the old time is removed, since it no
+# longer holds.
+write_key_expires() {
+  local tmp
+  if tmp="$(mktemp "${SSH_DIR}/.key-expires.XXXXXX" 2>/dev/null)" &&
+    printf '%s\n' "$1" >"${tmp}" && chmod 644 "${tmp}" && mv -fT "${tmp}" "${SSH_DIR}/key-expires" 2>/dev/null; then
+    return 0
+  fi
+  [ -z "${tmp:-}" ] || rm -f "${tmp}"
+  rm -f "${SSH_DIR}/key-expires" 2>/dev/null || true
+  echo "workbench: could not write ${SSH_DIR}/key-expires; the sessions cannot tell when the key goes" >&2
 }
 
 # The seconds unlock_key adds the key for (above).

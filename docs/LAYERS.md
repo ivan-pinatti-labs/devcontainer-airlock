@@ -815,8 +815,10 @@ l2 --review -- make cross-review             # in a workbench
 Fetch first, in the workbench, as a call of its own, from `origin` as the
 repository the pull request targets (not a fork), and start the review
 only once it succeeded. The script diffs the branch against `origin/main`,
-and the L2 run cannot fetch it (no network, no ssh-agent), so its own
-fetch fails and it reviews against whatever `origin/main` the clone last
+and the L2 run cannot fetch it (no network, no ssh-agent), so `l2` passes
+in the commit the clone's `refs/remotes/origin/main` points at, as
+`REVIEW_BASE` (unless one is given with `--env`), and the review uses it
+without trying a fetch of its own. That is whatever the clone last
 fetched. After a sibling pull request merges, that copy is stale; a fetch
 that failed (an ssh-agent holding no key, say) leaves it stale too. The
 explicit destination updates `origin/main` even in a clone that fetches
@@ -833,12 +835,7 @@ it has a login the broker does not start, and `airlock-review` in L2 says
 to run `review-login`.
 
 **What an L2 run gets.** `l2 --review` mounts the broker's socket folder
-into that one run, and nothing else: no network, no credential. Since the
-run cannot reach GitHub, `l2` fetches `origin main` in the workbench first
-and passes the commit it points at in as `REVIEW_BASE`, so the review diffs
-against the current `main` without fetching anything itself (a fetch that
-fails, with the ssh key locked say, is said, and the last fetched one is
-used; a `REVIEW_BASE` given with `--env` is left as it is). The script
+into that one run, and nothing else: no network, no credential. The script
 pipes its prompt (the instructions and the diff) to `airlock-review`, in the
 L2 image, which sends it with a tar of the tree at HEAD (the regular files
 git holds there, not the files on disk; links and submodules left out) and

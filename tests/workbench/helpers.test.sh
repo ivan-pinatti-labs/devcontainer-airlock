@@ -116,6 +116,30 @@ run "${wb}" unlock
 chmod 700 "${XDG_RUNTIME_DIR}/devcontainer-ssh"
 check "a time it cannot write is said, and the key is still added" 0 err \
   "workbench: could not write ${expires}; the sessions cannot tell when the key goes"
+# One unlock at a time (flock is a stub here): one that cannot get the
+# lock in time is given up.
+run "${wb}" unlock
+check "unlock waits for another, ten minutes at most" 0 calls "flock -w 600"
+FLOCK_FAILS=1 run "${wb}" unlock
+refute "one that gets no lock adds no key" "ssh-add"
+check "and is given up" 1 err \
+  "workbench: another unlock has held ${XDG_RUNTIME_DIR}/workbench/unlock.lock too long"
+# A link a workbench planted there is replaced, never followed.
+echo keep >"${__scratch}/outside"
+rm -f "${expires}"
+ln -s "${__scratch}/outside" "${expires}"
+run "${wb}" unlock
+assert "a planted link is not followed" grep -qx keep "${__scratch}/outside"
+assert "but replaced by the time" test -f "${expires}" -a ! -L "${expires}"
+# One that cannot be replaced (a folder there) is said, and no temporary
+# file is left behind.
+rm -f "${expires}"
+mkdir "${expires}"
+run "${wb}" unlock
+check "a time that cannot replace what is there is said" 0 err \
+  "workbench: could not write ${expires}; the sessions cannot tell when the key goes"
+assert "and leaves no temporary file" test -z "$(find "${XDG_RUNTIME_DIR}/devcontainer-ssh" -name '.key-expires.*')"
+rmdir "${expires}"
 for bad in 0 49 12h x; do
   run "${wb}" unlock "${bad}"
   check "but not ${bad}" 1 err "workbench: unlock: hours is a whole number from 1 to 48, not '${bad}'"
