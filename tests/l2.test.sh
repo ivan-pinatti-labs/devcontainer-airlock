@@ -21,6 +21,7 @@ case "$*" in
   "rev-parse --show-toplevel") echo "${GIT_TOP}" ;;
   "rev-parse --path-format=absolute --git-common-dir") echo "${GIT_COMMON}" ;;
   "rev-parse --path-format=absolute --git-dir") echo "${GIT_DIR_OF}" ;;
+  "show-ref --verify --hash refs/remotes/origin/main") [ -n "${BASE_SHA:-}" ] || exit 1; echo "${BASE_SHA}" ;;
 esac'
 # shellcheck disable=SC2016
 stub podman '
@@ -40,6 +41,7 @@ cd "${repo}"
 run "${l2}" --help
 check "--help shows the usage" 0 out "  l2 [--net] [--ro] [--engine]"
 check "without the comment marks" 0 out "Run a command in L2: a throwaway container"
+check "to the last option, all of it" 0 out "the first line of .devcontainer/l2-image, else \$L2_IMAGE"
 
 run "${l2}" --bogus true
 check "an unknown option is a usage error" 2 err "l2: unknown option --bogus"
@@ -85,13 +87,24 @@ run "${l2}" --review -- make cross-review
 check "--review mounts the review broker's folder, read only" 0 calls \
   "-v /run/review-broker:/run/review-broker:ro -e REVIEW_BROKER_SOCKET=/run/review-broker/review.sock"
 check "and still no network" 0 calls "--network=none --http-proxy=false"
+refute "nothing is fetched" "git fetch"
+refute "and with no base found passes none" "REVIEW_BASE="
+check "saying to fetch it first" 0 err "l2: this clone has no refs/remotes/origin/main"
+BASE_SHA=abc123 run "${l2}" --review -- make cross-review
+check "the last fetched origin/main is passed in as a commit" 0 calls "-e REVIEW_BASE=abc123"
+BASE_SHA=abc123 run "${l2}" --review --env REVIEW_BASE=origin/dev -- make cross-review
+refute "a base the caller set stays theirs" "REVIEW_BASE=abc123"
+BASE_SHA=abc123 REVIEW_BASE=origin/dev run "${l2}" --review --env REVIEW_BASE -- make cross-review
+refute "and so does one taken from the workbench" "REVIEW_BASE=abc123"
+BASE_SHA=abc123 run "${l2}" --review --env 'NOTE=see REVIEW_BASE=x' -- make cross-review
+check "a value that only mentions it is no base" 0 calls "-e REVIEW_BASE=abc123"
 run "${l2}" make test
-refute "without --review, no review broker" calls "/run/review-broker"
+refute "without --review, no review broker" "/run/review-broker"
 RUN_STATUS=125 run "${l2}" --review -- make cross-review
 check "a podman failure under --review points at an old engine" 125 err \
   "l2: if podman could not mount /run/review-broker, this workspace's engine predates the review broker"
 RUN_STATUS=125 run "${l2}" make test
-refute "not without --review" err "predates the review broker"
+assert "not without --review" sh -c '! grep -qF "predates the review broker" "$1"' _ "${__scratch}/err"
 
 echo "ghcr.io/example/project-l2:3" >"${repo}/.devcontainer/l2-image"
 run "${l2}" true

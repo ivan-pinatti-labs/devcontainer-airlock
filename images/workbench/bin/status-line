@@ -5,7 +5,7 @@
 # runs in, so a glance tells one terminal from another. Prints, from
 # AIRLOCK_WORKBENCH and the JSON Claude Code passes on stdin:
 #
-#   workbench-claude-s-brave-otter | ~/src/pdf-sign-linux/.../brave-otter (feat/x) | Opus, high effort
+#   workbench-claude-s-brave-otter | ~/src/pdf-sign-linux/.../brave-otter (feat/x) | Opus, high effort | ssh key 11h
 #
 # It never fails the status line: anything missing is left out.
 set -u
@@ -31,6 +31,22 @@ if [ -n "${dir}" ]; then
   parts+=("${where}${branch:+ (${branch})}")
 fi
 [ -z "${model}" ] || parts+=("${model}${effort:+, ${effort} effort}")
+
+# How long the ssh key stays unlocked, from what host/workbench unlock wrote:
+# hours, minutes under one, "locked" once past. Nothing when no unlock said.
+key="${AIRLOCK_KEY_DIR:-/run/workbench-key}/key-expires"
+expires=""
+[ ! -f "${key}" ] || expires="$(head -c 32 "${key}" 2>/dev/null | head -n 1)"
+if [[ "${expires}" =~ ^[0-9]{1,15}$ ]]; then
+  left=$((10#${expires} - $(date +%s)))
+  if [ "${left}" -le 0 ]; then
+    parts+=("ssh key locked")
+  elif [ "${left}" -lt 3600 ]; then
+    parts+=("ssh key $((left / 60))m")
+  else
+    parts+=("ssh key $((left / 3600))h")
+  fi
+fi
 
 out="${parts[0]}"
 for p in "${parts[@]:1}"; do out+=" | ${p}"; done

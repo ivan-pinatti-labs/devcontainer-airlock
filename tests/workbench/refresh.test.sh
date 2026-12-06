@@ -190,7 +190,11 @@ check "up does the same" 0 err "workbench: egress-proxy runs an older image than
 check "and comes up" 0 out "workbench: up for ${app}"
 
 # The commands that restart one service by hand.
+mkdir -p "${XDG_RUNTIME_DIR}/workbench-key"
+echo 1 >"${XDG_RUNTIME_DIR}/workbench-key/key-expires"
 run "${wb}" restart-ssh-agent
+assert "a new agent forgets when the old one's key went, no unlock after it" \
+  test ! -e "${XDG_RUNTIME_DIR}/workbench-key/key-expires"
 check "restart-ssh-agent restarts it" 0 out "workbench: ssh-agent restarted"
 check "removing it first" 0 calls "podman rm -f -t 5 devcontainer-ssh-agent"
 check "with the key" 0 calls "-v ${HOME}/.ssh/devcontainer/id_ed25519:/key/id:ro,Z --entrypoint ssh-agent"
