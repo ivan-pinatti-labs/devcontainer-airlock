@@ -20,8 +20,13 @@ TEXT = (REPO_ROOT / "images/l2-engine/Dockerfile").read_text()
 
 def installed() -> set[str]:
     """The packages every apt-get install in the image names, however its
-    lines are broken: each RUN instruction is joined and read as words."""
-    joined = re.sub(r"\\\n", " ", TEXT)
+    lines are broken: comment lines are dropped first, as the builder drops
+    them inside a continued instruction, then each RUN instruction is joined
+    and read as words."""
+    kept = "\n".join(
+        line for line in TEXT.splitlines() if not line.lstrip().startswith("#")
+    )
+    joined = re.sub(r"\\\n", " ", kept)
     packages = set()
     for line in joined.splitlines():
         if not line.startswith("RUN "):
