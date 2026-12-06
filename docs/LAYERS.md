@@ -738,7 +738,29 @@ text as the body on stdin, and a release's `--notes-file` the same way. For
 the same reason `gh release create` takes the tag and no asset (gh would
 upload any further argument as a file read beside the token; CI attaches
 assets), and `gh workflow run` takes no input read from a file (`-F
-key=@path`). A refusal says which rule it hit.
+key=@path`). Most refusals say which rule they hit; a `gh api` field read as a file
+(`=@`, below) gets the general `gh api` one. A GraphQL document holding
+several mutations is refused even when each is allowed
+(`resolveReviewThread` is the one listed): send each as a call of its own.
+A reply to a review thread goes through REST, to the thread's first
+comment (GitHub takes no reply to a reply): `gh api
+repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body=...`. The
+broker reads `=@` anywhere in that argument as a file reference and refuses
+it, so the body may neither hold `=@` nor start with `@` (`body=@name`):
+start it with other text, `thanks @name`.
+
+A workflow run that ends `startup_failure` gives its reason only on the
+run's web page, in its Annotations box: `gh run view` says only that the
+workflow file may be at fault, and the run never started a job, so no
+check run carries an annotation either. The page of a public repository
+is in the `github` egress set: `curl
+https://github.com/<owner>/<repo>/actions/runs/<id>` fetches it from the
+workbench, but not from inside the agent's command sandbox, which has no
+route to the proxy: `curl` is not one of the commands that leave it, so
+Claude Code runs that call with the sandbox off for it, or as `l2 --net --
+curl ...` (`l2` leaves the sandbox, and an L2 run with `--net` goes through
+the same proxy). A private
+repository's page needs a browser.
 
 **What the unattended level adds.** `allowlist.unattended.json` adds `gh
 workflow run`, `gh label create` and `edit`, and `gh pr review`, which is
