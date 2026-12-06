@@ -233,6 +233,13 @@ def test_a_bare_command_beside_l2_is_refused(hook, monkeypatch, capsys, args):
         (r"""echo $(echo `printf '\`'`; echo "$(pytest)")""", True),
         # And one nested in another is read once the escapes are dropped.
         (r"echo `echo \`pytest\``", True),
+        # Inside double quotes the backslash before a " is dropped too.
+        (
+            r"""printf '%s\n' "`printf %s \"hello"; pytest; printf %s "world\"`" """,
+            True,
+        ),
+        # Outside them it stays, and the " it escapes is no quote.
+        (r"""echo `printf %s \"; echo "a; pytest; b"`""", False),
         # The target of a redirection after the command is no command.
         ("cat > scripts/x.sh", False),
     ],

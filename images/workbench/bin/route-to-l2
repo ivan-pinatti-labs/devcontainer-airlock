@@ -169,8 +169,10 @@ def lift(command):
                 break
             text = command[i + (2 if c == "$" else 1):end]
             # In a backquoted one the shell drops the backslash before a
-            # backquote, a `$` or a backslash before reading the commands.
-            inner.append(text if c == "$" else re.sub(r"\\([`$\\])", r"\1", text))
+            # backquote, a `$` or a backslash before reading the commands,
+            # and inside double quotes the one before a `"` too.
+            escaped = r'\\([`$\\"])' if quote == '"' else r"\\([`$\\])"
+            inner.append(text if c == "$" else re.sub(escaped, r"\1", text))
             out.append(SUBSTITUTION)
             i = end
         else:
