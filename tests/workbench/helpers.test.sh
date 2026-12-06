@@ -93,8 +93,12 @@ check "restart-broker starts the broker again" 0 out "workbench: gh broker resta
 check "after removing it" 0 calls "podman rm -f -t 5 gh-broker"
 check "with the token" 0 calls "podman run -d --name gh-broker"
 
+mkdir -p "${XDG_RUNTIME_DIR}/workbench-key"
+echo 1 >"${XDG_RUNTIME_DIR}/workbench-key/key-expires"
 run "${wb}" helpers-down
 check "helpers-down stops all three" 0 calls "podman rm -f -t 5 gh-broker devcontainer-ssh-agent egress-proxy"
+assert "and forgets when the key goes, the key gone with the agent" \
+  test ! -e "${XDG_RUNTIME_DIR}/workbench-key/key-expires"
 assert "and they are gone" test ! -e "${PODMAN_STATE}/ctr/gh-broker"
 
 # unlock: the key goes into the running agent, for 12 hours, or as many as
@@ -106,8 +110,42 @@ run "${wb}" unlock
 check "unlock adds the key for 12 hours" 0 calls \
   "podman exec -it -e SSH_AUTH_SOCK=/sock/agent.sock devcontainer-ssh-agent ssh-add -t 43200 /key/id"
 refute "an agent holding the key is kept" "podman rm"
+expires="${XDG_RUNTIME_DIR}/workbench-key/key-expires"
+assert "when it goes is written for the sessions" test "$(($(cat "${expires}") - $(date +%s)))" -ge 43190
 run "${wb}" unlock 48
 check "or for as many hours as asked" 0 calls "ssh-add -t 172800 /key/id"
+assert "and when it goes with it" test "$(($(cat "${expires}") - $(date +%s)))" -ge 172790
+chmod 500 "${XDG_RUNTIME_DIR}/workbench-key"
+run "${wb}" unlock
+chmod 700 "${XDG_RUNTIME_DIR}/workbench-key"
+check "a time it cannot write is said, and the key is still added" 0 err \
+  "workbench: could not write ${expires}; the sessions cannot tell when the key goes"
+assert "the old time stays only where it cannot be removed either" test -f "${expires}"
+# One unlock at a time (flock is a stub here): one that cannot get the
+# lock in time is given up.
+run "${wb}" unlock
+check "unlock waits for another, ten minutes at most" 0 calls "flock -w 600"
+FLOCK_FAILS=1 run "${wb}" unlock
+refute "one that gets no lock adds no key" "ssh-add"
+check "and is given up" 1 err \
+  "workbench: another unlock has held ${XDG_RUNTIME_DIR}/workbench/unlock.lock too long"
+mkdir -p "${XDG_RUNTIME_DIR}/workbench/unlock.lock.d"
+mv "${XDG_RUNTIME_DIR}/workbench/unlock.lock" "${XDG_RUNTIME_DIR}/workbench/unlock.lock.bak"
+mv "${XDG_RUNTIME_DIR}/workbench/unlock.lock.d" "${XDG_RUNTIME_DIR}/workbench/unlock.lock"
+run "${wb}" unlock
+check "a lock it cannot open is said, and no key added" 1 err \
+  "workbench: could not open ${XDG_RUNTIME_DIR}/workbench/unlock.lock"
+rmdir "${XDG_RUNTIME_DIR}/workbench/unlock.lock"
+mv "${XDG_RUNTIME_DIR}/workbench/unlock.lock.bak" "${XDG_RUNTIME_DIR}/workbench/unlock.lock"
+# One that cannot replace what is there (a folder) is said, and leaves no
+# temporary file behind.
+rm -f "${expires}"
+mkdir "${expires}"
+run "${wb}" unlock
+check "a time that cannot replace what is there is said" 0 err \
+  "workbench: could not write ${expires}; the sessions cannot tell when the key goes"
+assert "and leaves no temporary file" test ! -e "${expires}.new"
+rmdir "${expires}"
 for bad in 0 49 12h x; do
   run "${wb}" unlock "${bad}"
   check "but not ${bad}" 1 err "workbench: unlock: hours is a whole number from 1 to 48, not '${bad}'"
@@ -117,6 +155,7 @@ run "${wb}" unlock
 check "an agent from before, with the key's folder, is started again" 0 calls \
   "podman rm -f -t 3 devcontainer-ssh-agent"
 check "with the key itself" 0 calls "-v ${key}:/key/id:ro,Z --entrypoint ssh-agent"
+assert "a new agent forgets the old time, then unlock writes the new one" test -s "${expires}"
 check "then takes the key" 0 calls "ssh-add -t 43200 /key/id"
 unrule
 

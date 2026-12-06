@@ -789,6 +789,15 @@ login without ever handing over the key. The connection runs to
 is checked against keys fetched from GitHub's own API. `host/workbench
 unlock` adds the key for twelve hours at a time, or as many as you give it
 up to 48 (an unattended session unlocks it for the hours it was given).
+Once that time is up the agent drops the key, and the next push fails with
+`Permission denied (publickey)`. So that a session can see it coming, unlock
+writes when the key goes to `/run/workbench-key/key-expires` (seconds since
+the epoch, as `date +%s` counts), a folder of its own the workbenches get
+read only (the ssh-agent's folder is one they can write, so nothing the
+host writes goes there), the status line shows the time left (`ssh key
+11h`, `ssh key 42m`, `ssh key locked`), and a restarted agent, which holds
+no key, removes the file. Unlocks wait for each other, so the time written
+is the one the agent kept.
 
 ## Review broker
 
@@ -809,8 +818,10 @@ l2 --review -- make cross-review             # in a workbench
 Fetch first, in the workbench, as a call of its own, from `origin` as the
 repository the pull request targets (not a fork), and start the review
 only once it succeeded. The script diffs the branch against `origin/main`,
-and the L2 run cannot fetch it (no network, no ssh-agent), so its own
-fetch fails and it reviews against whatever `origin/main` the clone last
+and the L2 run cannot fetch it (no network, no ssh-agent), so `l2` passes
+in the commit the clone's `refs/remotes/origin/main` points at, as
+`REVIEW_BASE` (unless one is given with `--env`), and the review uses it
+without trying a fetch of its own. That is whatever the clone last
 fetched. After a sibling pull request merges, that copy is stale; a fetch
 that failed (an ssh-agent holding no key, say) leaves it stale too. The
 explicit destination updates `origin/main` even in a clone that fetches
