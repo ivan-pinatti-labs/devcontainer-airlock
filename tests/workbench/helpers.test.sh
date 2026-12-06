@@ -93,8 +93,12 @@ check "restart-broker starts the broker again" 0 out "workbench: gh broker resta
 check "after removing it" 0 calls "podman rm -f -t 5 gh-broker"
 check "with the token" 0 calls "podman run -d --name gh-broker"
 
+mkdir -p "${XDG_RUNTIME_DIR}/workbench-key"
+echo 1 >"${XDG_RUNTIME_DIR}/workbench-key/key-expires"
 run "${wb}" helpers-down
 check "helpers-down stops all three" 0 calls "podman rm -f -t 5 gh-broker devcontainer-ssh-agent egress-proxy"
+assert "and forgets when the key goes, the key gone with the agent" \
+  test ! -e "${XDG_RUNTIME_DIR}/workbench-key/key-expires"
 assert "and they are gone" test ! -e "${PODMAN_STATE}/ctr/gh-broker"
 
 # unlock: the key goes into the running agent, for 12 hours, or as many as
@@ -125,6 +129,14 @@ FLOCK_FAILS=1 run "${wb}" unlock
 refute "one that gets no lock adds no key" "ssh-add"
 check "and is given up" 1 err \
   "workbench: another unlock has held ${XDG_RUNTIME_DIR}/workbench/unlock.lock too long"
+mkdir -p "${XDG_RUNTIME_DIR}/workbench/unlock.lock.d"
+mv "${XDG_RUNTIME_DIR}/workbench/unlock.lock" "${XDG_RUNTIME_DIR}/workbench/unlock.lock.bak"
+mv "${XDG_RUNTIME_DIR}/workbench/unlock.lock.d" "${XDG_RUNTIME_DIR}/workbench/unlock.lock"
+run "${wb}" unlock
+check "a lock it cannot open is said, and no key added" 1 err \
+  "workbench: could not open ${XDG_RUNTIME_DIR}/workbench/unlock.lock"
+rmdir "${XDG_RUNTIME_DIR}/workbench/unlock.lock"
+mv "${XDG_RUNTIME_DIR}/workbench/unlock.lock.bak" "${XDG_RUNTIME_DIR}/workbench/unlock.lock"
 # One that cannot replace what is there (a folder) is said, and leaves no
 # temporary file behind.
 rm -f "${expires}"

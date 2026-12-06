@@ -115,7 +115,7 @@ while [[ $# -gt 0 ]]; do
     break
     ;;
   -h | --help)
-    sed -n '2,34s/^# \{0,1\}//p' "$0"
+    sed -n '2,/else \$L2_IMAGE$/s/^# \{0,1\}//p' "$0"
     exit 0
     ;;
   -*)
@@ -283,15 +283,18 @@ if [[ "${review}" = true ]]; then
   # fetching; fetching it first stays the caller's own step, in the
   # workbench (docs/LAYERS.md). The ref is read as a ref, never through
   # revision lookup (where a tag could stand in for it), and no object is
-  # fetched for it (a partial clone would). A base the caller set with --env stays
-  # theirs.
+  # fetched for it (a partial clone would). A base the caller passed with
+  # --env, set there or taken from the workbench, stays theirs.
   given=false
   for e in "${envs[@]}"; do
-    [[ "${e}" != REVIEW_BASE=* ]] || given=true
+    [[ "${e}" != REVIEW_BASE && "${e}" != REVIEW_BASE=* ]] || given=true
   done
-  if [[ -n "${common:-}" && "${given}" = false ]] &&
-    base="$(GIT_NO_LAZY_FETCH=1 git show-ref --verify --hash refs/remotes/origin/main 2>/dev/null)"; then
-    envs+=(-e "REVIEW_BASE=${base}")
+  if [[ -n "${common:-}" && "${given}" = false ]]; then
+    if base="$(GIT_NO_LAZY_FETCH=1 git show-ref --verify --hash refs/remotes/origin/main 2>/dev/null)"; then
+      envs+=(-e "REVIEW_BASE=${base}")
+    else
+      echo "l2: this clone has no refs/remotes/origin/main, so the review will try to fetch it and cannot; fetch it first (docs/LAYERS.md, Review broker)" >&2
+    fi
   fi
 fi
 

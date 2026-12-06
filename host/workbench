@@ -1740,6 +1740,8 @@ cmd_helpers() {
 # the registrations stay, so the next start puts them all back.
 cmd_helpers_down() {
   podman rm -f -t 5 gh-broker devcontainer-ssh-agent "${PROXY}" review-broker >/dev/null 2>&1 || true
+  # The agent is gone, and the key with it.
+  rm -f "${KEY_DIR}/key-expires" 2>/dev/null || true
 }
 
 cmd_restart_proxy() {
@@ -1946,7 +1948,10 @@ unlock_key() {
   # may test unlock_key, which turns errexit off inside it, so every status
   # is checked here, and nothing dies: a session start has to stop its
   # containers.
-  exec {lock}>"${RUN}/workbench/unlock.lock"
+  if ! { exec {lock}>"${RUN}/workbench/unlock.lock"; } 2>/dev/null; then
+    echo "workbench: could not open ${RUN}/workbench/unlock.lock" >&2
+    return 1
+  fi
   if ! flock -w "${WORKBENCH_UNLOCK_WAIT:-600}" "${lock}"; then
     exec {lock}>&-
     echo "workbench: another unlock has held ${RUN}/workbench/unlock.lock too long" >&2
