@@ -738,7 +738,8 @@ text as the body on stdin, and a release's `--notes-file` the same way. For
 the same reason `gh release create` takes the tag and no asset (gh would
 upload any further argument as a file read beside the token; CI attaches
 assets), and `gh workflow run` takes no input read from a file (`-F
-key=@path`). A refusal says which rule it hit. A GraphQL document holding
+key=@path`). Most refusals say which rule they hit; a `gh api` field read as a file
+(`=@`, below) gets the general `gh api` one. A GraphQL document holding
 several mutations is refused even when each is allowed
 (`resolveReviewThread` is the one listed): send each as a call of its own.
 A reply to a review thread goes through REST, to the thread's first
