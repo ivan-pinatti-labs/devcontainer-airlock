@@ -743,8 +743,10 @@ several mutations is refused even when each is allowed
 (`resolveReviewThread` is the one listed): send each as a call of its own.
 A reply to a review thread goes through REST, to the thread's first
 comment (GitHub takes no reply to a reply): `gh api
-repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body=...`, whose
-body may not hold `=@` (the broker reads that as a file reference).
+repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body=...`. The
+broker reads `=@` anywhere in that argument as a file reference and refuses
+it, so the body may neither hold `=@` nor start with `@` (`body=@name`):
+start it with other text, `thanks @name`.
 
 A workflow run that ends `startup_failure` gives its reason only on the
 run's web page, in its Annotations box: `gh run view` says only that the
