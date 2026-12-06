@@ -278,16 +278,6 @@ fi
 
 if [[ "${net}" = true ]]; then
   for v in HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy NODE_USE_ENV_PROXY; do
-    # Loopback never goes through a proxy: a container the run starts
-    # inherits these, and its own 127.0.0.1 is no host the proxy serves.
-    if [[ "${v}" == NO_PROXY || "${v}" == no_proxy ]]; then
-      value="${!v:-}"
-      for lo in localhost 127.0.0.1 ::1; do
-        [[ ",${value}," == *",${lo},"* ]] || value="${value:+${value},}${lo}"
-      done
-      args+=(-e "${v}=${value}")
-      continue
-    fi
     # With the package mirror, plain http (apt) goes to its gate instead.
     case "${v}" in HTTP_PROXY | http_proxy) [[ -n "${AIRLOCK_MIRROR:-}" ]] && continue ;; esac
     # Under Claude Code, HTTPS_PROXY is the workbench's own relay on

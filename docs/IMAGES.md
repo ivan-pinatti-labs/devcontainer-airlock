@@ -1,6 +1,6 @@
 # The images
 
-<!-- cspell:words sethostname libpod -->
+<!-- cspell:words sethostname libpod noproxy -->
 
 ## What is here
 
@@ -242,8 +242,8 @@ on 2026-12-06 in a workspace's engine (#345):
 
 - **Names on a network the run makes.** Containers on a `podman network
   create` network resolve each other by name through aardvark-dns, which
-  podman pulls in only as a recommends of netavark. The image installs it
-  since then; before, a lookup got `Connection refused` from the network's
+  podman pulls in only as a recommends of netavark. The image now installs
+  it; without it, a lookup got `Connection refused` from the network's
   gateway.
 - **Pods.** A pod's infra container gets a UTS namespace of its own and
   sets its host name there, which the nested runtime refuses (`crun:
@@ -252,10 +252,13 @@ on 2026-12-06 in a workspace's engine (#345):
   (the engine's own default for containers) works: `podman pod create
   --share net,ipc --uts host`. Containers sharing one container's network
   (`--network container:<name>`) need no pod at all.
-- **The proxy.** `l2 --net` passes the proxy settings in, and a container the
-  run starts inherits them. `l2` puts `localhost,127.0.0.1,::1` in `NO_PROXY`
-  and `no_proxy`, so such a container reaches its own loopback directly
-  rather than through the egress proxy or the mirror's gate.
+- **The proxy.** A container the run starts gets the engine's proxy settings
+  (podman passes its own service's, not the run's), whose `NO_PROXY` and
+  `no_proxy` hold `localhost`, `127.0.0.1` and the mirror's gate, so a
+  client that honors them reaches its own `127.0.0.1` directly. `[::1]` is
+  not listed, and a client that ignores `no_proxy` still goes to the proxy:
+  start such a container with `--http-proxy=false`, or pass the client its
+  own bypass (`curl --noproxy '*'`).
 
 What `unmask=/proc/sys` exposes, measured as root of the dev account's user
 namespace (where nested podman runs): every `kernel`, `vm` and `fs` setting is

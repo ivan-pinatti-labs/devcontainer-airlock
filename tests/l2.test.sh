@@ -129,19 +129,15 @@ check "--engine gives the engine's socket and scratch directory" 0 calls \
 HTTPS_PROXY=http://egress:3128 HTTP_PROXY=http://egress:3128 no_proxy=localhost \
   run "${l2}" --net true
 check "--net passes the proxy settings that are set" 0 calls \
-  "-e HTTPS_PROXY=http://egress:3128 -e HTTP_PROXY=http://egress:3128"
-check "and loopback past them, added to what is set" 0 calls \
-  "-e NO_PROXY=localhost,127.0.0.1,::1 -e no_proxy=localhost,127.0.0.1,::1 ghcr.io/example/l2:1 true"
+  "-e HTTPS_PROXY=http://egress:3128 -e HTTP_PROXY=http://egress:3128 -e no_proxy=localhost ghcr.io/example/l2:1 true"
 refute "and no others" "-e https_proxy"
-NO_PROXY=mirror-gate,127.0.0.1 run "${l2}" --net true
-check "entries already there are kept, not repeated" 0 calls "-e NO_PROXY=mirror-gate,127.0.0.1,localhost,::1 "
 refute "with network" "--network=none"
 
 HTTPS_PROXY=http://127.0.0.1:8889 https_proxy=http://127.0.0.1:8889 HTTP_PROXY=http://egress:3128 \
   AIRLOCK_EGRESS_PROXY=http://egress:3128 AIRLOCK_MIRROR=http://mirror-gate:8080/ \
   run "${l2}" --net true
 check "under the relay, the egress proxy itself" 0 calls \
-  "-e HTTPS_PROXY=http://egress:3128 -e NO_PROXY=localhost,127.0.0.1,::1 -e https_proxy=http://egress:3128"
+  "-e HTTPS_PROXY=http://egress:3128 -e https_proxy=http://egress:3128"
 check "with a mirror, its gate for packages and apt" 0 calls \
   "-e PIP_INDEX_URL=http://mirror-gate:8080/pypi/simple/ -e PIP_TRUSTED_HOST=mirror-gate -e UV_DEFAULT_INDEX=http://mirror-gate:8080/pypi/simple/ -e UV_INSECURE_HOST=mirror-gate -e NPM_CONFIG_REGISTRY=http://mirror-gate:8080/npm/ -e GOPROXY=http://mirror-gate:8080/go -e HTTP_PROXY=http://mirror-gate:8080 -e http_proxy=http://mirror-gate:8080"
 refute "instead of the egress proxy for plain http" "HTTP_PROXY=http://egress:3128"
