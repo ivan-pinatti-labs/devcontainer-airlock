@@ -112,7 +112,7 @@ RUN set -eu; \
   done; \
   mkdir -p /out/lib; \
   cp /src/hooks/guard /out/; \
-  cp -r /src/lib/agent_policy /out/lib/; \
+  cp -R /src/lib/agent_policy /out/lib/; \
   cp /tmp/dist/claude/50-agent-policy.json /tmp/dist/claude/guard-allow.json /out/; \
   mkdir -p /out/codex; \
   cp /tmp/dist/codex/agent-policy.rules /out/codex/; \

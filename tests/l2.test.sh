@@ -551,14 +551,17 @@ done
 RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/inc7"' run "${l2}" make
 check "a change seven includes deep" 3 err "  ${repo}/sub/.git"
 echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
-me="$(id -un)"
-home="$(getent passwd "${me}" | cut -d: -f6)"
-echo "~${me}/l2-test-include" >"${repo}/.git/modules/sub/config.includes"
+# A home of its own, through a getent that names it: the real one may be
+# read only (the coverage image's is).
+home="${__scratch}/home/someone"
+mkdir -p "${home}"
+stub getent 'echo "someone:x:1:1::'"${home}"':/bin/sh"'
+echo "~someone/l2-test-include" >"${repo}/.git/modules/sub/config.includes"
 echo "[core]" >"${home}/l2-test-include"
 # shellcheck disable=SC2016
 RUN_DOES='echo "fsmonitor = x" >>"'"${home}"'/l2-test-include"' run "${l2}" make
 check "a change to an include named from ~user/" 3 err "  ${repo}/sub/.git"
-/bin/rm -rf "${repo}/sub" "${repo}/.git/modules/sub" "${home}/l2-test-include"
+/bin/rm -rf "${repo}/sub" "${repo}/.git/modules/sub" "${home}" "${__scratch}/bin/getent"
 
 # Pointing an existing .git at another submodule's git directory shows,
 # though both are read only.
