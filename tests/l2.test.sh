@@ -592,6 +592,20 @@ echo "[core]" >"${repo}/sub/right/payload"
 RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/right/payload"' run "${l2}" make
 check "a change behind the second link to one config" 3 err "  ${repo}/sub/.git"
 echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# Paths may hold any separator: a link to R/x in R/d|R/e and one to R/x|R/d
+# in R/e are two files, though joining each file and directory with a | spells
+# both the same.
+r="$(realpath -m -- "${repo}/sub/r")"
+mkdir -p "${r}/e" "${r}/d|${r}/e" "$(dirname "${r}/x|${r}/d")"
+echo "[core]" >"${r}/x"
+echo "[core]" >"${r}/x|${r}/d"
+ln -s "${r}/x" "${r}/d|${r}/e/a"
+ln -s "${r}/x|${r}/d" "${r}/e/b"
+printf '%s\n' "${r}/d|${r}/e/a" "${r}/e/b" >"${repo}/.git/modules/sub/config.includes"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"'"${r}/x|${r}/d"'"' run "${l2}" make
+check "a change behind a link whose pair of paths reads like another's" 3 err "  ${repo}/sub/.git"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
 # A config that includes itself, over and over, is read once and passes.
 printf '%s\n' config config config config config >"${repo}/.git/modules/sub/config.includes"
 RUN_STATUS=0 run "${l2}" true

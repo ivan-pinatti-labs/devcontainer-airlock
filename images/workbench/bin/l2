@@ -398,7 +398,10 @@ config_sig() {
   while [[ ${#queue[@]} -gt 0 ]]; do
     cfg="${queue[0]}"
     queue=("${queue[@]:1}")
-    p="$(realpath -m -- "${cfg}")|$(realpath -m -- "${cfg%/*}")"
+    # The file's length first, so no two pairs make the same key (a path
+    # may hold any separator).
+    p="$(realpath -m -- "${cfg}")"
+    p="${#p}:${p}$(realpath -m -- "${cfg%/*}")"
     [[ -z "${seen[${p}]+set}" ]] || continue
     seen["${p}"]=1
     n=$((n + 1))
