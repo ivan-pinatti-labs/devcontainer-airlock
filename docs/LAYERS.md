@@ -398,12 +398,15 @@ from the repository's L2 image.
   submodule added to the index is named, to be unstaged with `git rm
   --cached`; either fails the run (exit 3). A `.git` leading into
   `.git/modules` or `.git/worktrees`, read only in L2, passes whoever made
-  it (a `git submodule update` in the workbench meanwhile). The paths below,
-  read only in L2 (and compared before and after under `--protected-rw`),
-  are not walked: `.claude` holds the agents' own worktrees, which another
-  session may add to during a run. Nor are files a config pulls in with
-  `[include]`. A run that clones a repository into the tree fails too: clone
-  it outside the tree.
+  it (a `git submodule update` in the workbench meanwhile), unless a file
+  there links back into the tree. The paths below, read only in L2 (and
+  compared before and after under `--protected-rw`), are not walked:
+  `.claude` holds the agents' own worktrees, which another session may add
+  to during a run. A submodule in the index is looked up by its path all the
+  same, as git opens it, so neither a skipped path nor a directory the walk
+  may not read hides one. Files a config pulls in with `[include]` are not
+  read. A run that makes a repository in the tree with a `.git` (a clone,
+  not a bare one) fails too: make it outside the tree.
   The same window applies as above: until the run ends, a `git status` the
   workbench runs can still follow one. Turning off submodule recursion in
   the workbench's git config instead is no answer: `diff.ignoreSubmodules`

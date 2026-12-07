@@ -414,6 +414,58 @@ RUN_DOES='echo "gitdir: ../evil" >"${GIT_TOP}/sub/.git"' run "${l2}" make
 check "an unreadable .git is still moved aside" 3 err "  ${repo}/sub/.git"
 /bin/rm -rf "${repo}/sub"
 
+# A link, a commondir and the config it leads to, a FIFO, a link out of a
+# read only git directory: each is read where it leads.
+mkdir -p "${repo}/sub/inner" "${repo}/sub/common"
+# shellcheck disable=SC2016
+RUN_DOES='ln -s inner "${GIT_TOP}/sub/.git"' run "${l2}" make
+check "a .git made as a link is moved aside" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git*
+echo "gitdir: inner" >"${repo}/sub/.git"
+echo "../common" >"${repo}/sub/inner/commondir"
+echo "[core]" >"${repo}/sub/common/config"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/common/config"' run "${l2}" make
+check "a change to the config a commondir leads to" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git.l2-made-* "${repo}/sub/inner/commondir"
+echo "gitdir: inner" >"${repo}/sub/.git"
+# shellcheck disable=SC2016
+RUN_DOES='mkfifo "${GIT_TOP}/sub/inner/commondir"' run "${l2}" make
+check "a FIFO made as a commondir, never read" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git* "${repo}/sub/inner/commondir"
+mkdir -p "${repo}/.git/modules/sub"
+ln -s "${repo}/sub/cfg" "${repo}/.git/modules/sub/config"
+echo "[core]" >"${repo}/sub/cfg"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/cfg"' run "${l2}" make
+check "a config in .git/modules that links into the tree is read" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git* "${repo}/.git/modules/sub"
+
+# One that can be neither moved aside nor removed (a directory, rm without
+# -r) is named, and git status is not suggested.
+stub mv 'exit 1'
+# shellcheck disable=SC2016
+RUN_DOES='mkdir "${GIT_TOP}/sub/.git"; echo changed >>"${GIT_TOP}/Makefile"' run "${l2}" make
+/bin/rm "${__scratch}/bin/mv"
+check "a .git left in place is named" 3 err \
+  "l2: and these could be neither moved aside nor removed; remove them before running git in this tree:"
+check "and the review waits for it" 3 err "l2: review them (git diff) once the files above are removed"
+echo "all:" >"${repo}/Makefile"
+/bin/rm -rf "${repo}/sub"
+
+# A submodule is also looked up by its path in the index, where the walk
+# does not go (a path it skips, or a directory it may not read); a path
+# leading out of the tree is not followed.
+mkdir -p "${repo}/host/sub"
+echo "gitdir: x" >"${repo}/host/sub/.git"
+printf '160000 0123 0\thost/sub\n160000 0123 0\t../escape\n' >"${repo}/.git/stub-index"
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: y" >"${GIT_TOP}/host/sub/.git"' run "${l2}" make
+check "a submodule's .git where the walk does not go" 3 err "  ${repo}/host/sub/.git"
+assert "is moved aside" made "${repo}/host/sub/.git"
+/bin/rm -rf "${repo}/host" "${repo}/.git/stub-index"
+
 # In the agent's command sandbox no unix socket can be opened (EPERM). The
 # real probe runs in every case above; here python3 answers as it would there.
 stub python3 'echo "PermissionError: [Errno 1] Operation not permitted" >&2; exit 1'
