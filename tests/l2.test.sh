@@ -325,6 +325,7 @@ check "and with no image anywhere it says so" 1 err "l2: no image, set L2_IMAGE 
 # appears or changes during the run is moved aside, and a submodule the run
 # stages is named.
 not_in_err() { ! grep --quiet --fixed-strings -- "${1}" "${__scratch}/err"; }
+line_in_err() { grep --quiet --line-regexp --fixed-strings -- "${1}" "${__scratch}/err"; }
 mkdir -p "${repo}/sub/deep"
 # shellcheck disable=SC2016 # expanded by the podman stub
 RUN_DOES='echo "gitdir: ../evil" >"${GIT_TOP}/sub/.git"' run "${l2}" make
@@ -363,7 +364,8 @@ assert "and kept" made "${repo}/sub/deep/.git"
 RUN_DOES='printf "160000 %s 0\tsub\n" 0123 >>"${GIT_COMMON}/stub-index"' run "${l2}" make
 check "a submodule staged during the run fails it" 3 err \
   "l2: during this run these submodules were added to the index"
-check "naming it" 3 err "  sub"
+check "naming it" 3 err "added to the index"
+assert "by its path" line_in_err "  sub"
 RUN_STATUS=0 run "${l2}" true
 check "and once in the index before the run, it passes" 0 calls "podman run"
 /bin/rm -f "${repo}/.git/stub-index"
@@ -376,7 +378,56 @@ RUN_DOES='echo "gitdir: x" >"${GIT_TOP}/.claude/worktrees/w/.git"' run "${l2}" m
 check "a .git made under .claude is a protected change" 3 err "  ${repo}/.claude/worktrees/w/.git"
 assert "not a submodule's" not_in_err "these .git appeared"
 assert "and left in place" test -f "${repo}/.claude/worktrees/w/.git"
-/bin/rm -rf "${repo}/.claude" "${repo}/sub"
+/bin/rm -f "${repo}/.claude/worktrees/w/.git"
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: x" >"${GIT_TOP}/.claude/worktrees/w/.git"' run "${l2}" --protected-rw make
+check "with --protected-rw too, the snapshot names it" 3 err "  ${repo}/.claude/worktrees/w/.git"
+assert "not moved aside" test -f "${repo}/.claude/worktrees/w/.git"
+/bin/rm -rf "${repo}/.claude"
+
+# A .git leading into the clone's modules, read only in L2, leads to nothing
+# a run wrote: one git submodule update makes in the workbench meanwhile
+# passes.
+mkdir -p "${repo}/.git/modules/sub"
+echo "[core]" >"${repo}/.git/modules/sub/config"
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: ../.git/modules/sub" >"${GIT_TOP}/sub/.git"; echo "[x]" >>"${GIT_COMMON}/modules/sub/config"' \
+  RUN_STATUS=0 run "${l2}" make
+check "a .git made leading into .git/modules passes" 0 calls "podman run"
+assert "and stays" test -f "${repo}/sub/.git"
+/bin/rm -rf "${repo}/.git/modules/sub" "${repo}/sub/.git"
+
+# git drops trailing white space when it reads a .git file, a CR included.
+mkdir -p "${repo}/sub/inner"
+printf 'gitdir: inner\r\n' >"${repo}/sub/.git"
+echo "[core]" >"${repo}/sub/inner/config"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = touch /tmp/x" >>"${GIT_TOP}/sub/inner/config"' run "${l2}" make
+check "a config behind a .git ending in CRLF is read too" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git* "${repo}/sub/inner"
+
+# A file that cannot be read counts as changed, and the checks still finish.
+stub sha256sum 'exit 1'
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: ../evil" >"${GIT_TOP}/sub/.git"' run "${l2}" make
+/bin/rm "${__scratch}/bin/sha256sum"
+check "an unreadable .git is still moved aside" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}/sub"
+
+# In the agent's command sandbox no unix socket can be opened (EPERM). The
+# real probe runs in every case above; here python3 answers as it would there.
+stub python3 'echo "PermissionError: [Errno 1] Operation not permitted" >&2; exit 1'
+mkdir -p "${repo}/.devcontainer/l2"
+echo "FROM l2" >"${repo}/.devcontainer/l2/Dockerfile"
+run "${l2}" true
+check "a sandboxed call says so" 4 err "this call most likely ran inside the agent's command sandbox"
+check "and how to run it instead" 4 err "l2: run l2 as a command of its own"
+refute "rather than sending you to the host" "podman"
+# EACCES is a PermissionError too, but not the sandbox: l2 goes on.
+stub python3 'echo "PermissionError: [Errno 13] Permission denied" >&2; exit 1'
+run "${l2}" true
+check "another permission error is not taken for the sandbox" 0 calls "podman run"
+rm -r "${repo}/.devcontainer/l2"
 
 # The same with real git: a run stages a submodule whose .git leads to a
 # git directory of its own, with a core.fsmonitor command.
@@ -398,33 +449,9 @@ echo "gitdir: ../evil/.git" >x/.git
 git -C "${PWD}/evil" config core.worktree "${PWD}/x"
 git update-index --add --cacheinfo "160000,$(git -C "${PWD}/evil" rev-parse HEAD),x"' run "${l2}" make
 check "a staged submodule with a planted .git fails the run" 3 err "  ${real}/x/.git"
-check "and names the submodule" 3 err "  x"
+check "and names the submodule" 3 err "added to the index"
+assert "by its path" line_in_err "  x"
 git status >/dev/null 2>&1 || true
 assert "after which git status runs no planted command" test ! -e "${__scratch}/fsmonitor-ran"
 cd "${repo}"
-unset GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM
-# shellcheck disable=SC2016 # expanded when the stub runs
-stub git '
-[ -n "${GIT_TOP:-}" ] || exit 128
-case "$*" in
-  "rev-parse --show-toplevel") echo "${GIT_TOP}" ;;
-  "rev-parse --path-format=absolute --git-common-dir") echo "${GIT_COMMON}" ;;
-  "rev-parse --path-format=absolute --git-dir") echo "${GIT_DIR_OF}" ;;
-esac'
-
-# In the agent's command sandbox no unix socket can be opened (EPERM). The
-# real probe runs in every case above; here python3 answers as it would there.
-stub python3 'echo "PermissionError: [Errno 1] Operation not permitted" >&2; exit 1'
-mkdir -p "${repo}/.devcontainer/l2"
-echo "FROM l2" >"${repo}/.devcontainer/l2/Dockerfile"
-run "${l2}" true
-check "a sandboxed call says so" 4 err "this call most likely ran inside the agent's command sandbox"
-check "and how to run it instead" 4 err "l2: run l2 as a command of its own"
-refute "rather than sending you to the host" "podman"
-# EACCES is a PermissionError too, but not the sandbox: l2 goes on.
-stub python3 'echo "PermissionError: [Errno 13] Permission denied" >&2; exit 1'
-run "${l2}" true
-check "another permission error is not taken for the sandbox" 0 calls "podman run"
-rm -r "${repo}/.devcontainer/l2"
-
 finish

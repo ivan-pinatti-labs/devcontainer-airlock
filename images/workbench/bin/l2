@@ -355,34 +355,50 @@ fi
 # and the config, config.worktree and commondir of the git directory it leads
 # to, and the config that commondir leads to. The workbench's git status runs
 # git inside a submodule with that config, core.fsmonitor included. PROTECTED
-# is left out, being read only in L2 (and .claude holds the agents' own
-# worktrees, which another session may add to while this run goes on).
+# is left out: read only in L2, or compared by snapshot under --protected-rw
+# (and .claude holds the agents' own worktrees, which another session may
+# add to while this run goes on). A config's [include] files are not read.
 nested_git() {
   local -n into="$1"
-  local g d c f sig
-  local prune=(-path "${top}/.git")
-  if [[ "${protect}" = true ]]; then
-    for f in "${PROTECTED[@]}"; do prune+=(-o -path "${top}/${f}"); done
-  fi
+  local g d c f sig real_common
+  real_common="$(realpath -m -- "${common}")"
+  # -path reads a glob: the tree's own path is escaped.
+  local at
+  at="$(printf '%s' "${top}" | sed 's/[][*?\\]/\\&/g')"
+  local prune=(-path "${at}/.git")
+  for f in "${PROTECTED[@]}"; do prune+=(-o -path "${at}/${f}"); done
   into=()
   while IFS= read -r -d '' g; do
     sig=""
     d="${g}"
-    [[ ! -L "${g}" ]] || sig+="link $(readlink -- "${g}") "
+    [[ ! -L "${g}" ]] || sig+="link $(readlink -- "${g}" || echo unreadable) "
     if [[ -f "${g}" ]]; then
-      sig+="file $(sha256sum <"${g}")"
-      d="$(sed -n '1s/^gitdir: //p' -- "${g}")"
+      sig+="file $(sha256sum <"${g}" 2>/dev/null || echo unreadable)"
+      # As git reads it: trailing white space (a CR included) dropped.
+      d="$(sed -n '1{s/^gitdir: //;s/[[:space:]]*$//;p}' -- "${g}" 2>/dev/null || true)"
       [[ "${d}" == /* ]] || d="${g%/*}/${d}"
     else
       sig+="$(stat -L -c %F -- "${g}" 2>/dev/null || echo missing)"
     fi
+    # A git directory inside the clone's modules or worktrees, read only in
+    # L2, leads to nothing a run wrote, wherever the .git pointing at it
+    # came from (a git submodule update in the workbench, say).
+    d="$(realpath -m -- "${d}")"
+    if [[ "${d}/" == "${real_common}/modules/"* || "${d}/" == "${real_common}/worktrees/"* ]]; then
+      into["${g}"]="read only"
+      continue
+    fi
     for f in config config.worktree commondir; do
-      [[ ! -f "${d}/${f}" ]] || sig+=" ${f} $(sha256sum <"${d}/${f}")"
+      [[ ! -f "${d}/${f}" ]] || sig+=" ${f} $(sha256sum <"${d}/${f}" 2>/dev/null || echo unreadable)"
     done
     if [[ -f "${d}/commondir" ]]; then
-      c="$(head -n1 -- "${d}/commondir")"
+      c="$(head -n1 -- "${d}/commondir" 2>/dev/null || true)"
       [[ "${c}" == /* ]] || c="${d}/${c}"
-      [[ ! -f "${c}/config" ]] || sig+=" common $(sha256sum <"${c}/config")"
+      c="$(realpath -m -- "${c}")"
+      # The clone's own config is read only in L2.
+      if [[ "${c}" != "${real_common}" && -f "${c}/config" ]]; then
+        sig+=" common $(sha256sum <"${c}/config" 2>/dev/null || echo unreadable)"
+      fi
     fi
     into["${g}"]="${sig}"
   done < <(find "${top}" \( "${prune[@]}" \) -prune -o -name .git -prune -print0 2>/dev/null)
@@ -410,6 +426,7 @@ check_submodules() {
   local g moved=() left=() staged=()
   nested_git git_after
   for g in "${!git_after[@]}"; do
+    [[ "${git_after[${g}]}" != "read only" ]] || continue
     [[ "${git_after[${g}]}" != "${git_before[${g}]-}" ]] || continue
     if mv -T -- "${g}" "$(mktemp -u "${g}.l2-made-XXXXXXXXXX")" || rm -f -- "${g}"; then
       moved+=("${g}")

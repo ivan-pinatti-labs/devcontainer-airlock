@@ -396,9 +396,14 @@ from the repository's L2 image.
   `config.worktree` and `commondir` of the git directory it leads to, or the
   config that `commondir` leads to) is moved aside the same way, and a
   submodule added to the index is named, to be unstaged with `git rm
-  --cached`; either fails the run (exit 3). PROTECTED paths are not walked,
-  being read only (`.claude` holds the agents' own worktrees). A run that
-  clones a repository into the tree fails too: clone it outside the tree.
+  --cached`; either fails the run (exit 3). A `.git` leading into
+  `.git/modules` or `.git/worktrees`, read only in L2, passes whoever made
+  it (a `git submodule update` in the workbench meanwhile). The paths below,
+  read only in L2 (and compared before and after under `--protected-rw`),
+  are not walked: `.claude` holds the agents' own worktrees, which another
+  session may add to during a run. Nor are files a config pulls in with
+  `[include]`. A run that clones a repository into the tree fails too: clone
+  it outside the tree.
   The same window applies as above: until the run ends, a `git status` the
   workbench runs can still follow one. Turning off submodule recursion in
   the workbench's git config instead is no answer: `diff.ignoreSubmodules`
