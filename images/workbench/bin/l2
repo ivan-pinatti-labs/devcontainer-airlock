@@ -387,16 +387,18 @@ file_sig() {
 
 # config_sig CONFIG... prints file_sig for each CONFIG and for each file it
 # pulls in with [include] or [includeIf] (read only, never followed by git
-# here), whatever the condition. Each file is read once, however often it is
-# included, and past 64 files it stops and prints a mark that differs every
-# time, so a config built to make this walk endless fails the run instead.
+# here), whatever the condition. Each file is read once per directory it is
+# opened from (git resolves a relative include against that directory, not
+# against where a link leads), and past 64 such reads it stops and prints a
+# mark that differs every time, so a config built to make this walk endless
+# fails the run instead.
 config_sig() {
   local queue=("$@") cfg p u h n=0
   local -A seen=()
   while [[ ${#queue[@]} -gt 0 ]]; do
     cfg="${queue[0]}"
     queue=("${queue[@]:1}")
-    p="$(realpath -m -- "${cfg}")"
+    p="$(realpath -m -- "${cfg}")|$(realpath -m -- "${cfg%/*}")"
     [[ -z "${seen[${p}]+set}" ]] || continue
     seen["${p}"]=1
     n=$((n + 1))

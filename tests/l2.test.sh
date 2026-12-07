@@ -526,6 +526,12 @@ check "an index unreadable before the run names no submodule" 3 err \
   "l2: git could not read the index before this run"
 assert "as added by it" not_in_err "added to the index"
 /bin/rm -f "${repo}/.git/stub-index-broken" "${repo}/.git/stub-index"
+# Repaired to an index with no submodule at all, there is nothing to report.
+touch "${repo}/.git/stub-index-broken"
+# shellcheck disable=SC2016
+RUN_DOES='/bin/rm -f "${GIT_COMMON}/stub-index-broken"' RUN_STATUS=0 run "${l2}" make
+check "an unreadable index repaired to an empty one passes" 0 calls "podman run"
+assert "with nothing reported" not_in_err "could not read the index"
 
 # In a linked worktree, its own git directory inside .git/worktrees is
 # writable from L2: what leads into it is read.
@@ -570,6 +576,21 @@ echo "[core]" >"${repo}/sub/inc-rel"
 # shellcheck disable=SC2016
 RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/inc-rel"' run "${l2}" make
 check "a change to a relative include" 3 err "  ${repo}/sub/.git"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# Two links to one config, in different directories: git resolves each
+# one's relative includes from its own directory, so both are read.
+mkdir -p "${repo}/sub/left" "${repo}/sub/right"
+echo "[include]" >"${repo}/sub/shared.cfg"
+ln -s ../shared.cfg "${repo}/sub/left/base"
+ln -s ../shared.cfg "${repo}/sub/right/base"
+printf '%s\n' "${repo}/sub/left/base" "${repo}/sub/right/base" >"${repo}/.git/modules/sub/config.includes"
+echo payload >"${repo}/sub/left/base.includes"
+echo payload >"${repo}/sub/right/base.includes"
+echo "[core]" >"${repo}/sub/left/payload"
+echo "[core]" >"${repo}/sub/right/payload"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/right/payload"' run "${l2}" make
+check "a change behind the second link to one config" 3 err "  ${repo}/sub/.git"
 echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
 # A config that includes itself, over and over, is read once and passes.
 printf '%s\n' config config config config config >"${repo}/.git/modules/sub/config.includes"
