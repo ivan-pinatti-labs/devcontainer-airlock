@@ -385,26 +385,41 @@ file_sig() {
   fi
 }
 
-# config_sig CONFIG [DEPTH] prints file_sig for CONFIG and for each file it
+# config_sig CONFIG... prints file_sig for each CONFIG and for each file it
 # pulls in with [include] or [includeIf] (read only, never followed by git
-# here), whatever the condition, to git's own limit of ten deep.
+# here), whatever the condition. Each file is read once, however often it is
+# included, and past 64 files it stops and prints a mark that differs every
+# time, so a config built to make this walk endless fails the run instead.
 config_sig() {
-  local cfg="$1" depth="${2:-0}" p u h
-  file_sig "${cfg}"
-  [[ -f "${cfg}" && "${depth}" -lt 10 ]] || return 0
-  while IFS= read -r -d '' p; do
-    p="${p#*$'\n'}"
-    case "${p}" in
-    "~/"*) p="${HOME}/${p#"~/"}" ;;
-    "~"*/*)
-      u="${p%%/*}"
-      h="$(getent passwd "${u#"~"}" | cut -d: -f6 || true)"
-      p="${h:-/nonexistent}/${p#*/}"
-      ;;
-    esac
-    [[ "${p}" == /* ]] || p="${cfg%/*}/${p}"
-    config_sig "${p}" $((depth + 1))
-  done < <(git config --file "${cfg}" --null --get-regexp '^include(if\..*)?\.path$' 2>/dev/null)
+  local queue=("$@") cfg p u h n=0
+  local -A seen=()
+  while [[ ${#queue[@]} -gt 0 ]]; do
+    cfg="${queue[0]}"
+    queue=("${queue[@]:1}")
+    p="$(realpath -m -- "${cfg}")"
+    [[ -z "${seen[${p}]+set}" ]] || continue
+    seen["${p}"]=1
+    n=$((n + 1))
+    if [[ "${n}" -gt 64 ]]; then
+      printf ' includes past 64 files %s' "$(od -An -N8 -tx8 /dev/urandom | tr -d ' ')"
+      return 0
+    fi
+    file_sig "${cfg}"
+    [[ -f "${cfg}" ]] || continue
+    while IFS= read -r -d '' p; do
+      p="${p#*$'\n'}"
+      case "${p}" in
+      "~/"*) p="${HOME}/${p#"~/"}" ;;
+      "~"*/*)
+        u="${p%%/*}"
+        h="$(getent passwd "${u#"~"}" | cut -d: -f6 || true)"
+        p="${h:-/nonexistent}/${p#*/}"
+        ;;
+      esac
+      [[ "${p}" == /* ]] || p="${cfg%/*}/${p}"
+      queue+=("${p}")
+    done < <(git config --file "${cfg}" --null --get-regexp '^include(if\..*)?\.path$' 2>/dev/null)
+  done
 }
 
 # git_sig GIT prints what the workbench's git reads through one .git below
@@ -428,11 +443,13 @@ git_sig() {
     d="${g}"
   fi
   d="$(realpath -m -- "${d}")"
-  rest="$(config_sig "${d}/config")$(config_sig "${d}/config.worktree")$(file_sig "${d}/commondir")"
+  rest="$(file_sig "${d}/commondir")"
   if [[ -f "${d}/commondir" ]]; then
     c="$(git_path "${d}/commondir" "")"
     [[ "${c}" == /* ]] || c="${d}/${c}"
-    rest+="$(config_sig "${c}/config")"
+    rest+="$(config_sig "${d}/config" "${d}/config.worktree" "${c}/config")"
+  else
+    rest+="$(config_sig "${d}/config" "${d}/config.worktree")"
   fi
   # Read only: the .git counts by where it leads, so pointing one at
   # another submodule's git directory still shows.
@@ -503,7 +520,7 @@ declare -A git_before git_after links_before links_after links_all
 submodules_changed=false
 submodules_left=0
 check_submodules() {
-  local g moved=() left=() staged=() unreadable=false
+  local g moved=() left=() staged=() unreadable=false unknown=false
   staged_submodules links_after || unreadable=true
   for g in "${!links_before[@]}" "${!links_after[@]}"; do links_all["${g}"]=1; done
   nested_git git_after links_all
@@ -518,10 +535,16 @@ check_submodules() {
       left+=("${g}")
     fi
   done
-  for g in "${!links_after[@]}"; do
-    [[ -n "${links_before[${g}]-}" ]] || staged+=("${g}")
-  done
-  [[ "${unreadable}" = true || $((${#moved[@]} + ${#left[@]} + ${#staged[@]})) -gt 0 ]] || return 0
+  # With no index to compare with from before the run, no submodule can be
+  # named as the run's; that is reported instead.
+  if [[ "${links_before_read}" = true ]]; then
+    for g in "${!links_after[@]}"; do
+      [[ -n "${links_before[${g}]-}" ]] || staged+=("${g}")
+    done
+  elif [[ "${unreadable}" = false && ${#links_after[@]} -gt 0 ]]; then
+    unknown=true
+  fi
+  [[ "${unreadable}" = true || "${unknown}" = true || $((${#moved[@]} + ${#left[@]} + ${#staged[@]})) -gt 0 ]] || return 0
   submodules_changed=true
   submodules_left=${#left[@]}
   echo "" >&2
@@ -541,6 +564,9 @@ check_submodules() {
   fi
   if [[ "${unreadable}" = true ]]; then
     echo "l2: after this run git could not read the index, so the submodules it holds are unknown; check it (git ls-files --stage) before git status." >&2
+  fi
+  if [[ "${unknown}" = true ]]; then
+    echo "l2: git could not read the index before this run, so which of its submodules the run added cannot be told; check them (git ls-files --stage) before git status." >&2
   fi
   echo "l2: a run that does this may be trying to run a command in the workbench; review what it ran." >&2
 }
@@ -589,8 +615,9 @@ before="$(snapshot)"
 real_common="$(realpath -m -- "${common}")"
 real_gitdir="$(realpath -m -- "${gitdir}")"
 real_top="$(realpath -m -- "${top}")"
-# An index git cannot read before the run has no submodules to compare with.
-staged_submodules links_before || true
+# An index git cannot read before the run leaves nothing to compare with.
+links_before_read=true
+staged_submodules links_before || links_before_read=false
 nested_git git_before links_before
 # In the background so a signal reaches the trap at once; bash would give a
 # background command /dev/null as its input, hence the explicit 0<&0.

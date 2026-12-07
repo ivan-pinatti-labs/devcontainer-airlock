@@ -328,6 +328,7 @@ check "and with no image anywhere it says so" 1 err "l2: no image, set L2_IMAGE 
 # appears or changes during the run is moved aside, and a submodule the run
 # stages is named.
 not_in_err() { ! grep --quiet --fixed-strings -- "${1}" "${__scratch}/err"; }
+quiet() { "$@" >/dev/null 2>&1; }
 line_in_err() { grep --quiet --line-regexp --fixed-strings -- "${1}" "${__scratch}/err"; }
 mkdir -p "${repo}/sub/deep"
 # shellcheck disable=SC2016 # expanded by the podman stub
@@ -460,14 +461,18 @@ echo "all:" >"${repo}/Makefile"
 # A submodule is also looked up by its path in the index, where the walk
 # does not go (a path it skips, or a directory it may not read); a path
 # leading out of the tree is not followed.
-mkdir -p "${repo}/host/sub"
+mkdir -p "${repo}/host/sub" "${repo}/../escape"
 echo "gitdir: x" >"${repo}/host/sub/.git"
+echo "gitdir: x" >"${repo}/../escape/.git"
 printf '160000 0123 0\thost/sub\n160000 0123 0\t../escape\n' >"${repo}/.git/stub-index"
 # shellcheck disable=SC2016
-RUN_DOES='echo "gitdir: y" >"${GIT_TOP}/host/sub/.git"' run "${l2}" make
+RUN_DOES='echo "gitdir: y" >"${GIT_TOP}/host/sub/.git"; echo "gitdir: y" >"${GIT_TOP}/../escape/.git"' \
+  run "${l2}" make
 check "a submodule's .git where the walk does not go" 3 err "  ${repo}/host/sub/.git"
 assert "is moved aside" made "${repo}/host/sub/.git"
-/bin/rm -rf "${repo}/host" "${repo}/.git/stub-index"
+assert "one outside the tree is not named" not_in_err "escape"
+assert "nor moved aside" test -f "${repo}/../escape/.git"
+/bin/rm -rf "${repo}/host" "${repo}/../escape" "${repo}/.git/stub-index"
 
 # Never through a link: git does not enter a submodule path that is one, and
 # the .git there belongs to some other checkout.
@@ -512,7 +517,15 @@ check "a commondir ending in CRLF is followed" 3 err "  ${repo}/sub/.git"
 RUN_DOES='touch "${GIT_COMMON}/stub-index-broken"' run "${l2}" make
 check "an index git cannot read after the run fails it" 3 err \
   "l2: after this run git could not read the index"
-/bin/rm -f "${repo}/.git/stub-index-broken"
+# One it could not read before the run, read after it: nothing to compare
+# with, so no submodule is named as the run's.
+printf '160000 0123 0\t%s\n' kept >"${repo}/.git/stub-index"
+# shellcheck disable=SC2016
+RUN_DOES='/bin/rm -f "${GIT_COMMON}/stub-index-broken"' run "${l2}" make
+check "an index unreadable before the run names no submodule" 3 err \
+  "l2: git could not read the index before this run"
+assert "as added by it" not_in_err "added to the index"
+/bin/rm -f "${repo}/.git/stub-index-broken" "${repo}/.git/stub-index"
 
 # In a linked worktree, its own git directory inside .git/worktrees is
 # writable from L2: what leads into it is read.
@@ -550,6 +563,26 @@ done
 # shellcheck disable=SC2016
 RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/inc7"' run "${l2}" make
 check "a change seven includes deep" 3 err "  ${repo}/sub/.git"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# A relative include is read from the including config's directory.
+echo "../../../sub/inc-rel" >"${repo}/.git/modules/sub/config.includes"
+echo "[core]" >"${repo}/sub/inc-rel"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/inc-rel"' run "${l2}" make
+check "a change to a relative include" 3 err "  ${repo}/sub/.git"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# A config that includes itself, over and over, is read once and passes.
+printf '%s\n' config config config config config >"${repo}/.git/modules/sub/config.includes"
+RUN_STATUS=0 run "${l2}" true
+check "a config including itself is read once" 0 calls "podman run"
+# Past 64 files the walk stops and fails the run, whatever changed.
+: >"${repo}/.git/modules/sub/config.includes"
+for i in $(seq 1 70); do
+  echo "[include]" >"${repo}/sub/many${i}"
+  echo "${repo}/sub/many${i}" >>"${repo}/.git/modules/sub/config.includes"
+done
+RUN_STATUS=0 run "${l2}" true
+check "more than 64 included files fail the run" 3 err "  ${repo}/sub/.git"
 echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
 # A home of its own, through a getent that names it: the real one may be
 # read only (the coverage image's is).
@@ -604,7 +637,7 @@ else
   mkdir -p "${real}"
   export GIT_CONFIG_GLOBAL="${__scratch}/gitconfig" GIT_CONFIG_SYSTEM=/dev/null
   git config --global user.name test
-  git config --global user.email test@example.invalid
+  git config --global user.email test@users.noreply.github.com
   git init -q -b main "${real}"
   git -C "${real}" commit -q --allow-empty -m init
   cd "${real}"
@@ -619,8 +652,22 @@ git update-index --add --cacheinfo "160000,$(git -C "${PWD}/evil" rev-parse HEAD
   check "a staged submodule with a planted .git fails the run" 3 err "  ${real}/x/.git"
   check "and names the submodule" 3 err "added to the index"
   assert "by its path" line_in_err "  x"
-  git status >/dev/null 2>&1 || true
-  assert "after which git status runs no planted command" test ! -e "${__scratch}/fsmonitor-ran"
+  assert "the planted .git is gone" test ! -e "${real}/x/.git"
+  assert "git status then succeeds" quiet git status --porcelain
+  assert "and runs no planted command" test ! -e "${__scratch}/fsmonitor-ran"
+  # An includeIf, read by real git config, is followed too.
+  git rm -q -f --cached x
+  rm -rf evil x/.git.l2-made-* x
+  git init -q "${real}/meta"
+  git -C "${real}/meta" commit -q --allow-empty -m m
+  printf '[includeIf "onbranch:main"]\n\tpath = ../inc\n' >>"${real}/meta/.git/config"
+  echo "[core]" >"${real}/meta/inc"
+  mkdir y
+  echo "gitdir: ../meta/.git" >y/.git
+  git update-index --add --cacheinfo "160000,$(git -C "${real}/meta" rev-parse HEAD),y"
+  # shellcheck disable=SC2016
+  RUN_DOES='echo "fsmonitor = touch /tmp/x" >>"${PWD}/meta/inc"' run "${l2}" make
+  check "a change to a file an includeIf names, with real git" 3 err "  ${real}/y/.git"
   cd "${repo}"
 fi
 finish

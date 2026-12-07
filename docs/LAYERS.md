@@ -396,7 +396,11 @@ from the repository's L2 image.
   `config.worktree` and `commondir` of the git directory it leads to, or the
   config that `commondir` leads to) is moved aside the same way, and a
   submodule added to the index is named, to be unstaged with `git rm
-  --cached`; either fails the run (exit 3). A `.git` leading into
+  --cached`; either fails the run (exit 3). One that can be neither moved
+  aside nor removed is named, and has to be removed by hand before any git
+  command runs in the tree. An index git could not read before the run
+  leaves nothing to compare with, so its submodules are reported as unknown
+  rather than named as the run's. A `.git` leading into
   `.git/modules` or `.git/worktrees`, read only in L2, passes whoever made
   it (a `git submodule update` in the workbench meanwhile), unless a file
   there links back into the tree. The paths below, read only in L2 (and
