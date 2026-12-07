@@ -403,10 +403,12 @@ from the repository's L2 image.
   compared before and after under `--protected-rw`), are not walked:
   `.claude` holds the agents' own worktrees, which another session may add
   to during a run. A submodule in the index is looked up by its path all the
-  same, as git opens it, so neither a skipped path nor a directory the walk
-  may not read hides one. Files a config pulls in with `[include]` are not
-  read. A run that makes a repository in the tree with a `.git` (a clone,
-  not a bare one) fails too: make it outside the tree.
+  same, as git opens it (never through a link, which git does not enter
+  there either), so neither a skipped path nor a directory the walk may not
+  read hides one. Files a config pulls in with `[include]` are read too, and
+  an index git can no longer read after the run fails it. A run that makes
+  a repository in the tree with a `.git` (a clone, not a bare one) fails
+  too: make it outside the tree.
   The same window applies as above: until the run ends, a `git status` the
   workbench runs can still follow one. Turning off submodule recursion in
   the workbench's git config instead is no answer: `diff.ignoreSubmodules`

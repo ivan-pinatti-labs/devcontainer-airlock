@@ -23,7 +23,10 @@ case "$*" in
   "rev-parse --path-format=absolute --git-dir") echo "${GIT_DIR_OF}" ;;
   "show-ref --verify --hash refs/remotes/origin/main") [ -n "${BASE_SHA:-}" ] || exit 1; echo "${BASE_SHA}" ;;
   "-C ${GIT_TOP} -c core.fsmonitor=false ls-files --stage -z")
+    [ ! -f "${GIT_COMMON}/stub-index-broken" ] || exit 128
     [ ! -f "${GIT_COMMON}/stub-index" ] || tr "\n" "\0" <"${GIT_COMMON}/stub-index" ;;
+  "config --file "*" --null --get-regexp "*)
+    [ ! -f "$3.includes" ] || while IFS= read -r p; do printf "include.path\n%s\0" "${p}"; done <"$3.includes" ;;
 esac'
 # shellcheck disable=SC2016
 stub podman '
@@ -465,6 +468,67 @@ RUN_DOES='echo "gitdir: y" >"${GIT_TOP}/host/sub/.git"' run "${l2}" make
 check "a submodule's .git where the walk does not go" 3 err "  ${repo}/host/sub/.git"
 assert "is moved aside" made "${repo}/host/sub/.git"
 /bin/rm -rf "${repo}/host" "${repo}/.git/stub-index"
+
+# Never through a link: git does not enter a submodule path that is one, and
+# the .git there belongs to some other checkout.
+mkdir -p "${__scratch}/other/.git"
+ln -s "${__scratch}/other" "${repo}/linked"
+printf '160000 0123 0\t%s\n' linked >"${repo}/.git/stub-index"
+# shellcheck disable=SC2016
+RUN_DOES='echo "[core]" >"'"${__scratch}"'/other/.git/config"' RUN_STATUS=0 run "${l2}" make
+check "a submodule path that is a link is not followed" 0 calls "podman run"
+assert "and the .git it leads to stays" test -d "${__scratch}/other/.git"
+/bin/rm -rf "${repo}/linked" "${__scratch}/other" "${repo}/.git/stub-index"
+
+# What a config includes is read too.
+mkdir -p "${repo}/.git/modules/sub" "${repo}/sub"
+echo "[include]" >"${repo}/.git/modules/sub/config"
+echo "${repo}/sub/inc" >"${repo}/.git/modules/sub/config.includes"
+echo "[core]" >"${repo}/sub/inc"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/inc"' run "${l2}" make
+check "a change to a file a config includes" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}/sub" "${repo}/.git/modules/sub"
+
+# Paths read as git reads them: trailing CR and LF dropped, nothing else.
+mkdir -p "${repo}/sub/inner " "${repo}/sub/inner" "${repo}/sub/common"
+printf 'gitdir: inner \n' >"${repo}/sub/.git"
+echo "[core]" >"${repo}/sub/inner /config"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/inner /config"' run "${l2}" make
+check "a gitdir ending in a space keeps it" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git*
+echo "gitdir: inner" >"${repo}/sub/.git"
+printf '../common\r\n' >"${repo}/sub/inner/commondir"
+echo "[core]" >"${repo}/sub/common/config"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/common/config"' run "${l2}" make
+check "a commondir ending in CRLF is followed" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}/sub"
+
+# An index git can no longer read hides what it stages.
+# shellcheck disable=SC2016
+RUN_DOES='touch "${GIT_COMMON}/stub-index-broken"' run "${l2}" make
+check "an index git cannot read after the run fails it" 3 err \
+  "l2: after this run git could not read the index"
+/bin/rm -f "${repo}/.git/stub-index-broken"
+
+# In a linked worktree, its own git directory inside .git/worktrees is
+# writable from L2: what leads into it is read.
+lw="${__scratch}/work/lw"
+mkdir -p "${lw}/sub" "${__scratch}/main/.git/worktrees/lw"
+echo "gitdir: ${__scratch}/main/.git/worktrees/lw" >"${lw}/.git"
+echo "../.." >"${__scratch}/main/.git/worktrees/lw/commondir"
+echo "${lw}/.git" >"${__scratch}/main/.git/worktrees/lw/gitdir"
+cd "${lw}"
+# shellcheck disable=SC2016
+GIT_TOP="${lw}" GIT_COMMON="${__scratch}/main/.git" GIT_DIR_OF="${__scratch}/main/.git/worktrees/lw" \
+  RUN_DOES='mkdir "${GIT_DIR_OF}/evil"; echo "[core]" >"${GIT_DIR_OF}/evil/config"
+echo "gitdir: ${GIT_DIR_OF}/evil" >"${GIT_TOP}/sub/.git"' run "${l2}" make
+check "a .git leading into this worktree's own git directory is read" 3 err "  ${lw}/sub/.git"
+cd "${repo}"
+/bin/rm -rf "${lw}" "${__scratch}/main/.git/worktrees/lw"
 
 # In the agent's command sandbox no unix socket can be opened (EPERM). The
 # real probe runs in every case above; here python3 answers as it would there.
