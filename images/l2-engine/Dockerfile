@@ -16,9 +16,14 @@ USER 0:0
 #   podman, crun, catatonit, fuse-overlayfs, passt, uidmap, libcap2-bin
 #   nftables         a bridge network of its own, for workspaces that opt in
 #   podman-compose   a test workload can be a whole stack
+#   aardvark-dns     names on a network a run makes (podman network create):
+#                    only a recommends of netavark, so --no-install-recommends
+#                    left it out, and containers on such a network could not
+#                    resolve each other (measured 2026-12-06, #345)
 # hadolint ignore=DL3008
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
+    aardvark-dns \
     catatonit \
     crun \
     fuse-overlayfs \
