@@ -561,6 +561,11 @@ echo "[core]" >"${home}/l2-test-include"
 # shellcheck disable=SC2016
 RUN_DOES='echo "fsmonitor = x" >>"'"${home}"'/l2-test-include"' run "${l2}" make
 check "a change to an include named from ~user/" 3 err "  ${repo}/sub/.git"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+echo "~/l2-test-include" >"${repo}/.git/modules/sub/config.includes"
+# shellcheck disable=SC2016
+HOME="${home}" RUN_DOES='echo "fsmonitor = y" >>"'"${home}"'/l2-test-include"' run "${l2}" make
+check "and from ~/, the workbench user's home" 3 err "  ${repo}/sub/.git"
 /bin/rm -rf "${repo}/sub" "${repo}/.git/modules/sub" "${home}" "${__scratch}/bin/getent"
 
 # Pointing an existing .git at another submodule's git directory shows,
