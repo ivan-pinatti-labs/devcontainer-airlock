@@ -66,7 +66,7 @@ RUN set -eu; \
   GOPATH=/tmp/gopath install_all; \
   out=/usr/local/share/go-modules; \
   mkdir -p "${out}"; \
-  cp -r /tmp/gopath/pkg/mod/cache/download/. "${out}/"; \
+  cp -R /tmp/gopath/pkg/mod/cache/download/. "${out}/"; \
   rm -rf "${out}/sumdb"; \
   find "${out}" -type f \( -name '*.lock' -o -name '*.ziphash' -o -name '*.partial' \) -delete; \
   GOPATH=/tmp/check GOPROXY="file://${out},off" GOSUMDB=off install_all; \

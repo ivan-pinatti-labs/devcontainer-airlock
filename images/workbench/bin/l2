@@ -54,12 +54,17 @@
 # config.worktree, a .git file) are mounted read only when they exist; one
 # that appeared during the run is moved aside after it, and the run fails the
 # same way. Other worktrees' and submodules' git directories are read only.
+# A .git below the top of the tree (a submodule's) that appeared or changed
+# during the run is moved aside too, and a submodule the run added to the
+# index is named, failing the run: the workbench's git status runs git inside
+# a submodule, with whatever config that .git leads to.
 #
 # Exit status codes:
 #   2    usage error, or a git file above that is not a plain file or
 #        should not exist
-#   3    the run changed a path the workbench or the host execute, or made
-#        one of git's files above (also when l2 was stopped by a signal)
+#   3    the run changed a path the workbench or the host execute, made one
+#        of git's files above, or made, changed or staged a submodule (also
+#        when l2 was stopped by a signal)
 #   4    this call ran inside Claude Code's command sandbox, where the
 #        engine's socket is blocked
 #   129, 130, 143
@@ -344,6 +349,237 @@ if [[ -z "${common:-}" ]]; then
   exec podman "${args[@]}" "${envs[@]}" "${image}" "$@"
 fi
 
+# What a run cannot write: the clone's submodule and worktree git
+# directories and its config, read only in L2, except this tree's own git
+# directory when it is a linked worktree's (read write, inside them).
+read_only() {
+  if [[ "${real_gitdir}" != "${real_common}" ]] && [[ "$1" == "${real_gitdir}/"* || "$1" == "${real_gitdir}" ]]; then
+    return 1
+  fi
+  [[ "$1" == "${real_common}/modules/"* || "$1" == "${real_common}/worktrees/"* || "$1" == "${real_common}/config" ]]
+}
+
+# git_path FILE PREFIX prints the path FILE holds after PREFIX, as git reads
+# it: the whole file, with trailing CR and LF dropped (and nothing else).
+git_path() {
+  local v
+  v="$(
+    cat -- "$1" 2>/dev/null
+    echo x
+  )"
+  v="${v%x}"
+  while [[ "${v}" == *$'\r' || "${v}" == *$'\n' ]]; do v="${v%?}"; done
+  printf '%s' "${v#"$2"}"
+}
+
+# file_sig PATH prints what PATH is (a file's hash, or its type: a FIFO is
+# never read), or nothing when it is missing or, wherever its links lead,
+# read only in L2.
+file_sig() {
+  [[ -e "$1" || -L "$1" ]] || return 0
+  ! read_only "$(realpath -m -- "$1")" || return 0
+  if [[ -f "$1" ]]; then
+    printf ' %s %s' "$1" "$(sha256sum <"$1" 2>/dev/null || echo unreadable)"
+  else
+    printf ' %s %s' "$1" "$(stat -L -c %F -- "$1" 2>/dev/null || echo unknown)"
+  fi
+}
+
+# config_sig CONFIG... prints file_sig for each CONFIG and for each file it
+# pulls in with [include] or [includeIf] (read only, never followed by git
+# here), whatever the condition. Each file is read once per directory it is
+# opened from (git resolves a relative include against that directory, not
+# against where a link leads), and past 64 such files read it stops and prints a
+# mark that differs every time, so a config built to make this walk endless
+# fails the run instead.
+config_sig() {
+  local queue=("$@") cfg p u h n=0
+  local -A seen=()
+  while [[ ${#queue[@]} -gt 0 ]]; do
+    cfg="${queue[0]}"
+    queue=("${queue[@]:1}")
+    # The file's length first, so no two pairs make the same key (a path
+    # may hold any separator).
+    p="$(realpath -m -- "${cfg}")"
+    p="${#p}:${p}$(realpath -m -- "${cfg%/*}")"
+    [[ -z "${seen[${p}]+set}" ]] || continue
+    seen["${p}"]=1
+    # Only a file that is there counts toward the limit (a missing
+    # config.worktree, say, does not), and only it pulls in more.
+    if [[ -f "${cfg}" ]]; then
+      n=$((n + 1))
+      if [[ "${n}" -gt 64 ]]; then
+        printf ' includes past 64 files %s' "$(od -An -N8 -tx8 /dev/urandom | tr -d ' ')"
+        return 0
+      fi
+    fi
+    file_sig "${cfg}"
+    [[ -f "${cfg}" ]] || continue
+    while IFS= read -r -d '' p; do
+      p="${p#*$'\n'}"
+      case "${p}" in
+      "~/"*) p="${HOME}/${p#"~/"}" ;;
+      "~"*/*)
+        u="${p%%/*}"
+        h="$(getent passwd "${u#"~"}" | cut -d: -f6 || true)"
+        p="${h:-/nonexistent}/${p#*/}"
+        ;;
+      esac
+      [[ "${p}" == /* ]] || p="${cfg%/*}/${p}"
+      queue+=("${p}")
+    done < <(git config --file "${cfg}" --null --get-regexp '^include(if\..*)?\.path$' 2>/dev/null)
+  done
+}
+
+# git_sig GIT prints what the workbench's git reads through one .git below
+# the top of the tree (a submodule's, or a repository's nested in it): what
+# it is (a link's target, a file's content), and the config (with what it
+# includes), config.worktree and commondir of the git directory it leads to,
+# and the config that commondir leads to. git status runs git inside a
+# submodule with that config, core.fsmonitor included. A .git leading into a
+# git directory read only in L2 is "read only" whoever made it (a git
+# submodule update in the workbench, say), unless one of those files leads
+# out of it.
+git_sig() {
+  local g="$1" d c rest sig=""
+  [[ ! -L "${g}" ]] || sig+="link $(readlink -- "${g}" 2>/dev/null || echo unreadable) "
+  if [[ -f "${g}" ]]; then
+    sig+="file $(sha256sum <"${g}" 2>/dev/null || echo unreadable)"
+    d="$(git_path "${g}" "gitdir: ")"
+    [[ "${d}" == /* ]] || d="${g%/*}/${d}"
+  else
+    sig+="$(stat -L -c %F -- "${g}" 2>/dev/null || echo missing)"
+    d="${g}"
+  fi
+  d="$(realpath -m -- "${d}")"
+  rest="$(file_sig "${d}/commondir")"
+  if [[ -f "${d}/commondir" ]]; then
+    c="$(git_path "${d}/commondir" "")"
+    [[ "${c}" == /* ]] || c="${d}/${c}"
+    rest+="$(config_sig "${d}/config" "${d}/config.worktree" "${c}/config")"
+  else
+    rest+="$(config_sig "${d}/config" "${d}/config.worktree")"
+  fi
+  # Read only: the .git counts by where it leads, so pointing one at
+  # another submodule's git directory still shows.
+  if read_only "${d}/" && [[ -z "${rest}" ]]; then
+    sig="read only:${d}"
+  elif read_only "${d}/"; then
+    sig="read only ${d}${rest}"
+  else
+    sig+="${rest}"
+  fi
+  printf '%s' "${sig}"
+}
+
+# nested_git NAME LINKS fills the associative array NAME with every .git
+# below the top of the tree and its git_sig. PROTECTED is not walked: read
+# only in L2, or compared by snapshot under --protected-rw (and .claude
+# holds the agents' own worktrees, which another session may add to while
+# this run goes on). Each submodule in LINKS, an associative array of
+# paths, is looked up by its path as well, as git opens it, even where find
+# could not look (in a directory it may not read); never through a link,
+# which git does not follow there either.
+nested_git() {
+  local -n into="$1" links="$2"
+  local g p at
+  # -path reads a glob: the tree's own path is escaped.
+  at="$(printf '%s' "${top}" | sed 's/[][*?\\]/\\&/g')"
+  local prune=(-path "${at}/.git")
+  for p in "${PROTECTED[@]}"; do prune+=(-o -path "${at}/${p}"); done
+  into=()
+  while IFS= read -r -d '' g; do
+    into["${g}"]="$(git_sig "${g}")"
+  done < <(find "${top}" \( "${prune[@]}" \) -prune -o -name .git -prune -print0 2>/dev/null)
+  for p in "${!links[@]}"; do
+    [[ "$(realpath -m -- "${top}/${p}")" == "${real_top}/${p}" ]] || continue
+    g="${top}/${p}/.git"
+    [[ -z "${into[${g}]+set}" ]] || continue
+    [[ -e "${g}" || -L "${g}" ]] || continue
+    into["${g}"]="$(git_sig "${g}")"
+  done
+}
+
+# staged_submodules NAME fills the associative array NAME with the
+# submodules in the index. The index is writable (git needs it), so a run
+# can stage one itself. It fails when git cannot read the index.
+staged_submodules() {
+  local -n into="$1"
+  local e list status=0
+  into=()
+  # Anything but a file there (a FIFO no one writes to) would hang git.
+  if [[ -e "${gitdir}/index" || -L "${gitdir}/index" ]] && [[ ! -f "${gitdir}/index" ]]; then
+    return 1
+  fi
+  list="$(mktemp)"
+  git -C "${top}" -c core.fsmonitor=false ls-files --stage -z >"${list}" 2>/dev/null || status=$?
+  while IFS= read -r -d '' e; do
+    [[ "${e}" != 160000\ * ]] || into["${e#*$'\t'}"]=1
+  done <"${list}"
+  rm -f -- "${list}"
+  return "${status}"
+}
+
+# A .git below the top of the tree that appeared or changed during the run is
+# moved aside, as a guarded file above is, and a submodule the run staged is
+# named, to be unstaged: either way the workbench's next git status would run
+# git with a config of the run's choosing. An index git can no longer read
+# fails the run too, since what it stages cannot be known.
+declare -A git_before git_after links_before links_after links_all
+submodules_changed=false
+submodules_left=0
+check_submodules() {
+  local g moved=() left=() staged=() unreadable=false unknown=false
+  staged_submodules links_after || unreadable=true
+  for g in "${!links_before[@]}" "${!links_after[@]}"; do links_all["${g}"]=1; done
+  nested_git git_after links_all
+  for g in "${!git_after[@]}"; do
+    # A new one leading into a read only git directory, and nothing else
+    # (a git submodule update in the workbench meanwhile, say), passes.
+    [[ "${git_after[${g}]}" != "read only:"* || -n "${git_before[${g}]+set}" ]] || continue
+    [[ "${git_after[${g}]}" != "${git_before[${g}]-}" ]] || continue
+    if mv -T -- "${g}" "$(mktemp -u "${g}.l2-made-XXXXXXXXXX")" || rm -f -- "${g}"; then
+      moved+=("${g}")
+    else
+      left+=("${g}")
+    fi
+  done
+  # With no index to compare with from before the run, no submodule can be
+  # named as the run's; that is reported instead.
+  if [[ "${links_before_read}" = true ]]; then
+    for g in "${!links_after[@]}"; do
+      [[ -n "${links_before[${g}]-}" ]] || staged+=("${g}")
+    done
+  elif [[ "${unreadable}" = false && ${#links_after[@]} -gt 0 ]]; then
+    unknown=true
+  fi
+  [[ "${unreadable}" = true || "${unknown}" = true || $((${#moved[@]} + ${#left[@]} + ${#staged[@]})) -gt 0 ]] || return 0
+  submodules_changed=true
+  submodules_left=${#left[@]}
+  echo "" >&2
+  if [[ $((${#moved[@]} + ${#left[@]})) -gt 0 ]]; then
+    echo "l2: during this run these .git appeared or changed below the top of the tree, where git status would run git with the config they lead to:" >&2
+    printf '  %s\n' "${moved[@]}" "${left[@]}" >&2
+    if [[ ${#left[@]} -gt 0 ]]; then
+      echo "l2: and these could be neither moved aside nor removed; remove them before running git in this tree:" >&2
+      printf '  %s\n' "${left[@]}" >&2
+    else
+      echo "l2: each is moved aside, to its name plus .l2-made-RANDOM (or removed, failing that)." >&2
+    fi
+  fi
+  if [[ ${#staged[@]} -gt 0 ]]; then
+    echo "l2: during this run these submodules were added to the index; once any .git above is gone, unstage each (git rm --cached -- PATH):" >&2
+    printf '  %s\n' "${staged[@]}" >&2
+  fi
+  if [[ "${unreadable}" = true ]]; then
+    echo "l2: after this run git could not read the index, so the submodules it holds are unknown; check it (git ls-files --stage) before git status." >&2
+  fi
+  if [[ "${unknown}" = true ]]; then
+    echo "l2: git could not read the index before this run, so which of its submodules the run added cannot be told; check them (git ls-files --stage) before git status." >&2
+  fi
+  echo "l2: a run that does this may be trying to run a command in the workbench; review what it ran." >&2
+}
+
 # Moves aside each guarded file that appeared during the run, so no later git
 # command reads it; a git command elsewhere may have made it, so it is kept,
 # under a name git does not read, or removed when it cannot be moved. Each is
@@ -385,6 +621,13 @@ trap 'pass_on 130 INT' INT
 trap 'pass_on 143 TERM' TERM
 
 before="$(snapshot)"
+real_common="$(realpath -m -- "${common}")"
+real_gitdir="$(realpath -m -- "${gitdir}")"
+real_top="$(realpath -m -- "${top}")"
+# An index git cannot read before the run leaves nothing to compare with.
+links_before_read=true
+staged_submodules links_before || links_before_read=false
+nested_git git_before links_before
 # In the background so a signal reaches the trap at once; bash would give a
 # background command /dev/null as its input, hence the explicit 0<&0.
 podman "${args[@]}" "${envs[@]}" "${image}" "$@" 0<&0 &
@@ -404,7 +647,8 @@ if [[ "${review}" = true && "${status}" -eq 125 ]]; then
   echo "l2: if podman could not mount /run/review-broker, this workspace's engine predates the review broker; on the host: host/workbench down, then up" >&2
 fi
 put_aside
-changed=false
+check_submodules
+changed="${submodules_changed}"
 [[ ${#planted[@]} -eq 0 ]] || changed=true
 after="$(snapshot)"
 if [[ "${before}" != "${after}" ]]; then
@@ -413,7 +657,7 @@ if [[ "${before}" != "${after}" ]]; then
   echo "l2: this run changed files the workbench or the host execute:" >&2
   printf '%s\n' "${before}" "${after}" | sort | uniq -u |
     awk 'NF {print "  " $2}' | sort -u >&2
-  if [[ ${#stuck[@]} -gt 0 ]]; then
+  if [[ $((${#stuck[@]} + submodules_left)) -gt 0 ]]; then
     echo "l2: review them (git diff) once the files above are removed, before anything runs them." >&2
   else
     echo "l2: review them (git status, git diff) before anything runs them." >&2

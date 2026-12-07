@@ -22,6 +22,11 @@ case "$*" in
   "rev-parse --path-format=absolute --git-common-dir") echo "${GIT_COMMON}" ;;
   "rev-parse --path-format=absolute --git-dir") echo "${GIT_DIR_OF}" ;;
   "show-ref --verify --hash refs/remotes/origin/main") [ -n "${BASE_SHA:-}" ] || exit 1; echo "${BASE_SHA}" ;;
+  "-C ${GIT_TOP} -c core.fsmonitor=false ls-files --stage -z")
+    [ ! -f "${GIT_COMMON}/stub-index-broken" ] || exit 128
+    [ ! -f "${GIT_COMMON}/stub-index" ] || tr "\n" "\0" <"${GIT_COMMON}/stub-index" ;;
+  "config --file "*" --null --get-regexp "*)
+    [ ! -f "$3.includes" ] || while IFS= read -r p; do printf "include.path\n%s\0" "${p}"; done <"$3.includes" ;;
 esac'
 # shellcheck disable=SC2016
 stub podman '
@@ -319,6 +324,336 @@ check "outside a repository, the current directory is the tree" 6 calls \
 GIT_TOP="" L2_IMAGE="" run "${l2}" ls
 check "and with no image anywhere it says so" 1 err "l2: no image, set L2_IMAGE or .devcontainer/l2-image"
 
+# A submodule's .git leads the workbench's git status to a config: one that
+# appears or changes during the run is moved aside, and a submodule the run
+# stages is named.
+not_in_err() { ! grep --quiet --fixed-strings -- "${1}" "${__scratch}/err"; }
+quiet() { "$@" >/dev/null 2>&1; }
+line_in_err() { grep --quiet --line-regexp --fixed-strings -- "${1}" "${__scratch}/err"; }
+mkdir -p "${repo}/sub/deep"
+# shellcheck disable=SC2016 # expanded by the podman stub
+RUN_DOES='echo "gitdir: ../evil" >"${GIT_TOP}/sub/.git"' run "${l2}" make
+check "a run that plants a submodule's .git fails" 3 err \
+  "l2: during this run these .git appeared or changed below the top of the tree"
+check "naming it" 3 err "  ${repo}/sub/.git"
+check "saying it is moved aside" 3 err "l2: each is moved aside, to its name plus .l2-made-RANDOM"
+assert "the .git is gone" test ! -e "${repo}/sub/.git"
+assert "kept under another name" made "${repo}/sub/.git"
+/bin/rm -f "${repo}"/sub/.git.l2-made-*
+
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+RUN_STATUS=0 run "${l2}" true
+check "one left alone passes" 0 calls "podman run"
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: ../evil" >"${GIT_TOP}/sub/.git"' run "${l2}" make
+check "one rewritten is moved aside" 3 err "  ${repo}/sub/.git"
+/bin/rm -f "${repo}"/sub/.git.l2-made-*
+
+# A git directory it leads to, outside .git/modules, is read through it.
+mkdir -p "${repo}/sub/inner"
+echo "gitdir: inner" >"${repo}/sub/.git"
+echo "[core]" >"${repo}/sub/inner/config"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = touch /tmp/x" >>"${GIT_TOP}/sub/inner/config"' run "${l2}" make
+check "a change to the config it leads to moves it aside" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git.l2-made-* "${repo}/sub/inner"
+
+# shellcheck disable=SC2016
+RUN_DOES='mkdir "${GIT_TOP}/sub/deep/.git"' run "${l2}" make
+check "a git directory made deeper down is moved aside" 3 err "  ${repo}/sub/deep/.git"
+assert "and kept" made "${repo}/sub/deep/.git"
+/bin/rm -rf "${repo}"/sub/deep/.git.l2-made-*
+
+# shellcheck disable=SC2016
+RUN_DOES='printf "160000 %s 0\tsub\n" 0123 >>"${GIT_COMMON}/stub-index"' run "${l2}" make
+check "a submodule staged during the run fails it" 3 err \
+  "l2: during this run these submodules were added to the index"
+check "naming it" 3 err "added to the index"
+assert "by its path" line_in_err "  sub"
+RUN_STATUS=0 run "${l2}" true
+check "and once in the index before the run, it passes" 0 calls "podman run"
+/bin/rm -f "${repo}/.git/stub-index"
+
+# .claude is read only in L2 and holds the agents' own worktrees, which
+# another session may add while this run goes on: not walked.
+mkdir -p "${repo}/.claude/worktrees/w"
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: x" >"${GIT_TOP}/.claude/worktrees/w/.git"' run "${l2}" make
+check "a .git made under .claude is a protected change" 3 err "  ${repo}/.claude/worktrees/w/.git"
+assert "not a submodule's" not_in_err "these .git appeared"
+assert "and left in place" test -f "${repo}/.claude/worktrees/w/.git"
+/bin/rm -f "${repo}/.claude/worktrees/w/.git"
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: x" >"${GIT_TOP}/.claude/worktrees/w/.git"' run "${l2}" --protected-rw make
+check "with --protected-rw too, the snapshot names it" 3 err "  ${repo}/.claude/worktrees/w/.git"
+assert "not moved aside" test -f "${repo}/.claude/worktrees/w/.git"
+/bin/rm -rf "${repo}/.claude"
+
+# A .git leading into the clone's modules, read only in L2, leads to nothing
+# a run wrote: one git submodule update makes in the workbench meanwhile
+# passes.
+mkdir -p "${repo}/.git/modules/sub"
+echo "[core]" >"${repo}/.git/modules/sub/config"
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: ../.git/modules/sub" >"${GIT_TOP}/sub/.git"; echo "[x]" >>"${GIT_COMMON}/modules/sub/config"' \
+  RUN_STATUS=0 run "${l2}" make
+check "a .git made leading into .git/modules passes" 0 calls "podman run"
+assert "and stays" test -f "${repo}/sub/.git"
+/bin/rm -rf "${repo}/.git/modules/sub" "${repo}/sub/.git"
+
+# git drops trailing white space when it reads a .git file, a CR included.
+mkdir -p "${repo}/sub/inner"
+printf 'gitdir: inner\r\n' >"${repo}/sub/.git"
+echo "[core]" >"${repo}/sub/inner/config"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = touch /tmp/x" >>"${GIT_TOP}/sub/inner/config"' run "${l2}" make
+check "a config behind a .git ending in CRLF is read too" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git* "${repo}/sub/inner"
+
+# A file that cannot be read counts as changed, and the checks still finish.
+stub sha256sum 'exit 1'
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: ../evil" >"${GIT_TOP}/sub/.git"' run "${l2}" make
+/bin/rm "${__scratch}/bin/sha256sum"
+check "an unreadable .git is still moved aside" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}/sub"
+
+# A link, a commondir and the config it leads to, a FIFO, a link out of a
+# read only git directory: each is read where it leads.
+mkdir -p "${repo}/sub/inner" "${repo}/sub/common"
+# shellcheck disable=SC2016
+RUN_DOES='ln -s inner "${GIT_TOP}/sub/.git"' run "${l2}" make
+check "a .git made as a link is moved aside" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git*
+echo "gitdir: inner" >"${repo}/sub/.git"
+echo "../common" >"${repo}/sub/inner/commondir"
+echo "[core]" >"${repo}/sub/common/config"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/common/config"' run "${l2}" make
+check "a change to the config a commondir leads to" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git.l2-made-* "${repo}/sub/inner/commondir"
+echo "gitdir: inner" >"${repo}/sub/.git"
+# shellcheck disable=SC2016
+RUN_DOES='mkfifo "${GIT_TOP}/sub/inner/commondir"' run "${l2}" make
+check "a FIFO made as a commondir, never read" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git* "${repo}/sub/inner/commondir"
+mkdir -p "${repo}/.git/modules/sub"
+ln -s "${repo}/sub/cfg" "${repo}/.git/modules/sub/config"
+echo "[core]" >"${repo}/sub/cfg"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/cfg"' run "${l2}" make
+check "a config in .git/modules that links into the tree is read" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git* "${repo}/.git/modules/sub"
+
+# One that can be neither moved aside nor removed (a directory, rm without
+# -r) is named, and git status is not suggested.
+stub mv 'exit 1'
+# shellcheck disable=SC2016
+RUN_DOES='mkdir "${GIT_TOP}/sub/.git"; echo changed >>"${GIT_TOP}/Makefile"' run "${l2}" make
+/bin/rm "${__scratch}/bin/mv"
+check "a .git left in place is named" 3 err \
+  "l2: and these could be neither moved aside nor removed; remove them before running git in this tree:"
+check "and the review waits for it" 3 err "l2: review them (git diff) once the files above are removed"
+echo "all:" >"${repo}/Makefile"
+/bin/rm -rf "${repo}/sub"
+
+# A submodule is also looked up by its path in the index, where the walk
+# does not go (a path it skips, or a directory it may not read); a path
+# leading out of the tree is not followed.
+mkdir -p "${repo}/host/sub" "${repo}/../escape"
+echo "gitdir: x" >"${repo}/host/sub/.git"
+echo "gitdir: x" >"${repo}/../escape/.git"
+printf '160000 0123 0\thost/sub\n160000 0123 0\t../escape\n' >"${repo}/.git/stub-index"
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: y" >"${GIT_TOP}/host/sub/.git"; echo "gitdir: y" >"${GIT_TOP}/../escape/.git"' \
+  run "${l2}" make
+check "a submodule's .git where the walk does not go" 3 err "  ${repo}/host/sub/.git"
+assert "is moved aside" made "${repo}/host/sub/.git"
+assert "one outside the tree is not named" not_in_err "escape"
+assert "nor moved aside" test -f "${repo}/../escape/.git"
+/bin/rm -rf "${repo}/host" "${repo}/../escape" "${repo}/.git/stub-index"
+
+# Never through a link: git does not enter a submodule path that is one, and
+# the .git there belongs to some other checkout.
+mkdir -p "${__scratch}/other/.git"
+ln -s "${__scratch}/other" "${repo}/linked"
+printf '160000 0123 0\t%s\n' linked >"${repo}/.git/stub-index"
+# shellcheck disable=SC2016
+RUN_DOES='echo "[core]" >"'"${__scratch}"'/other/.git/config"' RUN_STATUS=0 run "${l2}" make
+check "a submodule path that is a link is not followed" 0 calls "podman run"
+assert "and the .git it leads to stays" test -d "${__scratch}/other/.git"
+/bin/rm -rf "${repo}/linked" "${__scratch}/other" "${repo}/.git/stub-index"
+
+# What a config includes is read too.
+mkdir -p "${repo}/.git/modules/sub" "${repo}/sub"
+echo "[include]" >"${repo}/.git/modules/sub/config"
+echo "${repo}/sub/inc" >"${repo}/.git/modules/sub/config.includes"
+echo "[core]" >"${repo}/sub/inc"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/inc"' run "${l2}" make
+check "a change to a file a config includes" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}/sub" "${repo}/.git/modules/sub"
+
+# Paths read as git reads them: trailing CR and LF dropped, nothing else.
+mkdir -p "${repo}/sub/inner " "${repo}/sub/inner" "${repo}/sub/common"
+printf 'gitdir: inner \n' >"${repo}/sub/.git"
+echo "[core]" >"${repo}/sub/inner /config"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/inner /config"' run "${l2}" make
+check "a gitdir ending in a space keeps it" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git*
+echo "gitdir: inner" >"${repo}/sub/.git"
+printf '../common\r\n' >"${repo}/sub/inner/commondir"
+echo "[core]" >"${repo}/sub/common/config"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/common/config"' run "${l2}" make
+check "a commondir ending in CRLF is followed" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}/sub"
+
+# An index git can no longer read hides what it stages.
+# shellcheck disable=SC2016
+RUN_DOES='touch "${GIT_COMMON}/stub-index-broken"' run "${l2}" make
+check "an index git cannot read after the run fails it" 3 err \
+  "l2: after this run git could not read the index"
+# One it could not read before the run, read after it: nothing to compare
+# with, so no submodule is named as the run's.
+printf '160000 0123 0\t%s\n' kept >"${repo}/.git/stub-index"
+# shellcheck disable=SC2016
+RUN_DOES='/bin/rm -f "${GIT_COMMON}/stub-index-broken"' run "${l2}" make
+check "an index unreadable before the run names no submodule" 3 err \
+  "l2: git could not read the index before this run"
+assert "as added by it" not_in_err "added to the index"
+/bin/rm -f "${repo}/.git/stub-index-broken" "${repo}/.git/stub-index"
+# Repaired to an index with no submodule at all, there is nothing to report.
+touch "${repo}/.git/stub-index-broken"
+# shellcheck disable=SC2016
+RUN_DOES='/bin/rm -f "${GIT_COMMON}/stub-index-broken"' RUN_STATUS=0 run "${l2}" make
+check "an unreadable index repaired to an empty one passes" 0 calls "podman run"
+assert "with nothing reported" not_in_err "could not read the index"
+
+# In a linked worktree, its own git directory inside .git/worktrees is
+# writable from L2: what leads into it is read.
+lw="${__scratch}/work/lw"
+mkdir -p "${lw}/sub" "${__scratch}/main/.git/worktrees/lw"
+echo "gitdir: ${__scratch}/main/.git/worktrees/lw" >"${lw}/.git"
+echo "../.." >"${__scratch}/main/.git/worktrees/lw/commondir"
+echo "${lw}/.git" >"${__scratch}/main/.git/worktrees/lw/gitdir"
+cd "${lw}"
+# shellcheck disable=SC2016
+GIT_TOP="${lw}" GIT_COMMON="${__scratch}/main/.git" GIT_DIR_OF="${__scratch}/main/.git/worktrees/lw" \
+  RUN_DOES='mkdir "${GIT_DIR_OF}/evil"; echo "[core]" >"${GIT_DIR_OF}/evil/config"
+echo "gitdir: ${GIT_DIR_OF}/evil" >"${GIT_TOP}/sub/.git"' run "${l2}" make
+check "a .git leading into this worktree's own git directory is read" 3 err "  ${lw}/sub/.git"
+cd "${repo}"
+/bin/rm -rf "${lw}" "${__scratch}/main/.git/worktrees/lw"
+
+# An index that is no file (a FIFO no one writes to) is not opened.
+# shellcheck disable=SC2016
+RUN_DOES='mkfifo "${GIT_DIR_OF}/index"' run "${l2}" make
+check "an index made a FIFO fails the run, without hanging" 3 err \
+  "l2: after this run git could not read the index"
+/bin/rm -f "${repo}/.git/index"
+
+# Includes are followed as deep as git follows them, ~user/ included.
+mkdir -p "${repo}/.git/modules/sub" "${repo}/sub"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+echo "[include]" >"${repo}/.git/modules/sub/config"
+prev="${repo}/.git/modules/sub/config"
+for i in 1 2 3 4 5 6 7; do
+  echo "[include]" >"${repo}/sub/inc${i}"
+  echo "${repo}/sub/inc${i}" >"${prev}.includes"
+  prev="${repo}/sub/inc${i}"
+done
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/inc7"' run "${l2}" make
+check "a change seven includes deep" 3 err "  ${repo}/sub/.git"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# A relative include is read from the including config's directory.
+echo "../../../sub/inc-rel" >"${repo}/.git/modules/sub/config.includes"
+echo "[core]" >"${repo}/sub/inc-rel"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/inc-rel"' run "${l2}" make
+check "a change to a relative include" 3 err "  ${repo}/sub/.git"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# Two links to one config, in different directories: git resolves each
+# one's relative includes from its own directory, so both are read.
+mkdir -p "${repo}/sub/left" "${repo}/sub/right"
+echo "[include]" >"${repo}/sub/shared.cfg"
+ln -s ../shared.cfg "${repo}/sub/left/base"
+ln -s ../shared.cfg "${repo}/sub/right/base"
+printf '%s\n' "${repo}/sub/left/base" "${repo}/sub/right/base" >"${repo}/.git/modules/sub/config.includes"
+echo payload >"${repo}/sub/left/base.includes"
+echo payload >"${repo}/sub/right/base.includes"
+echo "[core]" >"${repo}/sub/left/payload"
+echo "[core]" >"${repo}/sub/right/payload"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/right/payload"' run "${l2}" make
+check "a change behind the second link to one config" 3 err "  ${repo}/sub/.git"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# Paths may hold any separator: a link to R/x in R/d|R/e and one to R/x|R/d
+# in R/e are two files, though joining each file and directory with a | spells
+# both the same.
+r="$(realpath -m -- "${repo}/sub/r")"
+mkdir -p "${r}/e" "${r}/d|${r}/e" "$(dirname "${r}/x|${r}/d")"
+echo "[core]" >"${r}/x"
+echo "[core]" >"${r}/x|${r}/d"
+ln -s "${r}/x" "${r}/d|${r}/e/a"
+ln -s "${r}/x|${r}/d" "${r}/e/b"
+printf '%s\n' "${r}/d|${r}/e/a" "${r}/e/b" >"${repo}/.git/modules/sub/config.includes"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"'"${r}/x|${r}/d"'"' run "${l2}" make
+check "a change behind a link whose pair of paths reads like another's" 3 err "  ${repo}/sub/.git"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# A config that includes itself, over and over, is read once and passes.
+printf '%s\n' config config config config config >"${repo}/.git/modules/sub/config.includes"
+RUN_STATUS=0 run "${l2}" true
+check "a config including itself is read once" 0 calls "podman run"
+# 64 files, the config and 63 it includes, are read whole; a missing
+# config.worktree does not count toward them.
+: >"${repo}/.git/modules/sub/config.includes"
+for i in $(seq 1 63); do
+  echo "[include]" >"${repo}/sub/many${i}"
+  echo "${repo}/sub/many${i}" >>"${repo}/.git/modules/sub/config.includes"
+done
+RUN_STATUS=0 run "${l2}" true
+check "a config and 63 included files pass" 0 calls "podman run"
+# Past 64 files the walk stops and fails the run, whatever changed.
+: >"${repo}/.git/modules/sub/config.includes"
+for i in $(seq 1 70); do
+  echo "[include]" >"${repo}/sub/many${i}"
+  echo "${repo}/sub/many${i}" >>"${repo}/.git/modules/sub/config.includes"
+done
+RUN_STATUS=0 run "${l2}" true
+check "more than 64 included files fail the run" 3 err "  ${repo}/sub/.git"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+# A home of its own, through a getent that names it: the real one may be
+# read only (the coverage image's is).
+home="${__scratch}/home/someone"
+mkdir -p "${home}"
+stub getent 'echo "someone:x:1:1::'"${home}"':/bin/sh"'
+echo "~someone/l2-test-include" >"${repo}/.git/modules/sub/config.includes"
+echo "[core]" >"${home}/l2-test-include"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"'"${home}"'/l2-test-include"' run "${l2}" make
+check "a change to an include named from ~user/" 3 err "  ${repo}/sub/.git"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+echo "~/l2-test-include" >"${repo}/.git/modules/sub/config.includes"
+# shellcheck disable=SC2016
+HOME="${home}" RUN_DOES='echo "fsmonitor = y" >>"'"${home}"'/l2-test-include"' run "${l2}" make
+check "and from ~/, the workbench user's home" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}/sub" "${repo}/.git/modules/sub" "${home}" "${__scratch}/bin/getent"
+
+# Pointing an existing .git at another submodule's git directory shows,
+# though both are read only.
+mkdir -p "${repo}/.git/modules/a" "${repo}/.git/modules/b" "${repo}/sub"
+echo "gitdir: ../.git/modules/a" >"${repo}/sub/.git"
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: ../.git/modules/b" >"${GIT_TOP}/sub/.git"' run "${l2}" make
+check "a .git pointed at a sibling's git directory" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}/sub" "${repo}/.git/modules/a" "${repo}/.git/modules/b"
+
 # In the agent's command sandbox no unix socket can be opened (EPERM). The
 # real probe runs in every case above; here python3 answers as it would there.
 stub python3 'echo "PermissionError: [Errno 1] Operation not permitted" >&2; exit 1'
@@ -334,4 +669,49 @@ run "${l2}" true
 check "another permission error is not taken for the sandbox" 0 calls "podman run"
 rm -r "${repo}/.devcontainer/l2"
 
+# The same with real git: a run stages a submodule whose .git leads to a
+# git directory of its own, with a core.fsmonitor command. The coverage
+# image has no git: the stubbed cases above cover every line of l2 there,
+# and this one runs wherever git is (the test job).
+/bin/rm "${__scratch}/bin/git"
+if ! command -v git >/dev/null; then
+  echo "skip a staged submodule with real git: no git in this image"
+else
+  real="${__scratch}/real"
+  mkdir -p "${real}"
+  export GIT_CONFIG_GLOBAL="${__scratch}/gitconfig" GIT_CONFIG_SYSTEM=/dev/null
+  git config --global user.name test
+  git config --global user.email test@users.noreply.github.com
+  git init -q -b main "${real}"
+  git -C "${real}" commit -q --allow-empty -m init
+  cd "${real}"
+  # shellcheck disable=SC2016
+  RUN_DOES='git init -q "${PWD}/evil"
+git -C "${PWD}/evil" commit -q --allow-empty -m x
+git -C "${PWD}/evil" config core.fsmonitor "touch ${PWD}/../fsmonitor-ran; false"
+mkdir x
+echo "gitdir: ../evil/.git" >x/.git
+git -C "${PWD}/evil" config core.worktree "${PWD}/x"
+git update-index --add --cacheinfo "160000,$(git -C "${PWD}/evil" rev-parse HEAD),x"' run "${l2}" make
+  check "a staged submodule with a planted .git fails the run" 3 err "  ${real}/x/.git"
+  check "and names the submodule" 3 err "added to the index"
+  assert "by its path" line_in_err "  x"
+  assert "the planted .git is gone" test ! -e "${real}/x/.git"
+  assert "git status then succeeds" quiet git status --porcelain
+  assert "and runs no planted command" test ! -e "${__scratch}/fsmonitor-ran"
+  # An includeIf, read by real git config, is followed too.
+  git rm -q -f --cached x
+  rm -rf evil x/.git.l2-made-* x
+  git init -q "${real}/meta"
+  git -C "${real}/meta" commit -q --allow-empty -m m
+  printf '[includeIf "onbranch:main"]\n\tpath = ../inc\n' >>"${real}/meta/.git/config"
+  echo "[core]" >"${real}/meta/inc"
+  mkdir y
+  echo "gitdir: ../meta/.git" >y/.git
+  git update-index --add --cacheinfo "160000,$(git -C "${real}/meta" rev-parse HEAD),y"
+  # shellcheck disable=SC2016
+  RUN_DOES='echo "fsmonitor = touch /tmp/x" >>"${PWD}/meta/inc"' run "${l2}" make
+  check "a change to a file an includeIf names, with real git" 3 err "  ${real}/y/.git"
+  cd "${repo}"
+fi
 finish

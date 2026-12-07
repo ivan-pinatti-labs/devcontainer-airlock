@@ -385,9 +385,52 @@ from the repository's L2 image.
   the `../..` git writes) stops the next run until it is removed.
   Until the run ends, such a file is in place, so a git command the
   workbench runs meanwhile (an editor's git integration) can still read it,
-  and a `kill -9` of `l2` leaves it there. Submodules are not covered
-  yet: a submodule's `.git` in the tree, whether the clone already had the
-  submodule or the run staged it, stays writable.
+  and a `kill -9` of `l2` leaves it there.
+- A submodule's `.git`, in the tree, is writable, and so is the index, where
+  a run can stage a submodule of its own. The workbench's `git status` runs
+  git inside each submodule with the config its `.git` leads to,
+  `core.fsmonitor` included (measured 2026-12-07 with git 2.53: a run that
+  staged a submodule and pointed its `.git` at a git directory it built had
+  its command run by the next `git status`). So after the run, every `.git`
+  below the top of the tree that appeared or changed (itself, the config,
+  `config.worktree` and `commondir` of the git directory it leads to, or the
+  config that `commondir` leads to) is moved aside the same way, and a
+  submodule added to the index is named, to be unstaged with `git rm
+  --cached`; either fails the run (exit 3). One that can be neither moved
+  aside nor removed is named, and has to be removed by hand before any git
+  command runs in the tree. An index git could not read before the run
+  leaves nothing to compare with, so its submodules are reported as unknown
+  rather than named as the run's. A `.git` leading into
+  `.git/modules` or `.git/worktrees`, read only in L2, passes whoever made
+  it (a `git submodule update` in the workbench meanwhile), unless a file
+  there links back into the tree or its config includes more than 64 files
+  (below). The paths below, read only in L2 (and
+  compared before and after under `--protected-rw`), are not walked:
+  `.claude` holds the agents' own worktrees, which another session may add
+  to during a run. A submodule in the index is looked up by its path all the
+  same, as git opens it (never through a link, which git does not enter
+  there either), so neither a skipped path nor a directory the walk may not
+  read hides one. Files a config pulls in with `[include]` are read too (as
+  deep as git follows them, every `includeIf` whatever its condition, each
+  once per directory it is opened from). Past 64 of them the walk stops and
+  counts the `.git` as changed, so every run fails and moves that `.git`
+  aside, even one that changed nothing: bring the config files read, the
+  config itself and those its includes reach across the whole chain (only
+  ones that exist count), to 64 or fewer. An index git can no
+  longer read after the
+  run fails it too. Not covered: a
+  submodule's own submodule under a skipped path whose git directory sits in
+  the tree outside `.git/modules`, which only the outer submodule's index
+  names (git puts nested submodules' git directories in `.git/modules`,
+  read only in L2). A run that makes
+  a repository in the tree with a `.git` (a clone, not a bare one) fails
+  too: make it outside the tree.
+  The same window applies as above: until the run ends, a `git status` the
+  workbench runs can still follow one. Turning off submodule recursion in
+  the workbench's git config instead is no answer: `diff.ignoreSubmodules`
+  stops `git status` but not plumbing such as `git diff-index`, and a
+  `.gitmodules` in the tree saying `ignore = none` turns it back on, even
+  uncommitted (measured the same day).
 - `.devcontainer`, `.vscode`, `.claude`, `.codex`, `Makefile` and `host`
   read only, because the workbench or the host execute them.
 - `/root` on a volume per repository, which is where pre-commit keeps its
