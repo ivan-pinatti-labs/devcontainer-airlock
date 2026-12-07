@@ -37,6 +37,7 @@
     "checkconf",
     "checkmake",
     "checkmodule",
+    "cacheinfo",
     "chroots",
     "clis",
     "cmdline",

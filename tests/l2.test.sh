@@ -22,6 +22,8 @@ case "$*" in
   "rev-parse --path-format=absolute --git-common-dir") echo "${GIT_COMMON}" ;;
   "rev-parse --path-format=absolute --git-dir") echo "${GIT_DIR_OF}" ;;
   "show-ref --verify --hash refs/remotes/origin/main") [ -n "${BASE_SHA:-}" ] || exit 1; echo "${BASE_SHA}" ;;
+  "-C ${GIT_TOP} -c core.fsmonitor=false ls-files --stage -z")
+    [ ! -f "${GIT_COMMON}/stub-index" ] || tr "\n" "\0" <"${GIT_COMMON}/stub-index" ;;
 esac'
 # shellcheck disable=SC2016
 stub podman '
@@ -318,6 +320,97 @@ check "outside a repository, the current directory is the tree" 6 calls \
 
 GIT_TOP="" L2_IMAGE="" run "${l2}" ls
 check "and with no image anywhere it says so" 1 err "l2: no image, set L2_IMAGE or .devcontainer/l2-image"
+
+# A submodule's .git leads the workbench's git status to a config: one that
+# appears or changes during the run is moved aside, and a submodule the run
+# stages is named.
+not_in_err() { ! grep --quiet --fixed-strings -- "${1}" "${__scratch}/err"; }
+mkdir -p "${repo}/sub/deep"
+# shellcheck disable=SC2016 # expanded by the podman stub
+RUN_DOES='echo "gitdir: ../evil" >"${GIT_TOP}/sub/.git"' run "${l2}" make
+check "a run that plants a submodule's .git fails" 3 err \
+  "l2: during this run these .git appeared or changed below the top of the tree"
+check "naming it" 3 err "  ${repo}/sub/.git"
+check "saying it is moved aside" 3 err "l2: each is moved aside, to its name plus .l2-made-RANDOM"
+assert "the .git is gone" test ! -e "${repo}/sub/.git"
+assert "kept under another name" made "${repo}/sub/.git"
+/bin/rm -f "${repo}"/sub/.git.l2-made-*
+
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+RUN_STATUS=0 run "${l2}" true
+check "one left alone passes" 0 calls "podman run"
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: ../evil" >"${GIT_TOP}/sub/.git"' run "${l2}" make
+check "one rewritten is moved aside" 3 err "  ${repo}/sub/.git"
+/bin/rm -f "${repo}"/sub/.git.l2-made-*
+
+# A git directory it leads to, outside .git/modules, is read through it.
+mkdir -p "${repo}/sub/inner"
+echo "gitdir: inner" >"${repo}/sub/.git"
+echo "[core]" >"${repo}/sub/inner/config"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = touch /tmp/x" >>"${GIT_TOP}/sub/inner/config"' run "${l2}" make
+check "a change to the config it leads to moves it aside" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}"/sub/.git.l2-made-* "${repo}/sub/inner"
+
+# shellcheck disable=SC2016
+RUN_DOES='mkdir "${GIT_TOP}/sub/deep/.git"' run "${l2}" make
+check "a git directory made deeper down is moved aside" 3 err "  ${repo}/sub/deep/.git"
+assert "and kept" made "${repo}/sub/deep/.git"
+/bin/rm -rf "${repo}"/sub/deep/.git.l2-made-*
+
+# shellcheck disable=SC2016
+RUN_DOES='printf "160000 %s 0\tsub\n" 0123 >>"${GIT_COMMON}/stub-index"' run "${l2}" make
+check "a submodule staged during the run fails it" 3 err \
+  "l2: during this run these submodules were added to the index"
+check "naming it" 3 err "  sub"
+RUN_STATUS=0 run "${l2}" true
+check "and once in the index before the run, it passes" 0 calls "podman run"
+/bin/rm -f "${repo}/.git/stub-index"
+
+# .claude is read only in L2 and holds the agents' own worktrees, which
+# another session may add while this run goes on: not walked.
+mkdir -p "${repo}/.claude/worktrees/w"
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: x" >"${GIT_TOP}/.claude/worktrees/w/.git"' run "${l2}" make
+check "a .git made under .claude is a protected change" 3 err "  ${repo}/.claude/worktrees/w/.git"
+assert "not a submodule's" not_in_err "these .git appeared"
+assert "and left in place" test -f "${repo}/.claude/worktrees/w/.git"
+/bin/rm -rf "${repo}/.claude" "${repo}/sub"
+
+# The same with real git: a run stages a submodule whose .git leads to a
+# git directory of its own, with a core.fsmonitor command.
+/bin/rm "${__scratch}/bin/git"
+real="${__scratch}/real"
+mkdir -p "${real}"
+export GIT_CONFIG_GLOBAL="${__scratch}/gitconfig" GIT_CONFIG_SYSTEM=/dev/null
+git config --global user.name test
+git config --global user.email test@example.invalid
+git init -q -b main "${real}"
+git -C "${real}" commit -q --allow-empty -m init
+cd "${real}"
+# shellcheck disable=SC2016
+RUN_DOES='git init -q "${PWD}/evil"
+git -C "${PWD}/evil" commit -q --allow-empty -m x
+git -C "${PWD}/evil" config core.fsmonitor "touch ${PWD}/../fsmonitor-ran; false"
+mkdir x
+echo "gitdir: ../evil/.git" >x/.git
+git -C "${PWD}/evil" config core.worktree "${PWD}/x"
+git update-index --add --cacheinfo "160000,$(git -C "${PWD}/evil" rev-parse HEAD),x"' run "${l2}" make
+check "a staged submodule with a planted .git fails the run" 3 err "  ${real}/x/.git"
+check "and names the submodule" 3 err "  x"
+git status >/dev/null 2>&1 || true
+assert "after which git status runs no planted command" test ! -e "${__scratch}/fsmonitor-ran"
+cd "${repo}"
+unset GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM
+# shellcheck disable=SC2016 # expanded when the stub runs
+stub git '
+[ -n "${GIT_TOP:-}" ] || exit 128
+case "$*" in
+  "rev-parse --show-toplevel") echo "${GIT_TOP}" ;;
+  "rev-parse --path-format=absolute --git-common-dir") echo "${GIT_COMMON}" ;;
+  "rev-parse --path-format=absolute --git-dir") echo "${GIT_DIR_OF}" ;;
+esac'
 
 # In the agent's command sandbox no unix socket can be opened (EPERM). The
 # real probe runs in every case above; here python3 answers as it would there.

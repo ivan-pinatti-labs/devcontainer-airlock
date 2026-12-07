@@ -385,9 +385,26 @@ from the repository's L2 image.
   the `../..` git writes) stops the next run until it is removed.
   Until the run ends, such a file is in place, so a git command the
   workbench runs meanwhile (an editor's git integration) can still read it,
-  and a `kill -9` of `l2` leaves it there. Submodules are not covered
-  yet: a submodule's `.git` in the tree, whether the clone already had the
-  submodule or the run staged it, stays writable.
+  and a `kill -9` of `l2` leaves it there.
+- A submodule's `.git`, in the tree, is writable, and so is the index, where
+  a run can stage a submodule of its own. The workbench's `git status` runs
+  git inside each submodule with the config its `.git` leads to,
+  `core.fsmonitor` included (measured 2026-12-07 with git 2.53: a run that
+  staged a submodule and pointed its `.git` at a git directory it built had
+  its command run by the next `git status`). So after the run, every `.git`
+  below the top of the tree that appeared or changed (itself, the config,
+  `config.worktree` and `commondir` of the git directory it leads to, or the
+  config that `commondir` leads to) is moved aside the same way, and a
+  submodule added to the index is named, to be unstaged with `git rm
+  --cached`; either fails the run (exit 3). PROTECTED paths are not walked,
+  being read only (`.claude` holds the agents' own worktrees). A run that
+  clones a repository into the tree fails too: clone it outside the tree.
+  The same window applies as above: until the run ends, a `git status` the
+  workbench runs can still follow one. Turning off submodule recursion in
+  the workbench's git config instead is no answer: `diff.ignoreSubmodules`
+  stops `git status` but not plumbing such as `git diff-index`, and a
+  `.gitmodules` in the tree saying `ignore = none` turns it back on, even
+  uncommitted (measured the same day).
 - `.devcontainer`, `.vscode`, `.claude`, `.codex`, `Makefile` and `host`
   read only, because the workbench or the host execute them.
 - `/root` on a volume per repository, which is where pre-commit keeps its
