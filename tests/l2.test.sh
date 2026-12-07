@@ -530,6 +530,45 @@ check "a .git leading into this worktree's own git directory is read" 3 err "  $
 cd "${repo}"
 /bin/rm -rf "${lw}" "${__scratch}/main/.git/worktrees/lw"
 
+# An index that is no file (a FIFO no one writes to) is not opened.
+# shellcheck disable=SC2016
+RUN_DOES='mkfifo "${GIT_DIR_OF}/index"' run "${l2}" make
+check "an index made a FIFO fails the run, without hanging" 3 err \
+  "l2: after this run git could not read the index"
+/bin/rm -f "${repo}/.git/index"
+
+# Includes are followed as deep as git follows them, ~user/ included.
+mkdir -p "${repo}/.git/modules/sub" "${repo}/sub"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+echo "[include]" >"${repo}/.git/modules/sub/config"
+prev="${repo}/.git/modules/sub/config"
+for i in 1 2 3 4 5 6 7; do
+  echo "[include]" >"${repo}/sub/inc${i}"
+  echo "${repo}/sub/inc${i}" >"${prev}.includes"
+  prev="${repo}/sub/inc${i}"
+done
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"${GIT_TOP}/sub/inc7"' run "${l2}" make
+check "a change seven includes deep" 3 err "  ${repo}/sub/.git"
+echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
+me="$(id -un)"
+home="$(getent passwd "${me}" | cut -d: -f6)"
+echo "~${me}/l2-test-include" >"${repo}/.git/modules/sub/config.includes"
+echo "[core]" >"${home}/l2-test-include"
+# shellcheck disable=SC2016
+RUN_DOES='echo "fsmonitor = x" >>"'"${home}"'/l2-test-include"' run "${l2}" make
+check "a change to an include named from ~user/" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}/sub" "${repo}/.git/modules/sub" "${home}/l2-test-include"
+
+# Pointing an existing .git at another submodule's git directory shows,
+# though both are read only.
+mkdir -p "${repo}/.git/modules/a" "${repo}/.git/modules/b" "${repo}/sub"
+echo "gitdir: ../.git/modules/a" >"${repo}/sub/.git"
+# shellcheck disable=SC2016
+RUN_DOES='echo "gitdir: ../.git/modules/b" >"${GIT_TOP}/sub/.git"' run "${l2}" make
+check "a .git pointed at a sibling's git directory" 3 err "  ${repo}/sub/.git"
+/bin/rm -rf "${repo}/sub" "${repo}/.git/modules/a" "${repo}/.git/modules/b"
+
 # In the agent's command sandbox no unix socket can be opened (EPERM). The
 # real probe runs in every case above; here python3 answers as it would there.
 stub python3 'echo "PermissionError: [Errno 1] Operation not permitted" >&2; exit 1'

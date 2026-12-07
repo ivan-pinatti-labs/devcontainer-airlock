@@ -387,14 +387,21 @@ file_sig() {
 
 # config_sig CONFIG [DEPTH] prints file_sig for CONFIG and for each file it
 # pulls in with [include] or [includeIf] (read only, never followed by git
-# here), to a depth of five.
+# here), whatever the condition, to git's own limit of ten deep.
 config_sig() {
-  local cfg="$1" depth="${2:-0}" p
+  local cfg="$1" depth="${2:-0}" p u h
   file_sig "${cfg}"
-  [[ -f "${cfg}" && "${depth}" -lt 5 ]] || return 0
+  [[ -f "${cfg}" && "${depth}" -lt 10 ]] || return 0
   while IFS= read -r -d '' p; do
     p="${p#*$'\n'}"
-    [[ "${p}" != "~/"* ]] || p="${HOME}/${p#"~/"}"
+    case "${p}" in
+    "~/"*) p="${HOME}/${p#"~/"}" ;;
+    "~"*/*)
+      u="${p%%/*}"
+      h="$(getent passwd "${u#"~"}" | cut -d: -f6 || true)"
+      p="${h:-/nonexistent}/${p#*/}"
+      ;;
+    esac
     [[ "${p}" == /* ]] || p="${cfg%/*}/${p}"
     config_sig "${p}" $((depth + 1))
   done < <(git config --file "${cfg}" --null --get-regexp '^include(if\..*)?\.path$' 2>/dev/null)
@@ -410,7 +417,7 @@ config_sig() {
 # submodule update in the workbench, say), unless one of those files leads
 # out of it.
 git_sig() {
-  local g="$1" d c sig=""
+  local g="$1" d c rest sig=""
   [[ ! -L "${g}" ]] || sig+="link $(readlink -- "${g}" 2>/dev/null || echo unreadable) "
   if [[ -f "${g}" ]]; then
     sig+="file $(sha256sum <"${g}" 2>/dev/null || echo unreadable)"
@@ -421,12 +428,20 @@ git_sig() {
     d="${g}"
   fi
   d="$(realpath -m -- "${d}")"
-  ! read_only "${d}/" || sig="read only"
-  sig+="$(config_sig "${d}/config")$(config_sig "${d}/config.worktree")$(file_sig "${d}/commondir")"
+  rest="$(config_sig "${d}/config")$(config_sig "${d}/config.worktree")$(file_sig "${d}/commondir")"
   if [[ -f "${d}/commondir" ]]; then
     c="$(git_path "${d}/commondir" "")"
     [[ "${c}" == /* ]] || c="${d}/${c}"
-    sig+="$(config_sig "${c}/config")"
+    rest+="$(config_sig "${c}/config")"
+  fi
+  # Read only: the .git counts by where it leads, so pointing one at
+  # another submodule's git directory still shows.
+  if read_only "${d}/" && [[ -z "${rest}" ]]; then
+    sig="read only:${d}"
+  elif read_only "${d}/"; then
+    sig="read only ${d}${rest}"
+  else
+    sig+="${rest}"
   fi
   printf '%s' "${sig}"
 }
@@ -466,6 +481,10 @@ staged_submodules() {
   local -n into="$1"
   local e list status=0
   into=()
+  # Anything but a file there (a FIFO no one writes to) would hang git.
+  if [[ -e "${gitdir}/index" || -L "${gitdir}/index" ]] && [[ ! -f "${gitdir}/index" ]]; then
+    return 1
+  fi
   list="$(mktemp)"
   git -C "${top}" -c core.fsmonitor=false ls-files --stage -z >"${list}" 2>/dev/null || status=$?
   while IFS= read -r -d '' e; do
@@ -489,7 +508,9 @@ check_submodules() {
   for g in "${!links_before[@]}" "${!links_after[@]}"; do links_all["${g}"]=1; done
   nested_git git_after links_all
   for g in "${!git_after[@]}"; do
-    [[ "${git_after[${g}]}" != "read only" ]] || continue
+    # A new one leading into a read only git directory, and nothing else
+    # (a git submodule update in the workbench meanwhile, say), passes.
+    [[ "${git_after[${g}]}" != "read only:"* || -n "${git_before[${g}]+set}" ]] || continue
     [[ "${git_after[${g}]}" != "${git_before[${g}]-}" ]] || continue
     if mv -T -- "${g}" "$(mktemp -u "${g}.l2-made-XXXXXXXXXX")" || rm -f -- "${g}"; then
       moved+=("${g}")

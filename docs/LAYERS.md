@@ -405,8 +405,13 @@ from the repository's L2 image.
   to during a run. A submodule in the index is looked up by its path all the
   same, as git opens it (never through a link, which git does not enter
   there either), so neither a skipped path nor a directory the walk may not
-  read hides one. Files a config pulls in with `[include]` are read too, and
-  an index git can no longer read after the run fails it. A run that makes
+  read hides one. Files a config pulls in with `[include]` are read too (as
+  deep as git follows them, every `includeIf` whatever its condition), and
+  an index git can no longer read after the run fails it. Not covered: a
+  submodule's own submodule under a skipped path whose git directory sits in
+  the tree outside `.git/modules`, which only the outer submodule's index
+  names (git puts nested submodules' git directories in `.git/modules`,
+  read only in L2). A run that makes
   a repository in the tree with a `.git` (a clone, not a bare one) fails
   too: make it outside the tree.
   The same window applies as above: until the run ends, a `git status` the
