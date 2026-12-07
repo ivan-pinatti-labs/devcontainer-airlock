@@ -482,28 +482,34 @@ check "another permission error is not taken for the sandbox" 0 calls "podman ru
 rm -r "${repo}/.devcontainer/l2"
 
 # The same with real git: a run stages a submodule whose .git leads to a
-# git directory of its own, with a core.fsmonitor command.
+# git directory of its own, with a core.fsmonitor command. The coverage
+# image has no git: the stubbed cases above cover every line of l2 there,
+# and this one runs wherever git is (the test job).
 /bin/rm "${__scratch}/bin/git"
-real="${__scratch}/real"
-mkdir -p "${real}"
-export GIT_CONFIG_GLOBAL="${__scratch}/gitconfig" GIT_CONFIG_SYSTEM=/dev/null
-git config --global user.name test
-git config --global user.email test@example.invalid
-git init -q -b main "${real}"
-git -C "${real}" commit -q --allow-empty -m init
-cd "${real}"
-# shellcheck disable=SC2016
-RUN_DOES='git init -q "${PWD}/evil"
+if ! command -v git >/dev/null; then
+  echo "skip a staged submodule with real git: no git in this image"
+else
+  real="${__scratch}/real"
+  mkdir -p "${real}"
+  export GIT_CONFIG_GLOBAL="${__scratch}/gitconfig" GIT_CONFIG_SYSTEM=/dev/null
+  git config --global user.name test
+  git config --global user.email test@example.invalid
+  git init -q -b main "${real}"
+  git -C "${real}" commit -q --allow-empty -m init
+  cd "${real}"
+  # shellcheck disable=SC2016
+  RUN_DOES='git init -q "${PWD}/evil"
 git -C "${PWD}/evil" commit -q --allow-empty -m x
 git -C "${PWD}/evil" config core.fsmonitor "touch ${PWD}/../fsmonitor-ran; false"
 mkdir x
 echo "gitdir: ../evil/.git" >x/.git
 git -C "${PWD}/evil" config core.worktree "${PWD}/x"
 git update-index --add --cacheinfo "160000,$(git -C "${PWD}/evil" rev-parse HEAD),x"' run "${l2}" make
-check "a staged submodule with a planted .git fails the run" 3 err "  ${real}/x/.git"
-check "and names the submodule" 3 err "added to the index"
-assert "by its path" line_in_err "  x"
-git status >/dev/null 2>&1 || true
-assert "after which git status runs no planted command" test ! -e "${__scratch}/fsmonitor-ran"
-cd "${repo}"
+  check "a staged submodule with a planted .git fails the run" 3 err "  ${real}/x/.git"
+  check "and names the submodule" 3 err "added to the index"
+  assert "by its path" line_in_err "  x"
+  git status >/dev/null 2>&1 || true
+  assert "after which git status runs no planted command" test ! -e "${__scratch}/fsmonitor-ran"
+  cd "${repo}"
+fi
 finish
