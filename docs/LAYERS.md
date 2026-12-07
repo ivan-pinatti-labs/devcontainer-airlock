@@ -414,8 +414,9 @@ from the repository's L2 image.
   deep as git follows them, every `includeIf` whatever its condition, each
   once per directory it is opened from). Past 64 of them the walk stops and
   counts the `.git` as changed, so every run fails and moves that `.git`
-  aside, even one that changed nothing: bring the files its includes reach,
-  counted across the whole chain, to 64 or fewer. An index git can no
+  aside, even one that changed nothing: bring the config files read, the
+  config itself and those its includes reach across the whole chain (only
+  ones that exist count), to 64 or fewer. An index git can no
   longer read after the
   run fails it too. Not covered: a
   submodule's own submodule under a skipped path whose git directory sits in

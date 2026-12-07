@@ -389,7 +389,7 @@ file_sig() {
 # pulls in with [include] or [includeIf] (read only, never followed by git
 # here), whatever the condition. Each file is read once per directory it is
 # opened from (git resolves a relative include against that directory, not
-# against where a link leads), and past 64 such reads it stops and prints a
+# against where a link leads), and past 64 such files read it stops and prints a
 # mark that differs every time, so a config built to make this walk endless
 # fails the run instead.
 config_sig() {
@@ -404,10 +404,14 @@ config_sig() {
     p="${#p}:${p}$(realpath -m -- "${cfg%/*}")"
     [[ -z "${seen[${p}]+set}" ]] || continue
     seen["${p}"]=1
-    n=$((n + 1))
-    if [[ "${n}" -gt 64 ]]; then
-      printf ' includes past 64 files %s' "$(od -An -N8 -tx8 /dev/urandom | tr -d ' ')"
-      return 0
+    # Only a file that is there counts toward the limit (a missing
+    # config.worktree, say, does not), and only it pulls in more.
+    if [[ -f "${cfg}" ]]; then
+      n=$((n + 1))
+      if [[ "${n}" -gt 64 ]]; then
+        printf ' includes past 64 files %s' "$(od -An -N8 -tx8 /dev/urandom | tr -d ' ')"
+        return 0
+      fi
     fi
     file_sig "${cfg}"
     [[ -f "${cfg}" ]] || continue

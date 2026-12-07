@@ -610,6 +610,15 @@ echo "gitdir: ../.git/modules/sub" >"${repo}/sub/.git"
 printf '%s\n' config config config config config >"${repo}/.git/modules/sub/config.includes"
 RUN_STATUS=0 run "${l2}" true
 check "a config including itself is read once" 0 calls "podman run"
+# 64 files, the config and 63 it includes, are read whole; a missing
+# config.worktree does not count toward them.
+: >"${repo}/.git/modules/sub/config.includes"
+for i in $(seq 1 63); do
+  echo "[include]" >"${repo}/sub/many${i}"
+  echo "${repo}/sub/many${i}" >>"${repo}/.git/modules/sub/config.includes"
+done
+RUN_STATUS=0 run "${l2}" true
+check "a config and 63 included files pass" 0 calls "podman run"
 # Past 64 files the walk stops and fails the run, whatever changed.
 : >"${repo}/.git/modules/sub/config.includes"
 for i in $(seq 1 70); do
