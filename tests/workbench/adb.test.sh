@@ -53,7 +53,7 @@ refute "starts nothing" "podman run -d --name adb-broker"
 run "${wb}" restart-adb-broker
 check "with all three, it starts" 0 out "workbench: adb broker restarted"
 check "given only the tablet's USB node" 0 calls "--device /dev/bus/usb/003/007"
-check "with your groups, and no network" 0 calls "--name adb-broker --label workbench.adb=TAB123|*.debug --userns=keep-id:uid=1000,gid=1000 --group-add keep-groups --security-opt label=type:container_engine_t --security-opt label=level:s0:c555,c666 --network none"
+check "with your groups, its own SELinux type, and no network" 0 calls "--name adb-broker --label workbench.adb=TAB123|*.debug --userns=keep-id:uid=1000,gid=1000 --group-add keep-groups --security-opt label=type:adb_broker_t --security-opt label=level:s0:c555,c666 --network none"
 check "with the serial and the patterns" 0 calls "-e ADB_BROKER_SERIAL=TAB123 -e ADB_BROKER_PACKAGES=*.debug"
 check "a socket folder per level" 0 calls "-v ${adb_dir}/supervised:/run/adb-broker/supervised:Z"
 check "and its key on a volume of its own" 0 calls "-v adb-broker-keys:/var/lib/adb-broker:U"
@@ -82,6 +82,14 @@ rm -f "${PODMAN_STATE}/img/localhost_airlock-adb-broker_local"
 run "${wb}" helpers
 check "one that cannot start leaves the other helpers up" 0 out "workbench: helpers up"
 check "and says adb reaches no device" 0 err "workbench: the adb broker did not start, so adb in a workbench reaches no device"
+
+# podman refuses to start it: the SELinux type is unknown before the module.
+image localhost/airlock-adb-broker:local sha256:adb
+rule 'run -d --name adb-broker *' 'exit 125'
+run "${wb}" restart-adb-broker
+check "a broker podman cannot start names the policy to install" 1 err \
+  "workbench: the adb broker could not start; on an SELinux host, install its policy once: sudo semodule -i"
+unrule
 
 # Started, then stopped at once on a setting the broker refuses.
 image localhost/airlock-adb-broker:local sha256:adb

@@ -882,7 +882,8 @@ WORKBENCH_ADB_PACKAGES=*.debug
 
 in `~/.config/workbench/config` (a value runs to the end of its line, so no
 comment after it), with the device plugged in over USB and USB debugging on.
-`host/workbench build` (or `pull`) makes its image, and the next `up` or
+On an SELinux host, install the broker's policy once (docs/IMAGES.md, "The
+adb broker's device"). `host/workbench build` (or `pull`) makes its image, and the next `up` or
 `make claude` starts it. The first command asks the device to trust the
 broker's key, once; the key is kept in the `adb-broker-keys` volume. After
 plugging the device in again, `host/workbench restart-adb-broker`. Changing

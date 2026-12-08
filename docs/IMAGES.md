@@ -297,6 +297,24 @@ sudo semodule -i devcontainer_nested_devices.pp
 container domain, including the ordinary `container_t` every other container
 on the machine runs in, access to every device node.
 
+### The adb broker's device
+
+The adb broker (docs/LAYERS.md, "Android devices") opens an Android
+device's USB node, which `container_engine_t` may not (measured 2026-12-08:
+`denied { read }` on `usb_device_t`). Rather than give that to every
+workbench and engine, the broker runs in a type of its own, `adb_broker_t`:
+a container domain that may also use USB devices, whose socket the
+workbenches may connect to, and that nothing else runs in.
+[host/selinux/devcontainer_adb_broker.cil](../host/selinux/devcontainer_adb_broker.cil)
+defines it, installed once on a host that uses the broker:
+
+```shell
+sudo semodule -i host/selinux/devcontainer_adb_broker.cil
+```
+
+`sudo semodule -r devcontainer_adb_broker` removes it. Without it, podman
+cannot start the broker, and `host/workbench` says which module to install.
+
 ## The nested test runner
 
 `podman-nested` brings up a whole throwaway container stack, compose

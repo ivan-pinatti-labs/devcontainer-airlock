@@ -1555,16 +1555,21 @@ start_adb_broker() {
   # keep-id maps the container's user to yours, which the device node's
   # access list lets in; keep-groups keeps your groups too, for a host that
   # grants USB through one (plugdev). No network: adb reaches the device
-  # over USB.
+  # over USB. It runs in an SELinux type of its own, adb_broker_t
+  # (host/selinux/devcontainer_adb_broker.cil), the one allowed a USB device,
+  # at the category the workbenches share, so their connections reach it.
   podman volume exists adb-broker-keys || podman volume create adb-broker-keys >/dev/null
+  # shellcheck disable=SC2054 # the comma is inside the SELinux level
   podman run -d --name adb-broker --label "workbench.adb=${want}" \
-    --userns=keep-id:uid=1000,gid=1000 --group-add keep-groups "${LABEL_OPTS[@]}" --network none \
+    --userns=keep-id:uid=1000,gid=1000 --group-add keep-groups \
+    --security-opt label=type:adb_broker_t --security-opt label=level:s0:c555,c666 --network none \
     --cap-drop=all --security-opt no-new-privileges --read-only --tmpfs /tmp \
     --device "${node}" \
     -v adb-broker-keys:/var/lib/adb-broker:U \
     -e ADB_BROKER_SERIAL="${ADB_SERIAL}" -e ADB_BROKER_PACKAGES="${ADB_PACKAGES}" \
     "${mounts[@]}" \
-    "${ADB_IMAGE}" >/dev/null
+    "${ADB_IMAGE}" >/dev/null ||
+    die "the adb broker could not start; on an SELinux host, install its policy once: sudo semodule -i ${HERE}/host/selinux/devcontainer_adb_broker.cil"
   # Started is not serving: it stops at once on a setting it refuses.
   for _ in $(seq 1 50); do
     podman logs adb-broker 2>&1 | grep -q 'listening on' && return 0

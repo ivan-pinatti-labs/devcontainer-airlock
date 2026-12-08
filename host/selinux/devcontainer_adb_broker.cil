@@ -1,0 +1,24 @@
+; Host SELinux policy for the adb broker (docs/LAYERS.md, "Android devices").
+; cspell:words roletype typeattributeset getattr connectto
+;
+; The broker is the one container given an Android device's USB node. The
+; other airlock containers run in container_engine_t, which may not read or
+; write a USB device (measured 2026-12-08: "denied { read } ... tclass=chr_file"
+; on usb_device_t for the broker's adb). Rather than widen that type for every
+; workbench and engine, the broker runs in a type of its own: an ordinary
+; container domain, like container_t, that may also use USB devices, and whose
+; socket the workbenches (container_engine_t) may connect to. Nothing else
+; runs in it. The container_use_devices boolean is not the alternative: it
+; gives every container domain every device node.
+;
+; Install it once, as root: semodule -i host/selinux/devcontainer_adb_broker.cil
+; Remove it: semodule -r devcontainer_adb_broker
+
+(type adb_broker_t)
+(roletype system_r adb_broker_t)
+(typeattributeset domain (adb_broker_t))
+(typeattributeset container_domain (adb_broker_t))
+(typeattributeset mcs_constrained_type (adb_broker_t))
+
+(allow adb_broker_t usb_device_t (chr_file (getattr ioctl open read write)))
+(allow container_engine_t adb_broker_t (unix_stream_socket (connectto)))
