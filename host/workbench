@@ -1010,6 +1010,12 @@ AWK
     { has '(^|/)(pyproject\.toml|setup\.(py|cfg)|Pipfile|requirements[^/]*\.txt)$' || has '^\.pre-commit-config\.yaml$'; } && sets+=(python)
     { has '(^|/)package\.json$' || has '^\.pre-commit-config\.yaml$'; } && sets+=(node)
     has '(^|/)go\.mod$' && sets+=(golang)
+    # Flutter and Dart packages, Gradle builds (Maven Central and the plugin
+    # portal), and Android's SDK and Maven repository.
+    # cspell:words pubspec
+    has '(^|/)pubspec\.yaml$' && sets+=(flutter)
+    has '(^|/)(build|settings)\.gradle(\.kts)?$' && sets+=(gradle)
+    has '(^|/)AndroidManifest\.xml$' && sets+=(android)
     has '(^|/)(Dockerfile|Containerfile|[^/]*compose[^/]*\.ya?ml)$' && sets+=(docker-hub)
     # Terraform's registry and provider downloads for any Terraform, and for
     # an AWS repository the AWS APIs with ECR Public, where Atmos can vendor
@@ -1025,7 +1031,7 @@ AWK
       if [ "${#sets[@]}" -gt 0 ]; then printf '%s\n' "${sets[@]}"; fi
     } >"${f}"
     echo "workbench: wrote ${f} (${sets[*]:-no sets})"
-    has '(^|/)(Cargo\.toml|Gemfile|composer\.json|pom\.xml|build\.gradle)$' &&
+    has '(^|/)(Cargo\.toml|Gemfile|composer\.json|pom\.xml)$' &&
       echo "workbench: this repository uses a package registry no egress set covers yet; its installs will be refused until one exists (images/egress-proxy/sets/)"
   fi
 

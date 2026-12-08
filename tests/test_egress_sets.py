@@ -61,6 +61,19 @@ def domains(name):
         ("github-docs", "docs.github.com"),
         ("github-docs", "gh.io"),
         ("github-docs", "www.githubstatus.com"),
+        # What a Flutter Android build asks for first, each refused before
+        # these sets (measured 2026-12-08): packages, the Dart SDK and engine
+        # artifacts, the Android SDK and Google's Maven repository, the
+        # Gradle distribution, the plugin portal and Maven Central.
+        ("flutter", "pub.dev"),
+        ("flutter", "storage.googleapis.com"),
+        ("android", "dl.google.com"),
+        ("gradle", "services.gradle.org"),
+        ("gradle", "plugins.gradle.org"),
+        # The plugin portal answers a request for an artifact it hosts with
+        # a 303 to this host.
+        ("gradle", "plugins-artifacts.gradle.org"),
+        ("gradle", "repo.maven.apache.org"),
     ],
 )
 def test_the_set_holds_the_destination(name, domain):

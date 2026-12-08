@@ -5,7 +5,7 @@ see, and how to use them day to day.
 [ARCHITECTURE.md](ARCHITECTURE.md) has the same in one picture, with tables
 of who talks to whom and how anything reaches the internet.
 
-<!-- cspell:words tinyproxy userns initializeCommand codeload conmon -->
+<!-- cspell:words tinyproxy userns initializeCommand codeload conmon gradlew -->
 
 ## Why layers
 
@@ -306,8 +306,8 @@ That is a group workspace:
 
 `host/workbench init` sets up an existing repository (run it in the
 repository, or pass its path): `.devcontainer/egress-sets` from the files it
-finds (Python and Node for any repository with pre-commit hooks, plus Go or
-Docker Hub when it sees their files), `.devcontainer/l2/Dockerfile`
+finds (Python and Node for any repository with pre-commit hooks, plus Go,
+Docker Hub, Flutter, Gradle or Android when it sees their files), `.devcontainer/l2/Dockerfile`
 on the published L2 image pinned by digest, and the `include` that gives its
 Makefile the workbench targets (a new Makefile when there is none). Any
 `*.tf` file adds the `hashicorp` set (the Terraform registry and provider
@@ -1038,6 +1038,9 @@ What a proxy allows is built from **egress sets**, one per service, in
 | `gcr` | every request to `gcr.io`, Google Container Registry (the proxy allows the host, not particular paths or methods). Added to read a tag list and the upload time it gives each digest; image pulls fetch their layers from another host, which is not measured and not in the set | |
 | `hashicorp`, `opentofu` | the Terraform and OpenTofu registries and downloads | |
 | `alpine`, `fedora`, `trivy`, `sigstore` | Alpine and Fedora packages (and Alpine's GitLab, for aports issues), trivy's database, sigstore's trust root | |
+| `flutter` | pub.dev, and every Cloud Storage bucket (below), where the Flutter tool gets the Dart SDK, its engine artifacts and the engine's Maven repository | |
+| `android` | the Android SDK's downloads (its SDK manager) and Google's Maven repository | |
+| `gradle` | the Gradle distribution the wrapper downloads, the plugin portal and its artifact host, and Maven Central | |
 | `gitlab` | GitLab.com, to follow an upstream merge request or issue hosted there (its pages and API; the proxy allows the host, not methods) | |
 | `github-docs` | GitHub's docs (`docs.github.com`, and `gh.io`, the short links its error annotations use) and its status page (`www.githubstatus.com`), served from a CDN outside GitHub's ranges | |
 | `aws` | AWS service APIs, and ECR Public with its CloudFront download host | AWS's ranges from `ip-ranges.amazonaws.com`, enforced |
@@ -1063,6 +1066,27 @@ ranges (measured 2026-09-25: `pypi.org` placed in a set bound to GitHub's
 ranges was refused, `github.com` in the same set passed). Adding a service is
 adding a file; adding a provider is a function in
 `images/egress-proxy/bin/egress-refresh`.
+
+The `android` and `gradle` sets serve tools that run on the JVM: Gradle, its
+wrapper and the Android SDK manager. The JVM ignores `HTTPS_PROXY`, so with
+the variable alone their requests go straight out and fail before the proxy
+sees them. Give them the proxy as JVM properties, set inside L2 in the same
+command as the build, from the `HTTPS_PROXY` `l2 --net` passes in (the
+egress proxy, which under Claude Code it puts in place of the workbench's
+local relay). `l2` does not pass `JAVA_TOOL_OPTIONS` on by itself, so
+setting it in the workbench shell has no effect (measured 2026-12-08,
+building a Flutter Android app in a container the engine started, given
+`HTTPS_PROXY` from the L2 run):
+
+```bash
+l2 --net -- sh -c '
+  p="${HTTPS_PROXY#http://}"
+  export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+${JAVA_TOOL_OPTIONS} }-Dhttps.proxyHost=${p%:*} -Dhttps.proxyPort=${p##*:} -Dhttp.proxyHost=${p%:*} -Dhttp.proxyPort=${p##*:}"
+  ./gradlew assembleDebug'
+```
+
+The Flutter tool and pub, which are not on the JVM, read `HTTPS_PROXY`
+themselves.
 
 ### Keeping the lists current
 
@@ -1122,7 +1146,9 @@ instance). It stops what is not on the list; it does not make the list safe.
 
 The broadest host in any set is in `golang`: Go's module proxy hands its
 downloads off to `storage.googleapis.com`, so that set opens every Cloud
-Storage bucket there, not only the proxy's. Fetching modules from their own
+Storage bucket there, not only the proxy's. `flutter` opens the same host,
+for the Dart SDK and the engine artifacts the Flutter tool downloads from
+its own bucket. Fetching Go modules from their own
 repositories instead was tried and fails verification for some of them
 (measured 2026-09-25: gitleaks v8.30.1 against the checksum database), so
 there is no narrower way in.

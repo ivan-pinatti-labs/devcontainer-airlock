@@ -3,7 +3,7 @@
 # host/workbench init: a repository set up for the workbench, its egress
 # sets guessed from its files, an L2 image on the published one, and the
 # make targets; and run again, everything kept.
-# cspell:words produção
+# cspell:words produção pubspec
 # shellcheck source=tests/workbench/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -74,6 +74,24 @@ assert "saying what that carries" grep -qx "# carries pre-commit, Python, Node, 
 check "a Makefile gains the include" 0 out "workbench: added the workbench targets to ${other}/Makefile"
 assert "after what it had" test "$(head -n 1 "${other}/Makefile")" = "all:"
 assert "no registry warning" test -z "$(grep "no egress set covers" "${__scratch}/out")"
+
+app="${WORKBENCH_ROOT}/app"
+clone "${app}"
+mkdir -p "${app}/android/app/src/main"
+touch "${app}/pubspec.yaml" "${app}/android/settings.gradle.kts" "${app}/android/app/build.gradle.kts" \
+  "${app}/android/app/src/main/AndroidManifest.xml"
+track "${app}" pubspec.yaml android/settings.gradle.kts android/app/build.gradle.kts android/app/src/main/AndroidManifest.xml
+run "${wb}" init "${app}"
+check "a Flutter Android app gets Flutter, Gradle and Android" 0 out "workbench: wrote ${app}/.devcontainer/egress-sets (flutter gradle android)"
+assert "and no registry warning" test -z "$(grep "no egress set covers" "${__scratch}/out")"
+
+jvm="${WORKBENCH_ROOT}/jvm"
+clone "${jvm}"
+touch "${jvm}/settings.gradle" "${jvm}/build.gradle"
+track "${jvm}" settings.gradle build.gradle
+run "${wb}" init "${jvm}"
+check "a Groovy Gradle build gets Gradle alone" 0 out "workbench: wrote ${jvm}/.devcontainer/egress-sets (gradle)"
+assert "and is no longer told no set covers it" test -z "$(grep "no egress set covers" "${__scratch}/out")"
 
 atmos="${WORKBENCH_ROOT}/atmos"
 clone "${atmos}"
