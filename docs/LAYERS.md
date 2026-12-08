@@ -5,7 +5,7 @@ see, and how to use them day to day.
 [ARCHITECTURE.md](ARCHITECTURE.md) has the same in one picture, with tables
 of who talks to whom and how anything reaches the internet.
 
-<!-- cspell:words tinyproxy userns initializeCommand codeload conmon -->
+<!-- cspell:words tinyproxy userns initializeCommand codeload conmon gradlew -->
 
 ## Why layers
 
@@ -1070,13 +1070,18 @@ adding a file; adding a provider is a function in
 The `android` and `gradle` sets serve tools that run on the JVM: Gradle, its
 wrapper and the Android SDK manager. The JVM ignores `HTTPS_PROXY`, so with
 the variable alone their requests go straight out and fail before the proxy
-sees them. Give them the proxy as JVM properties, taken from the variable
-`l2 --net` sets (measured 2026-12-08, building a Flutter Android app in a
-container the engine started):
+sees them. Give them the proxy as JVM properties, set inside L2 in the same
+command as the build. `HTTPS_PROXY` there is the egress proxy `l2 --net`
+passes in; in the workbench shell it is not (under Claude Code it is a local
+relay), and nothing exported there reaches L2 anyway (measured 2026-12-08,
+building a Flutter Android app in a container the engine started, given
+`HTTPS_PROXY` from the L2 run):
 
 ```bash
-p="${HTTPS_PROXY#http://}"
-export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+${JAVA_TOOL_OPTIONS} }-Dhttps.proxyHost=${p%:*} -Dhttps.proxyPort=${p##*:} -Dhttp.proxyHost=${p%:*} -Dhttp.proxyPort=${p##*:}"
+l2 --net -- sh -c '
+  p="${HTTPS_PROXY#http://}"
+  export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+${JAVA_TOOL_OPTIONS} }-Dhttps.proxyHost=${p%:*} -Dhttps.proxyPort=${p##*:} -Dhttp.proxyHost=${p%:*} -Dhttp.proxyPort=${p##*:}"
+  ./gradlew assembleDebug'
 ```
 
 The Flutter tool and pub, which are not on the JVM, read `HTTPS_PROXY`

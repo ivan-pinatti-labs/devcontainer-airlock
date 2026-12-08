@@ -85,6 +85,14 @@ run "${wb}" init "${app}"
 check "a Flutter Android app gets Flutter, Gradle and Android" 0 out "workbench: wrote ${app}/.devcontainer/egress-sets (flutter gradle android)"
 assert "and no registry warning" test -z "$(grep "no egress set covers" "${__scratch}/out")"
 
+jvm="${WORKBENCH_ROOT}/jvm"
+clone "${jvm}"
+touch "${jvm}/settings.gradle" "${jvm}/build.gradle"
+track "${jvm}" settings.gradle build.gradle
+run "${wb}" init "${jvm}"
+check "a Groovy Gradle build gets Gradle alone" 0 out "workbench: wrote ${jvm}/.devcontainer/egress-sets (gradle)"
+assert "and is no longer told no set covers it" test -z "$(grep "no egress set covers" "${__scratch}/out")"
+
 atmos="${WORKBENCH_ROOT}/atmos"
 clone "${atmos}"
 touch "${atmos}/atmos.yaml"
