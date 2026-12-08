@@ -1,0 +1,2 @@
+description = "Android builds from the network: dl.google.com, which serves the SDK's command line tools, platforms, build tools and NDK (its SDK manager) and Google's Maven repository, and maven.google.com, the name Gradle's google() repository asks for. Both were refused for a Flutter Android build before this set (measured 2026-12-08)."
+domains = ["dl.google.com", "maven.google.com"]

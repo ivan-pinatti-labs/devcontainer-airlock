@@ -1038,6 +1038,9 @@ What a proxy allows is built from **egress sets**, one per service, in
 | `gcr` | every request to `gcr.io`, Google Container Registry (the proxy allows the host, not particular paths or methods). Added to read a tag list and the upload time it gives each digest; image pulls fetch their layers from another host, which is not measured and not in the set | |
 | `hashicorp`, `opentofu` | the Terraform and OpenTofu registries and downloads | |
 | `alpine`, `fedora`, `trivy`, `sigstore` | Alpine and Fedora packages (and Alpine's GitLab, for aports issues), trivy's database, sigstore's trust root | |
+| `flutter` | pub.dev, and every Cloud Storage bucket (below), where the Flutter tool gets the Dart SDK, its engine artifacts and the engine's Maven repository | |
+| `android` | the Android SDK's downloads (its SDK manager) and Google's Maven repository | |
+| `gradle` | the Gradle distribution the wrapper downloads, the plugin portal and Maven Central | |
 | `gitlab` | GitLab.com, to follow an upstream merge request or issue hosted there (its pages and API; the proxy allows the host, not methods) | |
 | `github-docs` | GitHub's docs (`docs.github.com`, and `gh.io`, the short links its error annotations use) and its status page (`www.githubstatus.com`), served from a CDN outside GitHub's ranges | |
 | `aws` | AWS service APIs, and ECR Public with its CloudFront download host | AWS's ranges from `ip-ranges.amazonaws.com`, enforced |
@@ -1122,7 +1125,9 @@ instance). It stops what is not on the list; it does not make the list safe.
 
 The broadest host in any set is in `golang`: Go's module proxy hands its
 downloads off to `storage.googleapis.com`, so that set opens every Cloud
-Storage bucket there, not only the proxy's. Fetching modules from their own
+Storage bucket there, not only the proxy's. `flutter` opens the same host,
+for the Dart SDK and the engine artifacts the Flutter tool downloads from
+its own bucket. Fetching Go modules from their own
 repositories instead was tried and fails verification for some of them
 (measured 2026-09-25: gitleaks v8.30.1 against the checksum database), so
 there is no narrower way in.

@@ -61,6 +61,16 @@ def domains(name):
         ("github-docs", "docs.github.com"),
         ("github-docs", "gh.io"),
         ("github-docs", "www.githubstatus.com"),
+        # What a Flutter Android build asks for first, each refused before
+        # these sets (measured 2026-12-08): packages, the Dart SDK and engine
+        # artifacts, the Android SDK and Google's Maven repository, the
+        # Gradle distribution and Maven Central.
+        ("flutter", "pub.dev"),
+        ("flutter", "storage.googleapis.com"),
+        ("android", "dl.google.com"),
+        ("android", "maven.google.com"),
+        ("gradle", "services.gradle.org"),
+        ("gradle", "repo.maven.apache.org"),
     ],
 )
 def test_the_set_holds_the_destination(name, domain):

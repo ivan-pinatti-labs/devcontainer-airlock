@@ -1,0 +1,2 @@
+description = "Gradle builds from the network: services.gradle.org for the distribution the wrapper downloads, plugins.gradle.org for the plugin portal, and repo.maven.apache.org for Maven Central. services.gradle.org and repo.maven.apache.org were refused for a Flutter Android build before this set (measured 2026-12-08)."
+domains = ["services.gradle.org", "plugins.gradle.org", "repo.maven.apache.org"]
