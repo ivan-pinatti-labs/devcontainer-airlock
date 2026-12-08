@@ -69,6 +69,7 @@ def domains(name):
         ("flutter", "storage.googleapis.com"),
         ("android", "dl.google.com"),
         ("gradle", "services.gradle.org"),
+        ("gradle", "plugins.gradle.org"),
         # The plugin portal answers a request for an artifact it hosts with
         # a 303 to this host.
         ("gradle", "plugins-artifacts.gradle.org"),

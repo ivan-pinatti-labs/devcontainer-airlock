@@ -306,8 +306,8 @@ That is a group workspace:
 
 `host/workbench init` sets up an existing repository (run it in the
 repository, or pass its path): `.devcontainer/egress-sets` from the files it
-finds (Python and Node for any repository with pre-commit hooks, plus Go or
-Docker Hub when it sees their files), `.devcontainer/l2/Dockerfile`
+finds (Python and Node for any repository with pre-commit hooks, plus Go,
+Docker Hub, Flutter, Gradle or Android when it sees their files), `.devcontainer/l2/Dockerfile`
 on the published L2 image pinned by digest, and the `include` that gives its
 Makefile the workbench targets (a new Makefile when there is none). Any
 `*.tf` file adds the `hashicorp` set (the Terraform registry and provider
@@ -1076,7 +1076,7 @@ container the engine started):
 
 ```bash
 p="${HTTPS_PROXY#http://}"
-export JAVA_TOOL_OPTIONS="-Dhttps.proxyHost=${p%:*} -Dhttps.proxyPort=${p##*:} -Dhttp.proxyHost=${p%:*} -Dhttp.proxyPort=${p##*:}"
+export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+${JAVA_TOOL_OPTIONS} }-Dhttps.proxyHost=${p%:*} -Dhttps.proxyPort=${p##*:} -Dhttp.proxyHost=${p%:*} -Dhttp.proxyPort=${p##*:}"
 ```
 
 The Flutter tool and pub, which are not on the JVM, read `HTTPS_PROXY`
