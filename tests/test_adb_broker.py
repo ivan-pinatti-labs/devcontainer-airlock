@@ -388,18 +388,32 @@ def test_a_failed_uninstall_keeps_the_package_in_reach(make):
 ALL_PACKAGES = f"package:com.owner.mail uid:10100\npackage:{PKG} uid:10234\n"
 
 
-def test_logcat_reads_the_packages_uid(make):
+def test_logcat_reads_the_packages_uid_from_the_whole_buffer(make):
     d = make({"list packages -U": Done(0, ALL_PACKAGES), "logcat": Done(0, "line\n")})
     assert run(d, ["logcat", PKG, "50"]) == {"rc": 0, "out": "line\n", "err": ""}
-    assert d.run.ran("logcat -d -t 50 --uid=10234")
+    assert d.run.ran("logcat -d --uid=10234")
+    assert not d.run.ran(" -t ")
 
 
-def test_logcat_lines_are_capped_and_default(make):
-    d = make({"list packages -U": Done(0, ALL_PACKAGES)})
-    run(d, ["logcat", PKG, "9999"])
-    run(d, ["logcat", PKG])
-    assert d.run.ran(f"-t {broker.MAX_LINES} ")
-    assert d.run.ran("-t 200 ")
+def test_logcat_keeps_the_last_lines_capped_and_by_default(make):
+    log = "".join(f"line {i}\n" for i in range(broker.MAX_LINES + 300))
+    d = make({"list packages -U": Done(0, ALL_PACKAGES), "logcat": Done(0, log)})
+    assert (
+        run(d, ["logcat", PKG, "2"])["out"]
+        == f"line {broker.MAX_LINES + 298}\nline {broker.MAX_LINES + 299}\n"
+    )
+    assert run(d, ["logcat", PKG, "9999"])["out"].count("\n") == broker.MAX_LINES
+    assert run(d, ["logcat", PKG])["out"].count("\n") == 200
+
+
+def test_a_failed_logcat_returns_no_lines(make):
+    d = make(
+        {
+            "list packages -U": Done(0, ALL_PACKAGES),
+            "logcat": Done(1, "partial\n", "error\n"),
+        }
+    )
+    assert run(d, ["logcat", PKG]) == {"rc": 1, "out": "", "err": "error\n"}
 
 
 @pytest.mark.parametrize("rest", [["x"], ["1", "2"]])

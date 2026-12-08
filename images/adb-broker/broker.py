@@ -401,7 +401,13 @@ def act(device, policy, argv, apk=None):
         if uid is None:
             return refuse(f"{package} has no uid of its own, so its log would hold another package's too")
         lines = min(int(rest[0]) if rest else 200, MAX_LINES)
-        return reply(*device.adb("logcat", "-d", "-t", str(lines), f"--uid={uid}"))
+        # The whole buffer, filtered by uid, and its last lines kept here:
+        # logcat's own -t counts lines before the uid filter, so on a busy
+        # device the package's lines fall outside it (measured 2026-12-08: an
+        # empty answer while the app was logging).
+        rc, out, err = device.adb("logcat", "-d", f"--uid={uid}")
+        kept = out.splitlines(keepends=True)[-lines:] if rc == 0 else []
+        return reply(rc, "".join(kept), err)
     if command == "input":
         rc, out, err = device.guarded(package, args)
         if rc == 3 and NOT_IN_FRONT in out:
