@@ -38,8 +38,8 @@ in the code at every level:
   this broker installed it, so nothing of the device owner's is replaced.
 - Every other command names a package this broker installed, and only while
   that install is still the one on the device: the broker keeps each
-  package's last update time from its install (in STATE, so a restart keeps
-  them), and a package updated or replaced since by anything else is
+  package's last update time from its install (in STATE_DIR, a file per
+  device serial, so a restart keeps them and another device starts empty), and a package updated or replaced since by anything else is
   dropped, as the device owner's.
 - What sees or touches the screen runs on the device behind a check, in the
   same shell, that the package's activity is the one in front, and what reads
@@ -74,7 +74,7 @@ import xml.etree.ElementTree as ET
 
 ETC = os.environ.get("ADB_BROKER_ETC", "/etc/adb-broker")
 SOCK_DIR = os.environ.get("ADB_BROKER_DIR", "/run/adb-broker")
-STATE = os.path.join(os.environ.get("HOME", "/var/lib/adb-broker"), "installed.json")
+STATE_DIR = os.environ.get("HOME", "/var/lib/adb-broker")
 LEVELS = ("hardened", "supervised", "unattended")
 COMMANDS = frozenset(
     {"devices", "install", "start", "logcat", "screencap", "ui", "input", "stop", "uninstall", "clear"}
@@ -141,14 +141,14 @@ class Device:
     there, each with its install's last update time. `run` is
     subprocess.run, replaced in tests."""
 
-    def __init__(self, serial, allowed, run=subprocess.run, state=STATE):
+    def __init__(self, serial, allowed, run=subprocess.run, state=None):
         self.serial = serial
         self.allowed = allowed
         self.run = run
-        self.state = state
+        self.state = state or os.path.join(STATE_DIR, f"installed-{serial}.json")
         self.lock = threading.Lock()
         try:
-            with open(state) as f:
+            with open(self.state) as f:
                 loaded = json.load(f)
         except (OSError, ValueError):
             loaded = {}
@@ -292,14 +292,10 @@ def install(device, apk):
     # A streamed install splices the APK from the broker's tmpfs, which the
     # kernel refuses (measured 2026-12-08: "splice failed: EINVAL"); a push
     # then install does not.
-    try:
-        rc, out, err = device.adb("install", "-r", "--no-streaming", "--user", "0", apk)
-    except subprocess.TimeoutExpired:
-        # The device may have taken it all the same: kept as this broker's,
-        # adopted or forgotten at the next look.
-        device.installed[package] = PENDING
-        device.save()
-        raise
+    # -r only over its own install: a first one fails rather than replace a
+    # copy the owner put there while the APK was on its way.
+    replace = ["-r"] if package in device.installed else []
+    rc, out, err = device.adb("install", *replace, "--no-streaming", "--user", "0", apk)
     if rc == 0:
         try:
             device.installed[package] = device.stamp(package) or PENDING
@@ -390,7 +386,7 @@ def act(device, policy, argv, apk=None):
     simple = command in ("start", "stop", "uninstall", "clear", "screencap", "ui")
     if simple and rest:
         return refuse(f"{command} takes a package only")
-    if command == "logcat" and (len(rest) > 1 or (rest and not re.fullmatch(r"\d{1,4}", rest[0]))):
+    if command == "logcat" and (len(rest) > 1 or (rest and not re.fullmatch(r"[1-9]\d{0,3}", rest[0]))):
         return refuse("logcat takes a package and an optional number of lines")
     args = input_args(rest) if command == "input" else None
     if command == "input" and args is None:

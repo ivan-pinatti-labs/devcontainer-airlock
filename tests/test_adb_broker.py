@@ -67,7 +67,7 @@ class Runner:
                     f"Packages:\n  Package [{name}]\n    lastUpdateTime={self.packages[name]}\n",
                 )
             return Done(0, "Activity Resolver Table:\n")
-        if " install -r " in line and self.installing:
+        if "--no-streaming" in line and self.installing:
             self.packages[self.installing] = STAMP
         return Done(0, "" if text else b"", "" if text else b"")
 
@@ -153,6 +153,16 @@ def test_patterns_are_comma_separated():
 
 
 # What the broker remembers ---------------------------------------------------
+
+
+def test_each_device_has_a_state_file_of_its_own(tmp_path, monkeypatch):
+    monkeypatch.setattr(broker, "STATE_DIR", str(tmp_path))
+    d = broker.Device("TAB123", ["*.debug"], Runner())
+    d.installed[PKG] = STAMP
+    d.save()
+    assert os.listdir(tmp_path) == ["installed-TAB123.json"]
+    assert broker.Device("OTHER9", ["*.debug"], Runner()).installed == {}
+    assert broker.Device("TAB123", ["*.debug"], Runner()).installed == {PKG: STAMP}
 
 
 def test_installs_are_kept_across_a_restart(state):
@@ -289,7 +299,7 @@ def test_install_records_a_package_that_matches(make, state):
         installed=(),
     )
     assert run(d, ["install"], apk="u.apk")["rc"] == 0
-    assert d.run.ran("adb -s TAB123 install -r --no-streaming --user 0 u.apk")
+    assert d.run.ran("adb -s TAB123 install --no-streaming --user 0 u.apk")
     assert d.installed == {"dev.new.debug": STAMP}
     assert saved(state) == {"dev.new.debug": STAMP}
 
@@ -319,12 +329,13 @@ def test_install_on_a_device_that_does_not_answer(make):
         installed=(),
     )
     assert run(d, ["install"], apk="u.apk")["rc"] == 1
-    assert not d.run.ran(" install -r ")
+    assert not d.run.ran("--no-streaming")
 
 
 def test_install_replaces_its_own_package(make):
     d = make({"aapt dump": Done(0, f"package: name='{PKG}'\n")})
     assert run(d, ["install"], apk="u.apk")["rc"] == 0
+    assert d.run.ran(" install -r --no-streaming ")
 
 
 def test_install_will_not_replace_its_own_package_changed_since(make):
@@ -333,27 +344,27 @@ def test_install_will_not_replace_its_own_package_changed_since(make):
         packages={PKG: "2026-12-09 08:00:00"},
     )
     assert run(d, ["install"], apk="u.apk")["rc"] == 126
-    assert not d.run.ran(" install -r ")
+    assert not d.run.ran("--no-streaming")
 
 
 def test_install_again_after_the_package_was_removed(make, state):
     d = make({"aapt dump": Done(0, f"package: name='{PKG}'\n")}, packages={})
     assert run(d, ["install"], apk="u.apk")["rc"] == 0
-    assert d.run.ran(" install -r ")
+    assert d.run.ran(" install --no-streaming ")
     assert saved(state) == {PKG: STAMP}
 
 
-def test_an_install_that_times_out_is_kept_pending(make, state):
+def test_an_install_that_times_out_records_nothing(make):
     d = make(
         {
             "aapt dump": Done(0, "package: name='dev.new.debug'\n"),
-            " install -r ": subprocess.TimeoutExpired("adb", 300),
+            "--no-streaming": subprocess.TimeoutExpired("adb", 300),
         },
         installed=(),
     )
     with pytest.raises(subprocess.TimeoutExpired):
         run(d, ["install"], apk="u.apk")
-    assert saved(state) == {"dev.new.debug": broker.PENDING}
+    assert d.installed == {}
 
 
 def test_install_refuses_what_aapt_cannot_read(make):
@@ -365,7 +376,7 @@ def test_a_failed_install_records_nothing(make):
     d = make(
         {
             "aapt dump": Done(0, "package: name='dev.new.debug'\n"),
-            "install -r": Done(1, "", "INSTALL_FAILED\n"),
+            "--no-streaming": Done(1, "", "INSTALL_FAILED\n"),
         },
         installed=(),
     )
@@ -434,6 +445,13 @@ def test_a_failed_logcat_returns_no_lines(make):
 @pytest.mark.parametrize("rest", [["x"], ["1", "2"]])
 def test_logcat_takes_a_number_only(make, rest):
     assert run(make(), ["logcat", PKG, *rest])["rc"] == 126
+
+
+@pytest.mark.parametrize("lines", ["0", "00", "12345", "x"])
+def test_logcat_takes_one_line_or_more(make, lines):
+    result = run(make(), ["logcat", PKG, lines])
+    assert result["rc"] == 126
+    assert "optional number of lines" in result["err"]
 
 
 def test_logcat_refuses_a_shared_uid(make):
@@ -602,7 +620,7 @@ def test_an_install_whose_time_could_not_be_read_is_adopted_later(make, state):
         line = " ".join(cmd)
         if (
             "dumpsys package" in line
-            and real.ran(" install -r ")
+            and real.ran("--no-streaming")
             and not real.ran("monkey")
         ):
             real.calls.append(line)
@@ -953,7 +971,7 @@ def test_main_needs_a_serial_patterns_and_a_folder(
     tmp_path, monkeypatch, capsys, env, message
 ):
     monkeypatch.setattr(broker, "SOCK_DIR", str(tmp_path))
-    monkeypatch.setattr(broker, "STATE", str(tmp_path / "installed.json"))
+    monkeypatch.setattr(broker, "STATE_DIR", str(tmp_path))
     monkeypatch.setattr(broker, "read_lists", lambda: POLICIES)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
@@ -977,11 +995,13 @@ def test_main_serves_on_each_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(broker, "accept", fake_accept)
     threading.Thread(target=broker.main, daemon=True).start()
     path = tmp_path / "hardened" / "adb.sock"
-    for _ in range(500):
-        if path.exists():
-            break
-        threading.Event().wait(0.01)
     c = socket.socket(socket.AF_UNIX)
-    c.connect(str(path))
+    for _ in range(500):
+        try:
+            c.connect(str(path))
+            break
+        except OSError:
+            # Not bound, or bound and not listening yet.
+            threading.Event().wait(0.01)
     c.close()
     assert served.wait(5)

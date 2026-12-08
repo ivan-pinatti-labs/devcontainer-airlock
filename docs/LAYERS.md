@@ -920,7 +920,8 @@ broker. What the broker holds in its code, whatever a list says:
   device owner's is replaced. Every other command names a package the broker
   installed, and only while that install is still the one on the device:
   the broker keeps each package's last update time from its own install (in
-  the `adb-broker-keys` volume, so a restart keeps them), and one updated or
+  the `adb-broker-keys` volume, a file per device serial, so a restart keeps
+  them and another device starts with none), and one updated or
   installed since by anything else is dropped as the device owner's. The log
   is that package's uid alone, and `ui` lists only that package's views (the
   status bar and notifications are left out).
@@ -928,8 +929,16 @@ broker. What the broker holds in its code, whatever a list says:
   `input` run on the device behind a check, in the same device shell, that
   the package's activity is the one in front. Keys are a few that act
   inside an app (back, enter, tab, delete, the arrows and the like); home,
-  app switch, power and volume are refused. A notification shown over the
-  app is part of the screen, and so of a screenshot.
+  app switch, power and volume are refused. What the check cannot see:
+  a notification shown over the app, and another app beside it in split
+  screen, are part of the screen and so of a screenshot; something that
+  comes to the front between the check and the command is caught only by
+  the check after it, for what reads the screen; and a swipe from the
+  edge of the screen can be a system gesture (home, recents, the
+  notification shade) with gesture navigation on. After such a gesture the
+  app is no longer in front, so every command that needs it is refused
+  until it is again. The supervised level, where input starts, assumes
+  someone is there.
 - **Nothing open ended.** No free form `shell`, no `push` or `pull`, no
   `forward`, `reverse` or `tcpip`, no `root`, `remount`, `reboot` or
   `backup`.

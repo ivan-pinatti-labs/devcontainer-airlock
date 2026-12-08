@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import socket
 import threading
 
@@ -118,6 +119,21 @@ def test_client_usage_errors(argv, capsys):
 def test_client_cannot_read_the_apk(tmp_path, capsys):
     assert client.main(["install", str(tmp_path / "none.apk")]) == 1
     assert "cannot read" in capsys.readouterr().err
+
+
+def test_client_refuses_what_is_not_a_file(tmp_path, capsys):
+    fifo = tmp_path / "app.apk"
+    os.mkfifo(fifo)
+    assert client.main(["install", str(fifo)]) == 2
+    assert "is not a file" in capsys.readouterr().err
+
+
+def test_client_refuses_an_apk_over_the_limit(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(client, "MAX_APK", 4)
+    apk = tmp_path / "app.apk"
+    apk.write_bytes(b"PK\x03\x04data")
+    assert client.main(["install", str(apk)]) == 2
+    assert "over the broker's" in capsys.readouterr().err
 
 
 def test_client_without_a_broker(sock, capsys):

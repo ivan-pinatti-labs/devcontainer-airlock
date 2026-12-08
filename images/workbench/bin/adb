@@ -38,10 +38,13 @@ import errno
 import json
 import os
 import socket
+import stat
 import sys
 
 # The broker gives adb 300 s; an install of a large APK takes most of it.
 TIMEOUT = 330
+# The broker's own limit, checked here first so nothing is sent for nothing.
+MAX_APK = 1 << 30
 USAGE = __doc__.split("\n\n")[3]
 
 
@@ -49,17 +52,25 @@ def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         sys.stdout.write(USAGE + "\n")
         return 0 if argv else 2
-    out_path, payload = None, b""
+    out_path, apk, length = None, None, 0
     if argv[0] == "install":
         if len(argv) != 2:
             sys.stderr.write("adb: install takes one APK\n")
             return 2
         try:
-            with open(argv[1], "rb") as f:
-                payload = f.read()
+            st = os.stat(argv[1])
+            if not stat.S_ISREG(st.st_mode):
+                sys.stderr.write(f"adb: {argv[1]} is not a file\n")
+                return 2
+            if st.st_size > MAX_APK:
+                sys.stderr.write(f"adb: {argv[1]} is over the broker's {MAX_APK >> 20} MiB\n")
+                return 2
+            # Left open until the process ends, after its one request.
+            apk = open(argv[1], "rb")
         except OSError as e:
             sys.stderr.write(f"adb: cannot read {argv[1]} ({e.strerror})\n")
             return 1
+        length = st.st_size
         argv = ["install"]
     elif argv[0] == "screencap":
         if len(argv) != 3 or not argv[2].endswith(".png"):
@@ -89,15 +100,16 @@ def main(argv):
             "(docs/LAYERS.md, \"Android devices\")\n")
         return 127
     try:
-        s.sendall((json.dumps({"argv": argv, "length": len(payload)}) + "\n").encode())
+        s.sendall((json.dumps({"argv": argv, "length": length}) + "\n").encode())
         f = s.makefile("rb")
         first = b""
-        if payload:
+        if apk:
             # The APK goes only once the broker has taken the request and
             # says so; any other first line is its answer (busy, refused).
+            # It is streamed from the file, never held whole in memory.
             first = f.readline()
             if first == b"continue\n":
-                s.sendall(payload)
+                s.sendfile(apk, 0, length)
                 first = b""
         s.shutdown(socket.SHUT_WR)
         raw = first + f.read()
