@@ -7,6 +7,8 @@
     "abspath",
     "badging",
     "busnum",
+    "plugdev",
+    "socketpair",
     "devnum",
     "dumpsys",
     "hierchary",

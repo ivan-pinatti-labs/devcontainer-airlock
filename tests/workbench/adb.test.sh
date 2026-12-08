@@ -33,7 +33,7 @@ done
 assert "readable by you alone" test "$(stat -c %a "${adb_dir}")" = 700
 
 run "${wb}" restart-adb-broker
-check "a restart without a serial says there is none" 1 err "workbench: WORKBENCH_ADB_SERIAL is not set, so there is no adb broker"
+check "a restart without a serial says none runs" 0 out "workbench: WORKBENCH_ADB_SERIAL is not set, so no adb broker runs"
 
 export WORKBENCH_ADB_SERIAL=TAB123
 run "${wb}" restart-adb-broker
@@ -51,7 +51,7 @@ refute "starts nothing" "podman run -d --name adb-broker"
 run "${wb}" restart-adb-broker
 check "with all three, it starts" 0 out "workbench: adb broker restarted"
 check "given only the tablet's USB node" 0 calls "--device /dev/bus/usb/003/007"
-check "and no network" 0 calls "--name adb-broker --userns=keep-id:uid=1000,gid=1000 --security-opt label=type:container_engine_t --security-opt label=level:s0:c555,c666 --network none"
+check "with your groups, and no network" 0 calls "--name adb-broker --label workbench.adb=TAB123|*.debug --userns=keep-id:uid=1000,gid=1000 --group-add keep-groups --security-opt label=type:container_engine_t --security-opt label=level:s0:c555,c666 --network none"
 check "with the serial and the patterns" 0 calls "-e ADB_BROKER_SERIAL=TAB123 -e ADB_BROKER_PACKAGES=*.debug"
 check "a socket folder per level" 0 calls "-v ${adb_dir}/supervised:/run/adb-broker/supervised:Z"
 check "and its key on a volume of its own" 0 calls "-v adb-broker-keys:/var/lib/adb-broker:U"
@@ -61,8 +61,21 @@ run "${wb}" helpers
 check "helpers with it running" 0 out "workbench: helpers up"
 refute "leave it running" "podman run -d --name adb-broker"
 
+WORKBENCH_ADB_PACKAGES='dev.example.*' run "${wb}" helpers
+check "other package patterns replace it" 0 err "workbench: the adb broker runs with other settings than WORKBENCH_ADB_SERIAL and WORKBENCH_ADB_PACKAGES now, so it is replaced"
+check "on the new ones" 0 calls "-e ADB_BROKER_PACKAGES=dev.example.*"
+
+WORKBENCH_ADB_SERIAL='' run "${wb}" helpers
+check "unsetting the serial stops it" 0 err "workbench: WORKBENCH_ADB_SERIAL is unset, so the adb broker is stopped"
+check "removing it" 0 calls "podman rm -f -t 5 adb-broker"
+run "${wb}" restart-adb-broker
+check "and a restart brings it back" 0 out "workbench: adb broker restarted"
+
+WORKBENCH_ADB_SERIAL='' run "${wb}" restart-adb-broker
+check "a restart with the serial unset stops it too" 0 err "workbench: WORKBENCH_ADB_SERIAL is unset, so the adb broker is stopped"
+run "${wb}" restart-adb-broker
+
 gone adb-broker
-image localhost/airlock-adb-broker:local ""
 rm -f "${PODMAN_STATE}/img/localhost_airlock-adb-broker_local"
 run "${wb}" helpers
 check "one that cannot start leaves the other helpers up" 0 out "workbench: helpers up"

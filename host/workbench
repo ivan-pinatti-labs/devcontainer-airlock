@@ -105,7 +105,7 @@
     host/workbench restart-adb-broker
                                     restart the adb broker alone (after
                                     rebuilding it, or plugging the device in
-                                    again); it forgets what it installed
+                                    again); an adb command running fails
     host/workbench install-units    install a systemd user unit that starts
                                     the helpers at login (changes your
                                     ~/.config/systemd/user; run it yourself)
@@ -1524,15 +1524,27 @@ adb_node() {
 }
 
 start_adb_broker() {
-  local level mounts=() node
+  local level mounts=() node want
   for level in ${LEVELS}; do
     mkdir -p "$(adb_dir "${level}")"
     chmod 700 "$(adb_dir "${level}")"
     mounts+=(-v "$(adb_dir "${level}"):/run/adb-broker/${level}:Z")
   done
   chmod 700 "${ADB_DIR}"
-  [ -n "${ADB_SERIAL}" ] || return 0
-  running adb-broker && return 0
+  # With the serial unset, none runs: one left from before is stopped. One
+  # started with other settings than these is replaced.
+  if [ -z "${ADB_SERIAL}" ]; then
+    if running adb-broker; then
+      podman rm -f -t 5 adb-broker >/dev/null 2>&1 || true
+      echo "workbench: WORKBENCH_ADB_SERIAL is unset, so the adb broker is stopped" >&2
+    fi
+    return 0
+  fi
+  want="${ADB_SERIAL}|${ADB_PACKAGES}"
+  if running adb-broker; then
+    [ "$(podman inspect --format '{{index .Config.Labels "workbench.adb"}}' adb-broker 2>/dev/null)" = "${want}" ] && return 0
+    echo "workbench: the adb broker runs with other settings than WORKBENCH_ADB_SERIAL and WORKBENCH_ADB_PACKAGES now, so it is replaced" >&2
+  fi
   [ -n "${ADB_PACKAGES}" ] ||
     die "WORKBENCH_ADB_SERIAL is set, so set WORKBENCH_ADB_PACKAGES to the package names the adb broker may install, as patterns"
   podman image exists "${ADB_IMAGE}" ||
@@ -1541,10 +1553,12 @@ start_adb_broker() {
     die "no USB device with serial ${ADB_SERIAL} is connected, so no adb broker; plug it in with USB debugging on, then host/workbench restart-adb-broker"
   podman rm -f adb-broker >/dev/null 2>&1 || true
   # keep-id maps the container's user to yours, which the device node's
-  # access list lets in. No network: adb reaches the device over USB.
+  # access list lets in; keep-groups keeps your groups too, for a host that
+  # grants USB through one (plugdev). No network: adb reaches the device
+  # over USB.
   podman volume exists adb-broker-keys || podman volume create adb-broker-keys >/dev/null
-  podman run -d --name adb-broker \
-    --userns=keep-id:uid=1000,gid=1000 "${LABEL_OPTS[@]}" --network none \
+  podman run -d --name adb-broker --label "workbench.adb=${want}" \
+    --userns=keep-id:uid=1000,gid=1000 --group-add keep-groups "${LABEL_OPTS[@]}" --network none \
     --cap-drop=all --security-opt no-new-privileges --read-only --tmpfs /tmp \
     --device "${node}" \
     -v adb-broker-keys:/var/lib/adb-broker:U \
@@ -1855,7 +1869,11 @@ cmd_restart_review_broker() {
 }
 
 cmd_restart_adb_broker() {
-  [ -n "${ADB_SERIAL}" ] || die "WORKBENCH_ADB_SERIAL is not set, so there is no adb broker (docs/LAYERS.md, Android devices)"
+  if [ -z "${ADB_SERIAL}" ]; then
+    start_adb_broker
+    echo "workbench: WORKBENCH_ADB_SERIAL is not set, so no adb broker runs (docs/LAYERS.md, Android devices)"
+    return 0
+  fi
   restart_shared adb-broker || exit 1
   echo "workbench: adb broker restarted"
 }
@@ -1919,7 +1937,7 @@ shared_restart() {
   devcontainer-ssh-agent) echo "host/workbench restart-ssh-agent, then unlock again (it forgets the key)" ;;
   mirror-gate) echo "host/workbench restart-mirror (an install running then fails)" ;;
   review-broker) echo "host/workbench restart-review-broker (a review running then fails)" ;;
-  adb-broker) echo "host/workbench restart-adb-broker (an adb command running then fails, and it forgets what it installed)" ;;
+  adb-broker) echo "host/workbench restart-adb-broker (an adb command running then fails)" ;;
   esac
 }
 

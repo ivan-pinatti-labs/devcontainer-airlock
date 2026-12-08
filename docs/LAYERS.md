@@ -869,19 +869,22 @@ is the one the agent kept.
 An Android app built in L2 ends at an APK. Checking it on a real device
 (install it, start it, read its log, look at the screen, tap through it)
 goes through the **adb broker**, the one container the host gives the
-device. It is off unless the host names one device:
+device. It is off unless the host names one device, by the serial `adb
+devices` shows for it, and the package names it may install, as patterns:
 
 ```bash
-WORKBENCH_ADB_SERIAL=330050b425b6c249   # adb devices on the host shows it
-WORKBENCH_ADB_PACKAGES=*.debug           # what the broker may install
+WORKBENCH_ADB_SERIAL=0123456789abcdef
+WORKBENCH_ADB_PACKAGES=*.debug
 ```
 
-in `~/.config/workbench/config`, with the device plugged in over USB and
-USB debugging on. `host/workbench build` (or `pull`) makes its image, and the
-next `up` or `make claude` starts it. The first command asks the device to
-trust the broker's key, once; the key is kept in the `adb-broker-keys`
-volume. After plugging the device in again, `host/workbench
-restart-adb-broker`.
+in `~/.config/workbench/config` (a value runs to the end of its line, so no
+comment after it), with the device plugged in over USB and USB debugging on.
+`host/workbench build` (or `pull`) makes its image, and the next `up` or
+`make claude` starts it. The first command asks the device to trust the
+broker's key, once; the key is kept in the `adb-broker-keys` volume. After
+plugging the device in again, `host/workbench restart-adb-broker`. Changing
+either setting replaces the running broker at the next `up`; unsetting the
+serial stops it.
 
 Why a broker, and not the device in L2: a device holds personal data an
 adb shell reads, and it has a network of its own, which `adb shell`,
@@ -907,23 +910,42 @@ broker. What the broker holds in its code, whatever a list says:
   (aapt) and takes it only when it matches `WORKBENCH_ADB_PACKAGES` and is
   not on the device already, unless the broker installed it: nothing of the
   device owner's is replaced. Every other command names a package the broker
-  installed; it keeps that list in memory, so a restart forgets it. The log
+  installed, and only while that install is still the one on the device:
+  the broker keeps each package's last update time from its own install (in
+  the `adb-broker-keys` volume, so a restart keeps them), and one updated or
+  installed since by anything else is dropped as the device owner's. The log
   is that package's uid alone, and `ui` lists only that package's views (the
   status bar and notifications are left out).
 - **The screen only while it is the package's.** `screencap`, `ui` and
-  `input` are refused unless that package's activity is the one in front.
+  `input` run on the device behind a check, in the same device shell, that
+  the package's activity is the one in front. Keys are a few that act
+  inside an app (back, enter, tab, delete, the arrows and the like); home,
+  app switch, power and volume are refused. A notification shown over the
+  app is part of the screen, and so of a screenshot.
 - **Nothing open ended.** No free form `shell`, no `push` or `pull`, no
   `forward`, `reverse` or `tcpip`, no `root`, `remount`, `reboot` or
   `backup`.
+- **Bounded.** A request is read with a deadline, and refused before its APK
+  is read unless it is an install the level allows; a few are served at
+  once, and the rest are told to try again.
 
 The APK is read in the workbench and streamed to the broker after the
 request, so the broker never reads a path; a screenshot comes back the same
-way and is written in the workbench. Every request is logged with its level:
-`podman logs adb-broker`. agent-policy asks before anything that changes the
-device, in a hardened session, on top of the lists.
+way and is written in the workbench, to a new `.png` file, never over an
+existing one. Every request is logged with its level: `podman logs
+adb-broker`. agent-policy asks before anything that changes the device, in
+a hardened session, on top of the lists.
 
-Screenshots and logs land in the agent's conversation, so the transcript
-scrub (docs/SCRUB.md) sees them like any other output.
+What the broker does not hold: **an app it installs runs on the device,
+with the device's own network.** Installing a build is running the
+project's code outside the airlock, on a device whose network the egress
+proxy never sees; that is why install asks first in a hardened session, and
+why the package patterns are best kept to debug builds of your own.
+
+Logs and the view tree are text in the agent's conversation, which the
+transcript scrub (docs/SCRUB.md) covers like any other output. A screenshot
+is an image: the scrub does not read pixels, so keep anything secret off the
+screen while an agent looks at it.
 
 ## Review broker
 

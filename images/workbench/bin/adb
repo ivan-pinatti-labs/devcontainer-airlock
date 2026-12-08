@@ -21,11 +21,12 @@ The commands are the broker's own, a few fixed forms, not adb's:
 
 An APK is read here, in the workbench, and sent after the request; the
 broker never reads a path. A screenshot comes back as data and is written
-here, to OUT.png.
+here, to OUT.png, a new file: an existing one is never overwritten.
 
 Exit status codes:
   1    a file could not be read or written
   2    usage
+  75   the broker is serving as many requests as it takes; try again
   124  no reply from the broker within TIMEOUT seconds
   126  the broker refused the command (the message says why)
   127  the broker is not reachable (or this call ran inside Claude Code's
@@ -61,8 +62,8 @@ def main(argv):
             return 1
         argv = ["install"]
     elif argv[0] == "screencap":
-        if len(argv) != 3:
-            sys.stderr.write("adb: screencap takes a package and the file to write\n")
+        if len(argv) != 3 or not argv[2].endswith(".png"):
+            sys.stderr.write("adb: screencap takes a package and the new .png file to write\n")
             return 2
         out_path, argv = argv[2], argv[:2]
     path = os.environ.get("ADB_BROKER_SOCK", "/run/adb-broker/adb.sock")
@@ -104,7 +105,7 @@ def main(argv):
     sys.stderr.write(reply["err"])
     if out_path and reply.get("data"):
         try:
-            with open(out_path, "wb") as f:
+            with open(out_path, "xb") as f:
                 f.write(base64.b64decode(reply["data"]))
         except OSError as e:
             sys.stderr.write(f"adb: cannot write {out_path} ({e.strerror})\n")

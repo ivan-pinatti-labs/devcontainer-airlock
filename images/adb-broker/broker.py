@@ -21,7 +21,7 @@ The commands are the broker's own, not adb's, each a fixed form:
   logcat PACKAGE [LINES]           its log lines, by its uid
   screencap PACKAGE                a PNG of the screen, while it is in front
   ui PACKAGE                       its view tree, while it is in front
-  input PACKAGE tap X Y | swipe X1 Y1 X2 Y2 [MS] | text TEXT | keyevent CODE
+  input PACKAGE tap X Y | swipe X1 Y1 X2 Y2 [MS] | text TEXT | keyevent KEY
                                     while it is in front
   stop PACKAGE                     force stop it
   uninstall PACKAGE, clear PACKAGE remove it, or clear its data
@@ -34,14 +34,23 @@ in the code at every level:
 - install takes only a package whose name matches ADB_BROKER_PACKAGES
   (patterns, comma separated) and that is not on the device already unless
   this broker installed it, so nothing of the device owner's is replaced.
-- Every other command names a package this broker installed. It remembers
-  them in memory only, so a restart forgets them all and the device owner's
-  apps were never in reach.
+- Every other command names a package this broker installed, and only while
+  that install is still the one on the device: the broker keeps each
+  package's last update time from its install (in STATE, so a restart keeps
+  them), and a package updated or replaced since by anything else is
+  dropped, as the device owner's.
+- What sees or touches the screen runs on the device behind a check, in the
+  same shell, that the package's activity is the one in front. Keys are a
+  few that act inside an app (no home, app switch, power or volume).
 - Nothing else: no free form shell, no push or pull, no forward or reverse,
   no root, remount, reboot, tcpip or backup.
 
+A request is read with a deadline and refused before its APK is read when
+its command is not an install the level allows; at most SLOTS requests are
+served at once.
+
 Exit status codes in a reply: 126 refused (the message says why), 124 timed
-out, 2 malformed request, else adb's own.
+out, 2 malformed request, 75 busy, else adb's own.
 """
 import base64
 import fnmatch
@@ -59,6 +68,7 @@ import xml.etree.ElementTree as ET
 
 ETC = os.environ.get("ADB_BROKER_ETC", "/etc/adb-broker")
 SOCK_DIR = os.environ.get("ADB_BROKER_DIR", "/run/adb-broker")
+STATE = os.path.join(os.environ.get("HOME", "/var/lib/adb-broker"), "installed.json")
 LEVELS = ("hardened", "supervised", "unattended")
 COMMANDS = frozenset(
     {"devices", "install", "start", "logcat", "screencap", "ui", "input", "stop", "uninstall", "clear"}
@@ -66,10 +76,20 @@ COMMANDS = frozenset(
 MAX_APK = 1 << 30
 MAX_LINES = 5000
 TIMEOUT = 300
+READ_TIMEOUT = 60
+SLOTS = 4
 PACKAGE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
 SERIAL = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
-TEXT = re.compile(r"^[ -~]{1,200}$")
-RESUMED = re.compile(r"(?:topResumedActivity|mResumedActivity|ResumedActivity)[:=].*?\s([A-Za-z][\w.]*)/")
+# Printable ASCII but %, which `input text` reads as an escape (%s, a space).
+TEXT = re.compile(r"^[ -$&-~]{1,200}$")
+KEYS = frozenset(
+    f"KEYCODE_{k}" for k in (
+        "BACK", "ENTER", "TAB", "SPACE", "DEL", "FORWARD_DEL", "ESCAPE", "MOVE_HOME", "MOVE_END",
+        "PAGE_UP", "PAGE_DOWN", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "DPAD_CENTER",
+    )
+)
+NOT_IN_FRONT = "adb-broker-not-in-front"
+SCRATCH = "/data/local/tmp/adb-broker"
 
 
 def read_lists(etc=ETC):
@@ -106,15 +126,30 @@ def patterns(value):
 
 
 class Device:
-    """The one device, through adb. `run` is subprocess.run, replaced in
-    tests."""
+    """The one device, through adb, and the packages the broker installed
+    there, each with its install's last update time. `run` is
+    subprocess.run, replaced in tests."""
 
-    def __init__(self, serial, allowed, run=subprocess.run):
+    def __init__(self, serial, allowed, run=subprocess.run, state=STATE):
         self.serial = serial
         self.allowed = allowed
         self.run = run
-        self.installed = set()
+        self.state = state
         self.lock = threading.Lock()
+        try:
+            with open(state) as f:
+                loaded = json.load(f)
+        except (OSError, ValueError):
+            loaded = {}
+        self.installed = {}
+        if isinstance(loaded, dict):
+            self.installed = {k: v for k, v in loaded.items() if PACKAGE.match(k) and isinstance(v, str)}
+
+    def save(self):
+        tmp = self.state + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(self.installed, f)
+        os.replace(tmp, self.state)
 
     def adb(self, *args, binary=False):
         p = self.run(
@@ -132,6 +167,12 @@ class Device:
         rc, out, _ = self.shell("pm", "path", package)
         return rc == 0 and out.strip().startswith("package:")
 
+    def stamp(self, package):
+        """The package's last update time on the device, or None."""
+        _, out, _ = self.shell("dumpsys", "package", package)
+        m = re.search(r"^\s*lastUpdateTime=(.+)$", out, re.M)
+        return m.group(1).strip() if m else None
+
     def uid(self, package):
         rc, out, _ = self.shell("cmd", "package", "list", "packages", "-U", package)
         for line in out.splitlines():
@@ -140,13 +181,15 @@ class Device:
                 return m.group(2)
         return None
 
-    def in_front(self, package):
-        _, out, _ = self.shell("dumpsys", "activity", "activities")
-        for line in out.splitlines():
-            m = RESUMED.search(line)
-            if m:
-                return m.group(1) == package
-        return False
+    def guarded(self, package, *command):
+        """`command` run on the device only if `package`'s activity is the
+        one in front, checked in the same device shell."""
+        script = (
+            'top="$(dumpsys activity activities | grep -m 1 -E \'topResumedActivity|mResumedActivity\')"; '
+            f'case "$top" in *" {package}/"*) {" ".join(shlex.quote(c) for c in command)} ;; '
+            f"*) echo {NOT_IN_FRONT}; exit 3 ;; esac"
+        )
+        return self.adb("shell", script)
 
 
 def refuse(why):
@@ -164,24 +207,35 @@ def package_of(apk, run=subprocess.run):
     return m.group(1) if m else None
 
 
+def owned(device, package):
+    """None when `package` is the broker's own install, still as it left
+    it; else the refusal, dropping a package changed since."""
+    if package not in device.installed:
+        return refuse(f"{package} was not installed by this broker, so it is not in reach")
+    if device.stamp(package) != device.installed[package]:
+        del device.installed[package]
+        device.save()
+        return refuse(f"{package} changed on the device since this broker installed it; it is the device owner's now")
+    return None
+
+
 def install(device, apk):
     package = package_of(apk, device.run)
     if package is None or not PACKAGE.match(package):
         return refuse("not an APK whose package name aapt can read")
     if not any(fnmatch.fnmatchcase(package, p) for p in device.allowed):
         return refuse(f"{package} matches none of the packages the host allows (WORKBENCH_ADB_PACKAGES)")
-    if package not in device.installed and device.present(package):
+    if package in device.installed:
+        why = owned(device, package)
+        if why is not None:
+            return why
+    elif device.present(package):
         return refuse(f"{package} is already on the device and was not installed here; it is the device owner's")
     rc, out, err = device.adb("install", "-r", apk)
     if rc == 0:
-        device.installed.add(package)
+        device.installed[package] = device.stamp(package) or ""
+        device.save()
     return reply(rc, out, err)
-
-
-def ints(values, count_ok):
-    if len(values) not in count_ok or not all(re.fullmatch(r"\d{1,5}", v) for v in values):
-        return None
-    return values
 
 
 def input_args(rest):
@@ -190,14 +244,15 @@ def input_args(rest):
     if not rest:
         return None
     kind, args = rest[0], rest[1:]
-    if kind == "tap" and ints(args, (2,)):
+    numbers = all(re.fullmatch(r"\d{1,5}", a) for a in args)
+    if kind == "tap" and len(args) == 2 and numbers:
         return ["input", "tap", *args]
-    if kind == "swipe" and ints(args, (4, 5)):
+    if kind == "swipe" and len(args) in (4, 5) and numbers:
         return ["input", "swipe", *args]
-    if kind == "keyevent" and len(args) == 1 and re.fullmatch(r"(KEYCODE_[A-Z0-9_]+|\d{1,3})", args[0]):
+    if kind == "keyevent" and len(args) == 1 and args[0] in KEYS:
         return ["input", "keyevent", args[0]]
     if kind == "text" and len(args) == 1 and TEXT.match(args[0]):
-        return ["input", "text", args[0].replace("%", "%%").replace(" ", "%s")]
+        return ["input", "text", args[0].replace(" ", "%s")]
     return None
 
 
@@ -220,124 +275,162 @@ def view_tree(xml_text, package):
     return "\n".join(lines) + ("\n" if lines else "")
 
 
+def screen(device, package, command, path):
+    """Run `command` (writing `path` on the device) behind the front check,
+    then read `path` back and remove it. (rc, bytes, err) or a refusal."""
+    rc, out, err = device.guarded(package, *command)
+    if rc == 3 and NOT_IN_FRONT in out:
+        return refuse(f"{package} is not in front, so the screen is not its")
+    if rc != 0:
+        return reply(rc, "", err or out)
+    rc, data, err = device.adb("exec-out", "cat", path, binary=True)
+    device.shell("rm", "-f", path)
+    return rc, data, err
+
+
 def handle(device, policy, argv, apk=None):
     """The reply to one request, at the level whose commands are `policy`."""
-    if not argv or argv[0] not in COMMANDS:
-        return refuse(f"not a command of the broker: {' '.join(argv)[:80]}")
+    why = early_refusal(policy, argv, apk is not None)
+    if why is not None:
+        return why
     command, rest = argv[0], argv[1:]
-    if command not in policy:
-        return refuse(f"'{command}' is not allowed at this session level")
     if command == "devices":
         rc, out, err = device.adb("get-state")
         return reply(rc, f"{device.serial}\t{out.strip()}\n" if rc == 0 else "", err)
     if command == "install":
-        if apk is None or rest:
-            return refuse("install takes the APK the client sends, and no arguments")
         return install(device, apk)
     if not rest or not PACKAGE.match(rest[0]):
         return refuse(f"{command} names a package first")
     package, rest = rest[0], rest[1:]
-    if package not in device.installed:
-        return refuse(f"{package} was not installed by this broker, so it is not in reach")
+    simple = command in ("start", "stop", "uninstall", "clear", "screencap", "ui")
+    if simple and rest:
+        return refuse(f"{command} takes a package only")
+    if command == "logcat" and (len(rest) > 1 or (rest and not re.fullmatch(r"\d{1,4}", rest[0]))):
+        return refuse("logcat takes a package and an optional number of lines")
+    args = input_args(rest) if command == "input" else None
+    if command == "input" and args is None:
+        return refuse(f"input is tap X Y, swipe X1 Y1 X2 Y2 [MS], text TEXT (printable ASCII, no %) "
+                      f"or keyevent with one of {', '.join(sorted(KEYS))}")
+    why = owned(device, package)
+    if why is not None:
+        return why
     if command == "start":
-        if rest:
-            return refuse("start takes a package only")
-        rc, out, err = device.shell("monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1")
-        return reply(rc, out, err)
-    if command in ("stop", "uninstall", "clear"):
-        if rest:
-            return refuse(f"{command} takes a package only")
-        if command == "stop":
-            rc, out, err = device.shell("am", "force-stop", package)
-        elif command == "clear":
-            rc, out, err = device.shell("pm", "clear", package)
-        else:
-            rc, out, err = device.adb("uninstall", package)
-            if rc == 0:
-                device.installed.discard(package)
+        return reply(*device.shell("monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"))
+    if command == "stop":
+        return reply(*device.shell("am", "force-stop", package))
+    if command == "clear":
+        return reply(*device.shell("pm", "clear", package))
+    if command == "uninstall":
+        rc, out, err = device.adb("uninstall", package)
+        if rc == 0:
+            del device.installed[package]
+            device.save()
         return reply(rc, out, err)
     if command == "logcat":
-        if len(rest) > 1 or (rest and not re.fullmatch(r"\d{1,4}", rest[0])):
-            return refuse("logcat takes a package and an optional number of lines")
-        lines = min(int(rest[0]) if rest else 200, MAX_LINES)
         uid = device.uid(package)
         if uid is None:
             return reply(1, "", f"adb-broker: no uid for {package}\n")
-        rc, out, err = device.adb("logcat", "-d", "-t", str(lines), f"--uid={uid}")
+        lines = min(int(rest[0]) if rest else 200, MAX_LINES)
+        return reply(*device.adb("logcat", "-d", "-t", str(lines), f"--uid={uid}"))
+    if command == "input":
+        rc, out, err = device.guarded(package, *args)
+        if rc == 3 and NOT_IN_FRONT in out:
+            return refuse(f"{package} is not in front, so the screen is not its")
         return reply(rc, out, err)
-    # screencap, ui and input see or touch the screen: only while the
-    # package is the one in front.
-    if not device.in_front(package):
-        return refuse(f"{package} is not in front, so the screen is not its")
     if command == "screencap":
-        if rest:
-            return refuse("screencap takes a package only")
-        rc, out, err = device.adb("exec-out", "screencap", "-p", binary=True)
-        result = reply(rc, "", err.decode(errors="replace") if isinstance(err, bytes) else err)
+        result = screen(device, package, ("screencap", "-p", f"{SCRATCH}.png"), f"{SCRATCH}.png")
+        if isinstance(result, dict):
+            return result
+        rc, data, err = result
+        answer = reply(rc, "", err.decode(errors="replace"))
         if rc == 0:
-            result["data"] = base64.b64encode(out).decode()
+            answer["data"] = base64.b64encode(data).decode()
+        return answer
+    result = screen(device, package, ("uiautomator", "dump", f"{SCRATCH}.xml"), f"{SCRATCH}.xml")
+    if isinstance(result, dict):
         return result
-    if command == "ui":
-        if rest:
-            return refuse("ui takes a package only")
-        rc, out, err = device.adb("exec-out", "uiautomator", "dump", "/dev/tty")
-        tree = view_tree(out, package) if rc == 0 else None
-        if tree is None:
-            return reply(rc or 1, "", err or "adb-broker: no view tree in the dump\n")
-        return reply(0, tree)
-    args = input_args(rest)
-    if args is None:
-        return refuse("input is tap X Y, swipe X1 Y1 X2 Y2 [MS], text TEXT (printable ASCII) or keyevent CODE")
-    rc, out, err = device.shell(*args)
-    return reply(rc, out, err)
+    rc, data, err = result
+    tree = view_tree(data.decode(errors="replace"), package) if rc == 0 else None
+    if tree is None:
+        return reply(rc or 1, "", err.decode(errors="replace") or "adb-broker: no view tree in the dump\n")
+    return reply(0, tree)
 
 
-def receive(conn):
-    """(argv, the APK's path or None) from a connection, or a reply when the
-    request is malformed. The APK is written to a file of its own."""
+def early_refusal(policy, argv, has_apk):
+    """The refusal a request gets from its command line alone, before any
+    APK is read or anything runs, else None."""
+    if not argv or argv[0] not in COMMANDS:
+        return refuse(f"not a command of the broker: {' '.join(argv)[:80]}")
+    if argv[0] not in policy:
+        return refuse(f"'{argv[0]}' is not allowed at this session level")
+    if (argv[0] == "install") != has_apk or (argv[0] == "install" and argv[1:]):
+        return refuse("install takes the APK the client sends, and no arguments; nothing else takes one")
+    return None
+
+
+def receive(conn, policy):
+    """(argv, the APK's path or None, None), or (None, None, reply) when
+    the request is malformed or refused before its APK is read. The APK
+    is written to a file of its own."""
     f = conn.makefile("rb")
     try:
-        req = json.loads(f.readline())
+        req = json.loads(f.readline(65536))
         argv = [str(a) for a in req["argv"]]
         length = int(req.get("length") or 0)
     except (ValueError, KeyError, TypeError):
         return None, None, reply(2, "", "adb-broker: malformed request\n")
     if not 0 <= length <= MAX_APK:
         return None, None, refuse(f"an APK is at most {MAX_APK} bytes")
+    why = early_refusal(policy, argv, length > 0)
+    if why is not None:
+        return argv, None, why
     if not length:
         return argv, None, None
-    fd, path = tempfile.mkstemp(suffix=".apk")
-    left = length
-    with os.fdopen(fd, "wb") as out:
-        while left:
-            chunk = f.read(min(left, 1 << 20))
-            if not chunk:
-                break
-            out.write(chunk)
-            left -= len(chunk)
+    path, left = None, length
+    try:
+        fd, path = tempfile.mkstemp(suffix=".apk")
+        with os.fdopen(fd, "wb") as out:
+            while left:
+                chunk = f.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                out.write(chunk)
+                left -= len(chunk)
+    except OSError as e:
+        if path:
+            os.unlink(path)
+        return argv, None, reply(2, "", f"adb-broker: the APK could not be received ({e})\n")
     if left:
         os.unlink(path)
-        return None, None, reply(2, "", "adb-broker: the APK ended early\n")
+        return argv, None, reply(2, "", "adb-broker: the APK ended early\n")
     return argv, path, None
 
 
-def serve(conn, level, device, policies):
-    with conn:
-        argv, apk, early = receive(conn)
-        try:
-            if early is not None:
-                result = early
-            else:
-                with device.lock:
-                    try:
-                        result = handle(device, policies[level], argv, apk)
-                    except subprocess.TimeoutExpired:
-                        result = reply(124, "", f"adb-broker: timed out after {TIMEOUT}s\n")
-                print("REFUSE" if result["rc"] == 126 else "RUN", level, json.dumps(argv), flush=True)
-        finally:
-            if apk:
-                os.unlink(apk)
-        conn.sendall(json.dumps(result).encode())
+def serve(conn, level, device, policies, slots=None):
+    try:
+        with conn:
+            conn.settimeout(READ_TIMEOUT)
+            argv, apk, early = receive(conn, policies[level])
+            try:
+                if early is not None:
+                    result = early
+                else:
+                    with device.lock:
+                        try:
+                            result = handle(device, policies[level], argv, apk)
+                        except subprocess.TimeoutExpired:
+                            result = reply(124, "", f"adb-broker: timed out after {TIMEOUT}s\n")
+            finally:
+                if apk:
+                    os.unlink(apk)
+            print("REFUSE" if result["rc"] == 126 else "RUN", level, json.dumps(argv), flush=True)
+            conn.sendall(json.dumps(result).encode())
+    except OSError:
+        # The client went away or never sent its request in time.
+        pass
+    finally:
+        if slots is not None:
+            slots.release()
 
 
 def listen(level, policies):
@@ -353,6 +446,17 @@ def listen(level, policies):
     s.listen()
     print(f"adb-broker: {level} listening on {path}: {' '.join(sorted(policies[level]))}", flush=True)
     return s
+
+
+def accept(sock, level, device, policies, slots):
+    """Serve one connection on a thread of its own, or answer busy when
+    SLOTS are already taken."""
+    conn, _ = sock.accept()
+    if not slots.acquire(blocking=False):
+        with conn:
+            conn.sendall(json.dumps(reply(75, "", "adb-broker: busy, try again\n")).encode())
+        return
+    threading.Thread(target=serve, args=(conn, level, device, policies, slots), daemon=True).start()
 
 
 def main():
@@ -375,10 +479,10 @@ def main():
     if not sel.get_map():
         print(f"adb-broker: no level folder in {SOCK_DIR} to listen in", file=sys.stderr)
         sys.exit(1)
+    slots = threading.BoundedSemaphore(SLOTS)
     while True:
         for key, _ in sel.select():
-            conn, _ = key.fileobj.accept()
-            threading.Thread(target=serve, args=(conn, key.data, device, policies), daemon=True).start()
+            accept(key.fileobj, key.data, device, policies, slots)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,12 @@ mkdir -p "${HOME}/.ssh/devcontainer" "${XDG_RUNTIME_DIR}/devcontainer-ssh"
 touch "${HOME}/.ssh/devcontainer/id_ed25519"
 echo "github.com ssh-ed25519 KEY" >"${XDG_RUNTIME_DIR}/devcontainer-ssh/known_hosts"
 export WORKBENCH_GH_OWNERS=acme
+# The adb broker has a device, so it is a shared service like the others.
+mkdir -p "${__scratch}/usb/1-1"
+echo TAB123 >"${__scratch}/usb/1-1/serial"
+echo 1 >"${__scratch}/usb/1-1/busnum"
+echo 4 >"${__scratch}/usb/1-1/devnum"
+export AIRLOCK_USB_DEVICES="${__scratch}/usb" WORKBENCH_ADB_SERIAL=TAB123 WORKBENCH_ADB_PACKAGES="*.debug"
 # The review broker has a login, so it is a shared service like the others.
 mkdir -p "${HOME}/.local/share/workbench/review/codex"
 echo "{}" >"${HOME}/.local/share/workbench/review/codex/auth.json"
@@ -25,6 +31,7 @@ declare -A img=(
   ["devcontainer-ssh-agent"]=localhost/airlock-workbench-claude:local
   ["mirror-gate"]=localhost/airlock-mirror-gate:local
   ["review-broker"]=localhost/airlock-review-broker:local
+  ["adb-broker"]=localhost/airlock-adb-broker:local
 )
 # And the command that restarts it, as the warning names it.
 declare -A how=(
@@ -33,8 +40,9 @@ declare -A how=(
   ["devcontainer-ssh-agent"]="host/workbench restart-ssh-agent, then unlock again (it forgets the key)"
   ["mirror-gate"]="host/workbench restart-mirror (an install running then fails)"
   ["review-broker"]="host/workbench restart-review-broker (a review running then fails)"
+  ["adb-broker"]="host/workbench restart-adb-broker (an adb command running then fails)"
 )
-services="egress-proxy gh-broker devcontainer-ssh-agent mirror-gate review-broker"
+services="egress-proxy gh-broker devcontainer-ssh-agent mirror-gate review-broker adb-broker"
 
 # fresh: an empty host but for the token's secret.
 fresh() {
