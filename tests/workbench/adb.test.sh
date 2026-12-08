@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+#
+# host/workbench and the adb broker: off without WORKBENCH_ADB_SERIAL, and
+# with it the one container given the device's USB node, no network, and a
+# socket folder per session level that every workbench mounts.
+# shellcheck source=tests/workbench/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+touch "${PODMAN_STATE}/secret/gh-devcontainer"
+mkdir -p "${HOME}/.ssh/devcontainer" "${XDG_RUNTIME_DIR}/devcontainer-ssh"
+touch "${HOME}/.ssh/devcontainer/id_ed25519"
+echo "github.com ssh-ed25519 KEY" >"${XDG_RUNTIME_DIR}/devcontainer-ssh/known_hosts"
+export WORKBENCH_GH_OWNERS=acme
+adb_dir="${XDG_RUNTIME_DIR}/workbench-adb"
+
+# The kernel's USB device list: a hub, and the tablet on bus 3 as device 7.
+usb="${__scratch}/usb"
+mkdir -p "${usb}/usb3" "${usb}/3-1"
+echo HUB >"${usb}/usb3/serial"
+echo 003 >"${usb}/usb3/busnum"
+echo 001 >"${usb}/usb3/devnum"
+echo TAB123 >"${usb}/3-1/serial"
+echo 003 >"${usb}/3-1/busnum"
+echo 007 >"${usb}/3-1/devnum"
+export AIRLOCK_USB_DEVICES="${usb}"
+
+run "${wb}" helpers
+check "without a serial the helpers start" 0 out "workbench: helpers up"
+refute "and no adb broker" "podman run -d --name adb-broker"
+for level in hardened supervised unattended; do
+  assert "the ${level} socket folder is made anyway" test -d "${adb_dir}/${level}"
+done
+assert "readable by you alone" test "$(stat -c %a "${adb_dir}")" = 700
+
+run "${wb}" restart-adb-broker
+check "a restart without a serial says there is none" 1 err "workbench: WORKBENCH_ADB_SERIAL is not set, so there is no adb broker"
+
+export WORKBENCH_ADB_SERIAL=TAB123
+run "${wb}" restart-adb-broker
+check "a serial wants package patterns" 1 err "workbench: WORKBENCH_ADB_SERIAL is set, so set WORKBENCH_ADB_PACKAGES"
+export WORKBENCH_ADB_PACKAGES='*.debug'
+
+run "${wb}" restart-adb-broker
+check "and an image to start" 1 err "workbench: no localhost/airlock-adb-broker:local, so no adb broker"
+image localhost/airlock-adb-broker:local sha256:adb
+
+WORKBENCH_ADB_SERIAL=GONE run "${wb}" restart-adb-broker
+check "a device that is not connected" 1 err "workbench: no USB device with serial GONE is connected"
+refute "starts nothing" "podman run -d --name adb-broker"
+
+run "${wb}" restart-adb-broker
+check "with all three, it starts" 0 out "workbench: adb broker restarted"
+check "given only the tablet's USB node" 0 calls "--device /dev/bus/usb/003/007"
+check "and no network" 0 calls "--name adb-broker --userns=keep-id:uid=1000,gid=1000 --security-opt label=type:container_engine_t --security-opt label=level:s0:c555,c666 --network none"
+check "with the serial and the patterns" 0 calls "-e ADB_BROKER_SERIAL=TAB123 -e ADB_BROKER_PACKAGES=*.debug"
+check "a socket folder per level" 0 calls "-v ${adb_dir}/supervised:/run/adb-broker/supervised:Z"
+check "and its key on a volume of its own" 0 calls "-v adb-broker-keys:/var/lib/adb-broker:U"
+check "made once" 0 calls "podman volume create adb-broker-keys"
+
+run "${wb}" helpers
+check "helpers with it running" 0 out "workbench: helpers up"
+refute "leave it running" "podman run -d --name adb-broker"
+
+gone adb-broker
+image localhost/airlock-adb-broker:local ""
+rm -f "${PODMAN_STATE}/img/localhost_airlock-adb-broker_local"
+run "${wb}" helpers
+check "one that cannot start leaves the other helpers up" 0 out "workbench: helpers up"
+check "and says adb reaches no device" 0 err "workbench: the adb broker did not start, so adb in a workbench reaches no device"
+
+run "${wb}" helpers-down
+check "helpers-down removes it with the others" 0 calls "review-broker adb-broker"
+
+finish

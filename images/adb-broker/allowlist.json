@@ -1,0 +1,4 @@
+{
+  "comment": "adb broker commands a hardened session may run (docs/LAYERS.md, \"Android devices\"). Each names a package the broker installed itself, except devices and install; screencap and ui need that package in front. The broker's code holds the rest at every level: one device, the host's package patterns, nothing of the device owner's, no free form shell. Widening this file is a reviewed change.",
+  "commands": ["devices", "install", "start", "logcat", "screencap", "ui"]
+}

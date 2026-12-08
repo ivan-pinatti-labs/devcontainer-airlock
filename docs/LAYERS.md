@@ -864,6 +864,67 @@ host writes goes there), the status line shows the time left (`ssh key
 no key, removes the file. Unlocks wait for each other, so the time written
 is the one the agent kept.
 
+## Android devices
+
+An Android app built in L2 ends at an APK. Checking it on a real device
+(install it, start it, read its log, look at the screen, tap through it)
+goes through the **adb broker**, the one container the host gives the
+device. It is off unless the host names one device:
+
+```bash
+WORKBENCH_ADB_SERIAL=330050b425b6c249   # adb devices on the host shows it
+WORKBENCH_ADB_PACKAGES=*.debug           # what the broker may install
+```
+
+in `~/.config/workbench/config`, with the device plugged in over USB and
+USB debugging on. `host/workbench build` (or `pull`) makes its image, and the
+next `up` or `make claude` starts it. The first command asks the device to
+trust the broker's key, once; the key is kept in the `adb-broker-keys`
+volume. After plugging the device in again, `host/workbench
+restart-adb-broker`.
+
+Why a broker, and not the device in L2: a device holds personal data an
+adb shell reads, and it has a network of its own, which `adb shell`,
+`forward` and `reverse` would open to whatever runs in L2, past the egress
+proxy. So the device is treated like the GitHub token: one container holds
+it (`--device` with that one USB node, no network), and the workbench gets a
+socket and a short list of commands.
+
+| Command | Hardened | Supervised | Unattended |
+| --- | --- | --- | --- |
+| `adb devices`, `adb install APK` | yes | yes | yes |
+| `adb start PKG`, `adb logcat PKG [LINES]` | yes | yes | yes |
+| `adb screencap PKG OUT.png`, `adb ui PKG` (while PKG is in front) | yes | yes | yes |
+| `adb input PKG tap X Y` (or `swipe`, `text`, `keyevent`), while PKG is in front | | yes | yes |
+| `adb stop PKG` | | yes | yes |
+| `adb uninstall PKG`, `adb clear PKG` | | | yes |
+
+The lists are `images/adb-broker/allowlist*.json`, by level as for the gh
+broker. What the broker holds in its code, whatever a list says:
+
+- **One device.** Only `WORKBENCH_ADB_SERIAL` is ever addressed.
+- **Its own packages only.** `install` reads the package name from the APK
+  (aapt) and takes it only when it matches `WORKBENCH_ADB_PACKAGES` and is
+  not on the device already, unless the broker installed it: nothing of the
+  device owner's is replaced. Every other command names a package the broker
+  installed; it keeps that list in memory, so a restart forgets it. The log
+  is that package's uid alone, and `ui` lists only that package's views (the
+  status bar and notifications are left out).
+- **The screen only while it is the package's.** `screencap`, `ui` and
+  `input` are refused unless that package's activity is the one in front.
+- **Nothing open ended.** No free form `shell`, no `push` or `pull`, no
+  `forward`, `reverse` or `tcpip`, no `root`, `remount`, `reboot` or
+  `backup`.
+
+The APK is read in the workbench and streamed to the broker after the
+request, so the broker never reads a path; a screenshot comes back the same
+way and is written in the workbench. Every request is logged with its level:
+`podman logs adb-broker`. agent-policy asks before anything that changes the
+device, in a hardened session, on top of the lists.
+
+Screenshots and logs land in the agent's conversation, so the transcript
+scrub (docs/SCRUB.md) sees them like any other output.
+
 ## Review broker
 
 `make cross-review` (from github-template) has the change reviewed blind by

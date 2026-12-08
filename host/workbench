@@ -102,6 +102,10 @@
     host/workbench restart-review-broker
                                     restart the review broker alone (after
                                     rebuilding it); a review running fails
+    host/workbench restart-adb-broker
+                                    restart the adb broker alone (after
+                                    rebuilding it, or plugging the device in
+                                    again); it forgets what it installed
     host/workbench install-units    install a systemd user unit that starts
                                     the helpers at login (changes your
                                     ~/.config/systemd/user; run it yourself)
@@ -172,6 +176,13 @@
                           is then needed only while one is left. Default: none
     WORKBENCH_SSH_KEY     the private key the ssh-agent holds, best one made
                           for this alone. Default: ~/.ssh/devcontainer/id_ed25519
+    WORKBENCH_ADB_SERIAL  the serial of the one Android device the adb broker
+                          holds, over USB; with none, there is no adb broker.
+                          docs/LAYERS.md, Android devices. Default: none
+    WORKBENCH_ADB_PACKAGES
+                          the package names the adb broker may install, as
+                          patterns, comma separated (com.example.*.debug).
+                          Required with WORKBENCH_ADB_SERIAL
     WORKBENCH_ROOT        the folder every workspace lives under (above)
     WORKBENCH_AGENTS      which workbenches `up` starts. Default: claude codex
     WORKBENCH_ACCOUNTS    more logins for the agents, space separated (say,
@@ -281,7 +292,7 @@ load_config() {
   while IFS='=' read -r key value || [ -n "${key}" ]; do
     case "${key}" in
     '' | '#'*) continue ;;
-    WORKBENCH_ROOT | WORKBENCH_TAG | WORKBENCH_TZ | WORKBENCH_VOICE | WORKBENCH_AGENTS | WORKBENCH_ACCOUNTS | WORKBENCH_HISTORY | WORKBENCH_GH_OWNERS | WORKBENCH_GH_SECRET | WORKBENCH_GH_SECRETS | WORKBENCH_SSH_KEY | WORKBENCH_REGISTRY | WORKBENCH_MIRROR | WORKBENCH_MIRROR_MIN_AGE | WORKBENCH_MIRROR_HEAP | WORKBENCH_DNS | WORKBENCH_SCRUB | WORKBENCH_SCRUB_HOMES | WORKBENCH_SCRUB_SECRETS | WORKBENCH_SCRUB_QUIET) ;;
+    WORKBENCH_ROOT | WORKBENCH_TAG | WORKBENCH_TZ | WORKBENCH_VOICE | WORKBENCH_AGENTS | WORKBENCH_ACCOUNTS | WORKBENCH_HISTORY | WORKBENCH_GH_OWNERS | WORKBENCH_GH_SECRET | WORKBENCH_GH_SECRETS | WORKBENCH_SSH_KEY | WORKBENCH_ADB_SERIAL | WORKBENCH_ADB_PACKAGES | WORKBENCH_REGISTRY | WORKBENCH_MIRROR | WORKBENCH_MIRROR_MIN_AGE | WORKBENCH_MIRROR_HEAP | WORKBENCH_DNS | WORKBENCH_SCRUB | WORKBENCH_SCRUB_HOMES | WORKBENCH_SCRUB_SECRETS | WORKBENCH_SCRUB_QUIET) ;;
     *) die "unknown setting '${key}' in ${CONFIG}" ;;
     esac
     # Set in the environment, even to nothing, wins over the file.
@@ -389,6 +400,7 @@ BROKER_IMAGE="localhost/airlock-gh-broker:${TAG}"
 PROXY_IMAGE="localhost/airlock-egress-proxy:${TAG}"
 GATE_IMAGE="localhost/airlock-mirror-gate:${TAG}"
 REVIEW_IMAGE="localhost/airlock-review-broker:${TAG}"
+ADB_IMAGE="localhost/airlock-adb-broker:${TAG}"
 # The mirror backend, Nexus Repository Community Edition, pinned by digest.
 # Its gate (above) is the only part clients know, so another backend is
 # another routes file and provisioning under images/mirror-gate/backends/.
@@ -436,6 +448,13 @@ SSH_KEY="${WORKBENCH_SSH_KEY:-${HOME}/.ssh/devcontainer/id_ed25519}"
 GH_SECRET="${WORKBENCH_GH_SECRET:-gh-devcontainer}"
 GH_SECRETS="${WORKBENCH_GH_SECRETS:-}"
 GH_OWNERS="${WORKBENCH_GH_OWNERS:-}"
+# The adb broker's device and the packages it may install; no serial, no
+# broker. Its sockets, a folder per level (adb_dir).
+ADB_SERIAL="${WORKBENCH_ADB_SERIAL:-}"
+ADB_PACKAGES="${WORKBENCH_ADB_PACKAGES:-}"
+ADB_DIR="${RUN}/workbench-adb"
+# Where the kernel lists USB devices; the tests point it elsewhere.
+USB_DEVICES="${AIRLOCK_USB_DEVICES:-/sys/bus/usb/devices}"
 # Where `pull` takes prebuilt images from.
 REGISTRY="${WORKBENCH_REGISTRY:-ghcr.io/ivan-pinatti-labs}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -891,7 +910,7 @@ cmd_build() {
   for i in claude codex; do
     podman build --build-arg "BASE_IMAGE=${BASE}" --target "${i}" -t "$(wb_image "${i}")" "${HERE}/images/workbench"
   done
-  for i in l2 l2-engine gh-broker egress-proxy mirror-gate review-broker; do
+  for i in l2 l2-engine gh-broker egress-proxy mirror-gate review-broker adb-broker; do
     podman build --build-arg "BASE_IMAGE=${BASE}" -t "localhost/airlock-${i}:${TAG}" "${HERE}/images/${i}"
   done
   # The L2 variants build on the L2 image just built.
@@ -908,7 +927,7 @@ cmd_build() {
 # digest, the one to pin by, rather than this platform's manifest.
 cmd_pull() {
   local i ref
-  for i in base workbench-claude workbench-codex l2 l2-engine gh-broker egress-proxy mirror-gate review-broker l2-aws-devops podman-nested; do
+  for i in base workbench-claude workbench-codex l2 l2-engine gh-broker egress-proxy mirror-gate review-broker adb-broker l2-aws-devops podman-nested; do
     ref="$(pull_published "${i}")" || die "could not pull ${REGISTRY}/airlock-${i}"
     echo "workbench: ${i} ${ref}"
   done
@@ -1485,6 +1504,55 @@ start_broker() {
     "${BROKER_IMAGE}" >/dev/null
 }
 
+# The adb broker (docs/LAYERS.md, "Android devices"): the one container
+# given an Android device, the USB node of WORKBENCH_ADB_SERIAL, and nothing
+# else, no network included. A session mounts its level's socket folder, as
+# for the gh broker. The folders are made whether or not it runs, so a
+# session can always mount its own.
+adb_dir() { echo "${ADB_DIR}/$1"; }
+
+# The /dev/bus/usb node of the device with serial $1, or 1 when none is
+# connected.
+adb_node() {
+  local d
+  for d in "${USB_DEVICES}"/*; do
+    [ -f "${d}/serial" ] && [ "$(cat "${d}/serial")" = "$1" ] || continue
+    printf '/dev/bus/usb/%03d/%03d\n' "$((10#$(cat "${d}/busnum")))" "$((10#$(cat "${d}/devnum")))"
+    return 0
+  done
+  return 1
+}
+
+start_adb_broker() {
+  local level mounts=() node
+  for level in ${LEVELS}; do
+    mkdir -p "$(adb_dir "${level}")"
+    chmod 700 "$(adb_dir "${level}")"
+    mounts+=(-v "$(adb_dir "${level}"):/run/adb-broker/${level}:Z")
+  done
+  chmod 700 "${ADB_DIR}"
+  [ -n "${ADB_SERIAL}" ] || return 0
+  running adb-broker && return 0
+  [ -n "${ADB_PACKAGES}" ] ||
+    die "WORKBENCH_ADB_SERIAL is set, so set WORKBENCH_ADB_PACKAGES to the package names the adb broker may install, as patterns"
+  podman image exists "${ADB_IMAGE}" ||
+    die "no ${ADB_IMAGE}, so no adb broker: host/workbench build or pull"
+  node="$(adb_node "${ADB_SERIAL}")" ||
+    die "no USB device with serial ${ADB_SERIAL} is connected, so no adb broker; plug it in with USB debugging on, then host/workbench restart-adb-broker"
+  podman rm -f adb-broker >/dev/null 2>&1 || true
+  # keep-id maps the container's user to yours, which the device node's
+  # access list lets in. No network: adb reaches the device over USB.
+  podman volume exists adb-broker-keys || podman volume create adb-broker-keys >/dev/null
+  podman run -d --name adb-broker \
+    --userns=keep-id:uid=1000,gid=1000 "${LABEL_OPTS[@]}" --network none \
+    --cap-drop=all --security-opt no-new-privileges --read-only --tmpfs /tmp \
+    --device "${node}" \
+    -v adb-broker-keys:/var/lib/adb-broker:U \
+    -e ADB_BROKER_SERIAL="${ADB_SERIAL}" -e ADB_BROKER_PACKAGES="${ADB_PACKAGES}" \
+    "${mounts[@]}" \
+    "${ADB_IMAGE}" >/dev/null
+}
+
 # The review broker (docs/LAYERS.md, "Review broker"): holds a Codex login
 # of its own and runs the blind cross review for an L2 run given its socket
 # (`l2 --review`). Every L2 engine mounts its socket folder, read only.
@@ -1687,6 +1755,7 @@ start_workbench() {
     -e AIRLOCK_WORKSPACE="${ws}" \
     --hostname "${name:0:63}" \
     -v "$(gh_dir "${S_LEVEL:-hardened}"):/run/gh-broker" \
+    -v "$(adb_dir "${S_LEVEL:-hardened}"):/run/adb-broker" \
     -v "${SSH_DIR}:/run/devcontainer-ssh" \
     -v "${KEY_DIR}:/run/workbench-key:ro,z" \
     -v "$(engine_dir "${ws}"):/run/l2-engine" \
@@ -1735,6 +1804,8 @@ start_helpers() {
   # starts. In a child shell, so its die ends only that.
   (start_review_broker) ||
     echo "workbench: the review broker did not start, so l2 --review has none; podman logs review-broker" >&2
+  (start_adb_broker) ||
+    echo "workbench: the adb broker did not start, so adb in a workbench reaches no device" >&2
 }
 
 cmd_helpers() {
@@ -1745,7 +1816,7 @@ cmd_helpers() {
 # Stopping the proxy cuts every workspace off the network until it is back;
 # the registrations stay, so the next start puts them all back.
 cmd_helpers_down() {
-  podman rm -f -t 5 gh-broker devcontainer-ssh-agent "${PROXY}" review-broker >/dev/null 2>&1 || true
+  podman rm -f -t 5 gh-broker devcontainer-ssh-agent "${PROXY}" review-broker adb-broker >/dev/null 2>&1 || true
   # The agent is gone, and the key with it.
   rm -f "${KEY_DIR}/key-expires" 2>/dev/null || true
 }
@@ -1783,6 +1854,12 @@ cmd_restart_review_broker() {
   echo "workbench: review broker restarted"
 }
 
+cmd_restart_adb_broker() {
+  [ -n "${ADB_SERIAL}" ] || die "WORKBENCH_ADB_SERIAL is not set, so there is no adb broker (docs/LAYERS.md, Android devices)"
+  restart_shared adb-broker || exit 1
+  echo "workbench: adb broker restarted"
+}
+
 cmd_restart_mirror() {
   mirror_on || die "the package mirror is off (WORKBENCH_MIRROR=${MIRROR})"
   lock_state
@@ -1812,6 +1889,7 @@ restart_shared() {
   devcontainer-ssh-agent) start_ssh_agent ;;
   mirror-gate) start_mirror ;;
   review-broker) start_review_broker ;;
+  adb-broker) start_adb_broker ;;
   esac
 }
 
@@ -1828,6 +1906,7 @@ shared_image() {
   devcontainer-ssh-agent) wb_image claude ;;
   mirror-gate) echo "${GATE_IMAGE}" ;;
   review-broker) echo "${REVIEW_IMAGE}" ;;
+  adb-broker) echo "${ADB_IMAGE}" ;;
   esac
 }
 
@@ -1840,6 +1919,7 @@ shared_restart() {
   devcontainer-ssh-agent) echo "host/workbench restart-ssh-agent, then unlock again (it forgets the key)" ;;
   mirror-gate) echo "host/workbench restart-mirror (an install running then fails)" ;;
   review-broker) echo "host/workbench restart-review-broker (a review running then fails)" ;;
+  adb-broker) echo "host/workbench restart-adb-broker (an adb command running then fails, and it forgets what it installed)" ;;
   esac
 }
 
@@ -1872,7 +1952,7 @@ shared_in_use() {
 # all.
 refresh_shared() {
   local s stale=()
-  for s in "${PROXY}" gh-broker devcontainer-ssh-agent mirror-gate review-broker; do
+  for s in "${PROXY}" gh-broker devcontainer-ssh-agent mirror-gate review-broker adb-broker; do
     [ "${s}" != mirror-gate ] || mirror_on || continue
     if behind "${s}"; then stale+=("${s}"); fi
   done
@@ -2219,7 +2299,7 @@ sync_l2() {
 }
 
 cmd_status() {
-  podman ps -a --filter name='^(egress-proxy.*|mirror-.*|gh-broker|review-broker|devcontainer-ssh-agent|workbench-.*|l2-engine-.*)$' \
+  podman ps -a --filter name='^(egress-proxy.*|mirror-.*|gh-broker|review-broker|adb-broker|devcontainer-ssh-agent|workbench-.*|l2-engine-.*)$' \
     --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
 }
 
@@ -2263,7 +2343,7 @@ stop_shared_if_idle() {
 # the review broker and the ssh-agent. Their volumes (the proxy's cache, the mirror's cache,
 # admin password and malicious package lists) stay, so the next start is warm.
 stop_shared() {
-  podman rm -f -t 5 mirror-gate mirror-nexus "${PROXY}" gh-broker review-broker devcontainer-ssh-agent >/dev/null 2>&1 || true
+  podman rm -f -t 5 mirror-gate mirror-nexus "${PROXY}" gh-broker review-broker adb-broker devcontainer-ssh-agent >/dev/null 2>&1 || true
   rm -f "${EGRESS_DIR}/airlock-mirror.conf" "${EGRESS_DIR}/airlock-review.conf"
   podman network rm "${MIRROR_NET}" "${REVIEW_NET}" >/dev/null 2>&1 || true
 }
@@ -2990,6 +3070,7 @@ restart-ssh-agent) cmd_restart_ssh_agent ;;
 restart-mirror) cmd_restart_mirror ;;
 review-login) cmd_review_login ;;
 restart-review-broker) cmd_restart_review_broker ;;
+restart-adb-broker) cmd_restart_adb_broker ;;
 install-units) cmd_install_units ;;
 -h | --help | help) sed -n '3,/^    2  usage error$/p' "$0" ;;
 *)

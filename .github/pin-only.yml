@@ -26,6 +26,7 @@ allowed_paths:
   - images/egress-proxy/Dockerfile
   - images/mirror-gate/Dockerfile
   - images/review-broker/Dockerfile
+  - images/adb-broker/Dockerfile
   - images/podman-nested/Dockerfile
   - tests/requirements.in
   - tests/requirements.txt

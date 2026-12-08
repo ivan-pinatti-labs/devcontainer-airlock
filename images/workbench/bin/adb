@@ -1,0 +1,116 @@
+#!/usr/bin/python3
+"""adb, answered by the adb broker.
+
+The workbench holds no Android device. This sends a command to the adb
+broker over a unix socket; the broker runs it on the one device the host
+gave it, if the command is allowed at this session's level, and returns the
+output and exit status. See docs/LAYERS.md, "Android devices".
+
+The commands are the broker's own, a few fixed forms, not adb's:
+
+  adb devices
+  adb install APK
+  adb start PACKAGE
+  adb logcat PACKAGE [LINES]
+  adb screencap PACKAGE OUT.png
+  adb ui PACKAGE
+  adb input PACKAGE tap X Y | swipe X1 Y1 X2 Y2 [MS] | text TEXT | keyevent CODE
+  adb stop PACKAGE
+  adb uninstall PACKAGE
+  adb clear PACKAGE
+
+An APK is read here, in the workbench, and sent after the request; the
+broker never reads a path. A screenshot comes back as data and is written
+here, to OUT.png.
+
+Exit status codes:
+  1    a file could not be read or written
+  2    usage
+  124  no reply from the broker within TIMEOUT seconds
+  126  the broker refused the command (the message says why)
+  127  the broker is not reachable (or this call ran inside Claude Code's
+        command sandbox, which says so), or the connection to it failed
+  any  otherwise, the exit status of adb on the broker's side
+"""
+import base64
+import errno
+import json
+import os
+import socket
+import sys
+
+# The broker gives adb 300 s; an install of a large APK takes most of it.
+TIMEOUT = 330
+USAGE = __doc__.split("\n\n")[3]
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        sys.stdout.write(USAGE + "\n")
+        return 0 if argv else 2
+    out_path, payload = None, b""
+    if argv[0] == "install":
+        if len(argv) != 2:
+            sys.stderr.write("adb: install takes one APK\n")
+            return 2
+        try:
+            with open(argv[1], "rb") as f:
+                payload = f.read()
+        except OSError as e:
+            sys.stderr.write(f"adb: cannot read {argv[1]} ({e.strerror})\n")
+            return 1
+        argv = ["install"]
+    elif argv[0] == "screencap":
+        if len(argv) != 3:
+            sys.stderr.write("adb: screencap takes a package and the file to write\n")
+            return 2
+        out_path, argv = argv[2], argv[:2]
+    path = os.environ.get("ADB_BROKER_SOCK", "/run/adb-broker/adb.sock")
+    try:
+        s = socket.socket(socket.AF_UNIX)
+    except OSError as e:
+        if e.errno != errno.EPERM:
+            sys.stderr.write(f"adb: cannot open a unix socket ({e.strerror})\n")
+            return 127
+        sys.stderr.write(
+            "adb: no unix socket can be opened here, so this call most likely ran inside the "
+            "agent's command sandbox, which blocks the adb broker's socket.\n"
+            "adb: run adb as a command of its own: no loop, pipe, redirect, `&&` or `cd` "
+            "around it (docs/LAYERS.md, \"The coding agents\").\n")
+        return 127
+    try:
+        s.settimeout(TIMEOUT)
+        s.connect(path)
+    except OSError as e:
+        sys.stderr.write(
+            f"adb: the adb broker is not reachable at {path} ({e.strerror}).\n"
+            "adb: the host starts it when WORKBENCH_ADB_SERIAL names a connected device "
+            "(docs/LAYERS.md, \"Android devices\")\n")
+        return 127
+    try:
+        s.sendall((json.dumps({"argv": argv, "length": len(payload)}) + "\n").encode())
+        if payload:
+            s.sendall(payload)
+        s.shutdown(socket.SHUT_WR)
+        raw = b"".join(iter(lambda: s.recv(65536), b""))
+    except socket.timeout:
+        sys.stderr.write(f"adb: no reply from the adb broker after {TIMEOUT}s\n")
+        return 124
+    except OSError as e:
+        sys.stderr.write(f"adb: the connection to the adb broker failed ({e.strerror})\n")
+        return 127
+    reply = json.loads(raw or b'{"rc":1,"out":"","err":"adb: empty reply from broker\\n"}')
+    sys.stdout.write(reply["out"])
+    sys.stderr.write(reply["err"])
+    if out_path and reply.get("data"):
+        try:
+            with open(out_path, "wb") as f:
+                f.write(base64.b64decode(reply["data"]))
+        except OSError as e:
+            sys.stderr.write(f"adb: cannot write {out_path} ({e.strerror})\n")
+            return 1
+    return reply["rc"]
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

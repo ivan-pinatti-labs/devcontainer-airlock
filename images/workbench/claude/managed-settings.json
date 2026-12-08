@@ -64,6 +64,7 @@
       "git *",
       "podman *",
       "gh *",
+      "adb *",
       "ssh-add -l",
       "airlock-worktree *"
     ]

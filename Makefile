@@ -68,6 +68,7 @@ KCOV_IMAGE ?= docker.io/kcov/kcov:latest@sha256:3eb522881b4e02bda3509bc492ee50df
 # imports fails the gate instead of dropping out of the report.
 PYTHON_SOURCES := \
 	host/scrub-scan \
+	images/adb-broker/broker.py \
 	images/egress-proxy/bin/egress-refresh \
 	images/gh-broker/broker.py \
 	images/l2/bin/airlock-review \
@@ -77,6 +78,7 @@ PYTHON_SOURCES := \
 	images/mirror-gate/lib/filters.py \
 	images/mirror-gate/lib/osvdb.py \
 	images/review-broker/broker.py \
+	images/workbench/bin/adb \
 	images/workbench/bin/gh \
 	images/workbench/bin/route-to-l2 \
 	scripts/extension-index.py \
