@@ -1532,20 +1532,20 @@ start_adb_broker() {
   done
   chmod 700 "${ADB_DIR}"
   # With the serial unset, none runs: one left from before is stopped. One
-  # started with other settings than these is replaced.
-  if [ -z "${ADB_SERIAL}" ]; then
-    if running adb-broker; then
-      podman rm -f -t 5 adb-broker >/dev/null 2>&1 || true
-      echo "workbench: WORKBENCH_ADB_SERIAL is unset, so the adb broker is stopped" >&2
-    fi
-    return 0
-  fi
+  # started with other settings than these is removed before anything else,
+  # so a new setting that fails leaves no broker on the old device.
   want="${ADB_SERIAL}|${ADB_PACKAGES}"
   if running adb-broker; then
-    [ "$(podman inspect --format '{{index .Config.Labels "workbench.adb"}}' adb-broker 2>/dev/null)" = "${want}" ] && return 0
-    echo "workbench: the adb broker runs with other settings than WORKBENCH_ADB_SERIAL and WORKBENCH_ADB_PACKAGES now, so it is replaced" >&2
+    [ -n "${ADB_SERIAL}" ] && [ "$(podman inspect --format '{{index .Config.Labels "workbench.adb"}}' adb-broker 2>/dev/null)" = "${want}" ] && return 0
+    podman rm -f -t 5 adb-broker >/dev/null 2>&1 || true
+    if [ -z "${ADB_SERIAL}" ]; then
+      echo "workbench: WORKBENCH_ADB_SERIAL is unset, so the adb broker is stopped" >&2
+    else
+      echo "workbench: the adb broker ran with other settings than WORKBENCH_ADB_SERIAL and WORKBENCH_ADB_PACKAGES now, so it is replaced" >&2
+    fi
   fi
-  [ -n "${ADB_PACKAGES}" ] ||
+  [ -n "${ADB_SERIAL}" ] || return 0
+  [ -n "${ADB_PACKAGES//[, ]/}" ] ||
     die "WORKBENCH_ADB_SERIAL is set, so set WORKBENCH_ADB_PACKAGES to the package names the adb broker may install, as patterns"
   podman image exists "${ADB_IMAGE}" ||
     die "no ${ADB_IMAGE}, so no adb broker: host/workbench build or pull"
@@ -1565,6 +1565,14 @@ start_adb_broker() {
     -e ADB_BROKER_SERIAL="${ADB_SERIAL}" -e ADB_BROKER_PACKAGES="${ADB_PACKAGES}" \
     "${mounts[@]}" \
     "${ADB_IMAGE}" >/dev/null
+  # Started is not serving: it stops at once on a setting it refuses.
+  for _ in $(seq 1 50); do
+    podman logs adb-broker 2>&1 | grep -q 'listening on' && return 0
+    running adb-broker || break
+    sleep 0.1
+  done
+  podman logs adb-broker 2>&1 | tail -3 >&2
+  die "the adb broker did not start; podman logs adb-broker"
 }
 
 # The review broker (docs/LAYERS.md, "Review broker"): holds a Codex login
@@ -1769,7 +1777,7 @@ start_workbench() {
     -e AIRLOCK_WORKSPACE="${ws}" \
     --hostname "${name:0:63}" \
     -v "$(gh_dir "${S_LEVEL:-hardened}"):/run/gh-broker" \
-    -v "$(adb_dir "${S_LEVEL:-hardened}"):/run/adb-broker" \
+    -v "$(adb_dir "${S_LEVEL:-hardened}"):/run/adb-broker:ro" \
     -v "${SSH_DIR}:/run/devcontainer-ssh" \
     -v "${KEY_DIR}:/run/workbench-key:ro,z" \
     -v "$(engine_dir "${ws}"):/run/l2-engine" \

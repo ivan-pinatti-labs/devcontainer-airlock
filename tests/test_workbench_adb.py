@@ -183,3 +183,26 @@ def test_client_empty_reply(sock, capsys, monkeypatch):
     assert client.main(["devices"]) == 1
     assert "empty reply" in capsys.readouterr().err
     server.close()
+
+
+def test_client_reads_a_refusal_sent_before_the_apk_was_read(sock, tmp_path):
+    apk = tmp_path / "big.apk"
+    apk.write_bytes(b"x" * (16 << 20))
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(sock))
+    server.listen()
+
+    def refuse_early():
+        conn, _ = server.accept()
+        conn.makefile("rb").readline()
+        conn.sendall(
+            json.dumps(
+                {"rc": 75, "out": "", "err": "adb-broker: busy, try again\n"}
+            ).encode()
+        )
+        conn.shutdown(socket.SHUT_RDWR)
+        conn.close()
+
+    threading.Thread(target=refuse_early, daemon=True).start()
+    assert client.main(["install", str(apk)]) == 75
+    server.close()

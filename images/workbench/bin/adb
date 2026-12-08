@@ -90,9 +90,14 @@ def main(argv):
         return 127
     try:
         s.sendall((json.dumps({"argv": argv, "length": len(payload)}) + "\n").encode())
-        if payload:
-            s.sendall(payload)
-        s.shutdown(socket.SHUT_WR)
+        try:
+            if payload:
+                s.sendall(payload)
+            s.shutdown(socket.SHUT_WR)
+        except (BrokenPipeError, ConnectionResetError):
+            # The broker answered (busy, or refused) without reading the
+            # APK; its reply is still there to read.
+            pass
         raw = b"".join(iter(lambda: s.recv(65536), b""))
     except socket.timeout:
         sys.stderr.write(f"adb: no reply from the adb broker after {TIMEOUT}s\n")

@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import socket
 import subprocess
 import threading
@@ -23,7 +24,6 @@ broker = load("images/adb-broker/broker.py", "adb_broker")
 
 PKG = "dev.example.app.debug"
 STAMP = "2026-12-08 10:00:00"
-DUMPSYS = f"Packages:\n  Package [{PKG}]\n    lastUpdateTime={STAMP}\n"
 POLICIES = broker.read_lists(str(ETC))
 
 
@@ -33,27 +33,43 @@ class Done:
 
 
 class Runner:
-    """subprocess.run for the broker: the first answer whose key is a
-    substring of the joined command line, else success with no output.
-    `dumpsys package` answers with STAMP unless given otherwise."""
+    """subprocess.run for the broker. A device holding `packages` (name:
+    last update time): `dumpsys package NAME` describes one that is there,
+    and an install puts the package aapt last named there. `answers` go
+    first: the first whose key is a substring of the command line."""
 
-    def __init__(self, answers=None):
-        self.answers = {"dumpsys package": Done(0, DUMPSYS), **(answers or {})}
+    def __init__(self, answers=None, packages=None):
+        self.answers = answers or {}
+        self.packages = {PKG: STAMP} if packages is None else dict(packages)
         self.calls = []
+        self.installing = None
 
     def __call__(self, cmd, **kwargs):
         line = " ".join(cmd)
         self.calls.append(line)
+        text = kwargs.get("text", True)
         for key, answer in self.answers.items():
             if key in line:
                 if isinstance(answer, Exception):
                     raise answer
+                m = (
+                    re.search(r"name='([^']+)'", answer.stdout)
+                    if key == "aapt dump"
+                    else None
+                )
+                self.installing = m.group(1) if m else self.installing
                 return answer
-        return Done(
-            0,
-            "" if kwargs.get("text", True) else b"",
-            "" if kwargs.get("text", True) else b"",
-        )
+        if "dumpsys package" in line:
+            name = line.rsplit(" ", 1)[-1]
+            if name in self.packages:
+                return Done(
+                    0,
+                    f"Packages:\n  Package [{name}]\n    lastUpdateTime={self.packages[name]}\n",
+                )
+            return Done(0, "Activity Resolver Table:\n")
+        if " install -r " in line and self.installing:
+            self.packages[self.installing] = STAMP
+        return Done(0, "" if text else b"", "" if text else b"")
 
     def ran(self, text):
         return any(text in c for c in self.calls)
@@ -66,10 +82,10 @@ def state(tmp_path):
 
 @pytest.fixture
 def make(state):
-    """A device with the broker's own PKG installed, at STAMP."""
+    """A device the broker installed PKG on, at STAMP."""
 
-    def make(answers=None, installed=(PKG,), patterns=("*.debug",)):
-        d = broker.Device("TAB123", list(patterns), Runner(answers), state)
+    def make(answers=None, installed=(PKG,), patterns=("*.debug",), packages=None):
+        d = broker.Device("TAB123", list(patterns), Runner(answers, packages), state)
         d.installed.update({p: STAMP for p in installed})
         return d
 
@@ -83,6 +99,9 @@ def saved(state):
 
 def run(d, argv, level="unattended", apk=None):
     return broker.handle(d, POLICIES[level], argv, apk)
+
+
+OFFLINE = Done(1, "", "error: device offline\n")
 
 
 # The lists -------------------------------------------------------------------
@@ -139,8 +158,9 @@ def test_patterns_are_comma_separated():
 def test_installs_are_kept_across_a_restart(state):
     with open(state, "w") as f:
         json.dump({PKG: STAMP, "not a package": STAMP, "dev.other.debug": 7}, f)
-    d = broker.Device("TAB123", ["*.debug"], Runner(), state)
-    assert d.installed == {PKG: STAMP}
+    assert broker.Device("TAB123", ["*.debug"], Runner(), state).installed == {
+        PKG: STAMP
+    }
 
 
 @pytest.mark.parametrize("text", ["not json", "[1, 2]"])
@@ -151,7 +171,7 @@ def test_a_state_file_it_cannot_read_is_no_install(state, text):
 
 
 def test_a_package_changed_since_its_install_is_dropped(make, state):
-    d = make({"dumpsys package": Done(0, "    lastUpdateTime=2026-12-09 08:00:00\n")})
+    d = make(packages={PKG: "2026-12-09 08:00:00"})
     result = run(d, ["start", PKG])
     assert result["rc"] == 126
     assert "device owner's now" in result["err"]
@@ -161,9 +181,25 @@ def test_a_package_changed_since_its_install_is_dropped(make, state):
 
 
 def test_a_package_gone_from_the_device_is_dropped(make):
-    d = make({"dumpsys package": Done(0, "Unable to find package\n")})
+    d = make(packages={})
     assert run(d, ["logcat", PKG])["rc"] == 126
     assert d.installed == {}
+
+
+def test_a_device_that_does_not_answer_forgets_nothing(make):
+    d = make({"dumpsys package": OFFLINE})
+    result = run(d, ["start", PKG])
+    assert result == {
+        "rc": 1,
+        "out": "",
+        "err": "adb-broker: the device did not answer (error: device offline)\n",
+    }
+    assert d.installed == {PKG: STAMP}
+    assert not d.run.ran("monkey")
+
+
+def test_an_empty_answer_is_no_answer(make):
+    assert run(make({"dumpsys package": Done(0, "")}), ["start", PKG])["rc"] == 1
 
 
 # Refusals that hold at every level -------------------------------------------
@@ -247,10 +283,7 @@ def test_devices_says_when_it_is_not_connected(make):
 
 def test_install_records_a_package_that_matches(make, state):
     d = make(
-        {
-            "aapt dump": Done(0, "package: name='dev.new.debug' versionCode='1'\n"),
-            "pm path": Done(1, ""),
-        },
+        {"aapt dump": Done(0, "package: name='dev.new.debug' versionCode='1'\n")},
         installed=(),
     )
     assert run(d, ["install"], apk="u.apk")["rc"] == 0
@@ -267,17 +300,24 @@ def test_install_refuses_a_package_no_pattern_matches(make):
     assert not d.run.ran(" install ")
 
 
-def test_install_refuses_to_replace_the_owners_package(make):
-    d = make(
-        {
-            "aapt dump": Done(0, f"package: name='{PKG}'\n"),
-            "pm path": Done(0, "package:/data/app/base.apk\n"),
-        },
-        installed=(),
-    )
+def test_install_refuses_to_replace_the_owners_package_in_any_user(make):
+    d = make({"aapt dump": Done(0, f"package: name='{PKG}'\n")}, installed=())
     result = run(d, ["install"], apk="u.apk")
     assert result["rc"] == 126
     assert "device owner's" in result["err"]
+    assert d.run.ran(f"shell dumpsys package {PKG}")
+
+
+def test_install_on_a_device_that_does_not_answer(make):
+    d = make(
+        {
+            "aapt dump": Done(0, "package: name='dev.new.debug'\n"),
+            "dumpsys package": OFFLINE,
+        },
+        installed=(),
+    )
+    assert run(d, ["install"], apk="u.apk")["rc"] == 1
+    assert not d.run.ran(" install -r ")
 
 
 def test_install_replaces_its_own_package(make):
@@ -287,10 +327,8 @@ def test_install_replaces_its_own_package(make):
 
 def test_install_will_not_replace_its_own_package_changed_since(make):
     d = make(
-        {
-            "aapt dump": Done(0, f"package: name='{PKG}'\n"),
-            "dumpsys package": Done(0, "    lastUpdateTime=2026-12-09 08:00:00\n"),
-        }
+        {"aapt dump": Done(0, f"package: name='{PKG}'\n")},
+        packages={PKG: "2026-12-09 08:00:00"},
     )
     assert run(d, ["install"], apk="u.apk")["rc"] == 126
     assert not d.run.ran(" install -r ")
@@ -305,7 +343,6 @@ def test_a_failed_install_records_nothing(make):
     d = make(
         {
             "aapt dump": Done(0, "package: name='dev.new.debug'\n"),
-            "pm path": Done(1, ""),
             "install -r": Done(1, "", "INSTALL_FAILED\n"),
         },
         installed=(),
@@ -341,21 +378,17 @@ def test_a_failed_uninstall_keeps_the_package_in_reach(make):
     assert PKG in d.installed
 
 
+ALL_PACKAGES = f"package:com.owner.mail uid:10100\npackage:{PKG} uid:10234\n"
+
+
 def test_logcat_reads_the_packages_uid(make):
-    d = make(
-        {
-            "list packages -U": Done(
-                0, f"package:{PKG}.other uid:1\npackage:{PKG} uid:10234\n"
-            ),
-            "logcat": Done(0, "line\n"),
-        }
-    )
+    d = make({"list packages -U": Done(0, ALL_PACKAGES), "logcat": Done(0, "line\n")})
     assert run(d, ["logcat", PKG, "50"]) == {"rc": 0, "out": "line\n", "err": ""}
     assert d.run.ran("logcat -d -t 50 --uid=10234")
 
 
 def test_logcat_lines_are_capped_and_default(make):
-    d = make({"list packages -U": Done(0, f"package:{PKG} uid:10234\n")})
+    d = make({"list packages -U": Done(0, ALL_PACKAGES)})
     run(d, ["logcat", PKG, "9999"])
     run(d, ["logcat", PKG])
     assert d.run.ran(f"-t {broker.MAX_LINES} ")
@@ -367,9 +400,22 @@ def test_logcat_takes_a_number_only(make, rest):
     assert run(make(), ["logcat", PKG, *rest])["rc"] == 126
 
 
-def test_logcat_without_a_uid(make):
-    d = make({"list packages -U": Done(1, f"package:{PKG} uid:1\n")})
-    assert run(d, ["logcat", PKG])["rc"] == 1
+def test_logcat_refuses_a_shared_uid(make):
+    d = make(
+        {
+            "list packages -U": Done(
+                0, f"package:com.owner.companion uid:10234\npackage:{PKG} uid:10234\n"
+            )
+        }
+    )
+    result = run(d, ["logcat", PKG])
+    assert result["rc"] == 126
+    assert "no uid of its own" in result["err"]
+    assert not d.run.ran("logcat -d")
+
+
+def test_logcat_without_an_answer(make):
+    assert run(make({"list packages -U": OFFLINE}), ["logcat", PKG])["rc"] == 1
 
 
 # The screen: checked on the device, in the same shell ------------------------
@@ -393,8 +439,18 @@ def test_the_check_and_the_command_are_one_device_shell(make):
     d = make()
     run(d, ["input", PKG, "tap", "10", "20"])
     script = d.run.calls[-1]
-    assert script.startswith("adb -s TAB123 shell top=")
-    assert f'*" {PKG}/"*) input tap 10 20 ;;' in script
+    assert script.startswith('adb -s TAB123 shell case "$(dumpsys activity activities')
+    assert f'*" {PKG}/"*) ;;' in script
+    assert script.endswith("esac; input tap 10 20 || exit $?")
+
+
+def test_what_reads_the_screen_is_checked_again_after(make):
+    d = make({"exec-out cat": Done(0, b"\x89PNG", b"")})
+    run(d, ["screencap", PKG])
+    script = next(c for c in d.run.calls if "screencap -p" in c)
+    after = script.split("|| exit $?; ", 1)[1]
+    assert after.startswith('case "$(dumpsys activity activities')
+    assert f"rm -f {broker.SCRATCH}.png; echo {broker.NOT_IN_FRONT}; exit 3" in after
 
 
 def test_screencap_returns_the_png_as_data(make):
@@ -402,7 +458,6 @@ def test_screencap_returns_the_png_as_data(make):
     result = run(d, ["screencap", PKG])
     assert result["rc"] == 0
     assert base64.b64decode(result["data"]) == b"\x89PNG"
-    assert d.run.ran(f"screencap -p {broker.SCRATCH}.png")
     assert d.run.ran(f"shell rm -f {broker.SCRATCH}.png")
 
 
@@ -454,7 +509,7 @@ def test_ui_with_no_dump(make):
     }
 
 
-def test_ui_not_in_front_and_failed(make):
+def test_ui_that_fails_on_the_device(make):
     d = make({"topResumedActivity": Done(2, "", "uiautomator: error\n")})
     assert run(d, ["ui", PKG])["rc"] == 2
 
@@ -482,7 +537,7 @@ def test_view_trees():
 def test_input_takes_fixed_forms(make, rest, sent):
     d = make()
     assert run(d, ["input", PKG, *rest])["rc"] == 0
-    assert d.run.ran(f"*) {sent} ;;")
+    assert d.run.ran(f"; {sent} || exit $?")
 
 
 @pytest.mark.parametrize(
@@ -511,10 +566,6 @@ def test_the_device_quotes_shell_arguments(make):
     d = make()
     d.shell("input", "text", "a;b")
     assert d.run.calls[-1] == "adb -s TAB123 shell input text 'a;b'"
-
-
-def test_present(make):
-    assert make({"pm path": Done(0, "package:/x\n")}).present(PKG)
 
 
 # Requests over the socket ----------------------------------------------------
@@ -552,19 +603,19 @@ def test_serve_logs_a_refusal(make, capsys):
     assert 'REFUSE unattended ["shell"]' in capsys.readouterr().out
 
 
-def test_serve_writes_the_apk_and_removes_it(state, tmp_path, monkeypatch):
+def test_serve_writes_the_apk_and_removes_it(make, tmp_path, monkeypatch):
     monkeypatch.setattr(broker.tempfile, "tempdir", str(tmp_path))
+    d = make({"aapt dump": Done(0, "package: name='dev.new.debug'\n")}, installed=())
     seen = {}
+    real = d.run
 
     def adb(cmd, **kwargs):
         if cmd[0] == "aapt":
             with open(cmd[-1], "rb") as f:
                 seen["bytes"] = f.read()
-            return Done(0, "package: name='dev.new.debug'\n")
-        line = " ".join(cmd)
-        return Done(1 if "pm path" in line else 0, DUMPSYS if "dumpsys" in line else "")
+        return real(cmd, **kwargs)
 
-    d = broker.Device("TAB123", ["*.debug"], adb, state)
+    d.run = adb
     assert serve(request(["install"], b"APK" * 1000), d)["rc"] == 0
     assert seen["bytes"] == b"APK" * 1000
     assert sorted(os.listdir(tmp_path)) == ["installed.json"]
@@ -632,6 +683,17 @@ def test_serve_says_when_the_apk_ends_early(make, tmp_path, monkeypatch):
     assert os.listdir(tmp_path) == []
 
 
+def test_a_request_that_trickles_in_is_cut_off(make, monkeypatch):
+    monkeypatch.setattr(broker, "READ_TIMEOUT", 0.2)
+    a, b = socket.socketpair()
+    a.sendall(b'{"argv": ["devices"]')
+    slots = threading.BoundedSemaphore(1)
+    slots.acquire()
+    broker.serve(b, "hardened", make(), POLICIES, slots)
+    assert slots.acquire(blocking=False)
+    a.close()
+
+
 def test_a_client_that_goes_away_frees_its_slot(make):
     a, b = socket.socketpair()
     a.close()
@@ -641,38 +703,48 @@ def test_a_client_that_goes_away_frees_its_slot(make):
     assert slots.acquire(blocking=False)
 
 
+class Listener:
+    """A listening socket whose accept() hands out `conn`."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    def accept(self):
+        return self.conn, None
+
+
+class GoneClient:
+    def sendall(self, data):
+        raise BrokenPipeError(32, "Broken pipe")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 def test_accept_answers_busy_when_the_slots_are_taken(make):
-    server = socket.socket(socket.AF_UNIX)
-    path = os.path.join(os.path.dirname(make().state), "s.sock")
-    server.bind(path)
-    server.listen()
-    c = socket.socket(socket.AF_UNIX)
-    c.connect(path)
+    a, b = socket.socketpair()
     slots = threading.BoundedSemaphore(1)
     slots.acquire()
-    broker.accept(server, "hardened", make(), POLICIES, slots)
-    assert json.loads(c.makefile("rb").read())["rc"] == 75
-    server.close()
+    broker.accept(Listener(b), "hardened", make(), POLICIES, slots)
+    assert json.loads(a.makefile("rb").read())["rc"] == 75
+
+
+def test_a_busy_reply_to_a_client_gone_stops_nothing(make):
+    slots = threading.BoundedSemaphore(1)
+    slots.acquire()
+    broker.accept(Listener(GoneClient()), "hardened", make(), POLICIES, slots)
 
 
 def test_accept_serves_on_a_thread(make):
-    server = socket.socket(socket.AF_UNIX)
-    path = os.path.join(os.path.dirname(make().state), "t.sock")
-    server.bind(path)
-    server.listen()
-    c = socket.socket(socket.AF_UNIX)
-    c.connect(path)
-    c.sendall(request(["devices"]))
-    c.shutdown(socket.SHUT_WR)
-    broker.accept(
-        server,
-        "hardened",
-        make({"get-state": Done(0, "device\n")}),
-        POLICIES,
-        threading.BoundedSemaphore(1),
-    )
-    assert json.loads(c.makefile("rb").read())["rc"] == 0
-    server.close()
+    a, b = socket.socketpair()
+    a.sendall(request(["devices"]))
+    a.shutdown(socket.SHUT_WR)
+    d = make({"get-state": Done(0, "device\n")})
+    broker.accept(Listener(b), "hardened", d, POLICIES, threading.BoundedSemaphore(1))
+    assert json.loads(a.makefile("rb").read())["rc"] == 0
 
 
 def test_listen_makes_a_socket_per_level_folder(tmp_path, monkeypatch, capsys):

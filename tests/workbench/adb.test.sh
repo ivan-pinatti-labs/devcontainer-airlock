@@ -38,6 +38,8 @@ check "a restart without a serial says none runs" 0 out "workbench: WORKBENCH_AD
 export WORKBENCH_ADB_SERIAL=TAB123
 run "${wb}" restart-adb-broker
 check "a serial wants package patterns" 1 err "workbench: WORKBENCH_ADB_SERIAL is set, so set WORKBENCH_ADB_PACKAGES"
+WORKBENCH_ADB_PACKAGES=", ," run "${wb}" restart-adb-broker
+check "commas alone are no patterns" 1 err "workbench: WORKBENCH_ADB_SERIAL is set, so set WORKBENCH_ADB_PACKAGES"
 export WORKBENCH_ADB_PACKAGES='*.debug'
 
 run "${wb}" restart-adb-broker
@@ -62,7 +64,7 @@ check "helpers with it running" 0 out "workbench: helpers up"
 refute "leave it running" "podman run -d --name adb-broker"
 
 WORKBENCH_ADB_PACKAGES='dev.example.*' run "${wb}" helpers
-check "other package patterns replace it" 0 err "workbench: the adb broker runs with other settings than WORKBENCH_ADB_SERIAL and WORKBENCH_ADB_PACKAGES now, so it is replaced"
+check "other package patterns replace it" 0 err "workbench: the adb broker ran with other settings than WORKBENCH_ADB_SERIAL and WORKBENCH_ADB_PACKAGES now, so it is replaced"
 check "on the new ones" 0 calls "-e ADB_BROKER_PACKAGES=dev.example.*"
 
 WORKBENCH_ADB_SERIAL='' run "${wb}" helpers
@@ -80,6 +82,22 @@ rm -f "${PODMAN_STATE}/img/localhost_airlock-adb-broker_local"
 run "${wb}" helpers
 check "one that cannot start leaves the other helpers up" 0 out "workbench: helpers up"
 check "and says adb reaches no device" 0 err "workbench: the adb broker did not start, so adb in a workbench reaches no device"
+
+# Started, then stopped at once on a setting the broker refuses.
+image localhost/airlock-adb-broker:local sha256:adb
+touch "${PODMAN_STATE}/dies/adb-broker"
+echo "adb-broker: set ADB_BROKER_PACKAGES" >"${PODMAN_STATE}/start-logs/adb-broker"
+run "${wb}" restart-adb-broker
+check "a broker that stops at once is no restart" 1 err "workbench: the adb broker did not start; podman logs adb-broker"
+check "with what it said" 1 err "adb-broker: set ADB_BROKER_PACKAGES"
+rm -f "${PODMAN_STATE}/dies/adb-broker" "${PODMAN_STATE}/start-logs/adb-broker"
+
+# A new device that is not plugged in leaves no broker on the old one.
+run "${wb}" restart-adb-broker
+WORKBENCH_ADB_SERIAL=PHONE9 run "${wb}" helpers
+check "a new serial removes the old broker first" 0 calls "podman rm -f -t 5 adb-broker"
+check "and says the new device is missing" 0 err "workbench: no USB device with serial PHONE9 is connected"
+refute "starting none on the old one" "podman run -d --name adb-broker"
 
 run "${wb}" helpers-down
 check "helpers-down removes it with the others" 0 calls "review-broker adb-broker"

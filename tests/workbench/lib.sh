@@ -318,6 +318,7 @@ case "$1" in
           egress-proxy) echo "Accepting HTTP Socket connections" >"${d}/logs" ;;
           mirror-gate) echo "mirror-gate: listening on 8081" >"${d}/logs" ;;
           review-broker) echo "review-broker: listening on /run/review-broker/review.sock" >"${d}/logs" ;;
+          adb-broker) echo "adb-broker: hardened listening on /run/adb-broker/hardened/adb.sock: devices" >"${d}/logs" ;;
         esac
       fi
       [ -f "${S}/dies/${name}" ] || touch "${d}/running"

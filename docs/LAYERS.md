@@ -884,7 +884,11 @@ comment after it), with the device plugged in over USB and USB debugging on.
 broker's key, once; the key is kept in the `adb-broker-keys` volume. After
 plugging the device in again, `host/workbench restart-adb-broker`. Changing
 either setting replaces the running broker at the next `up`; unsetting the
-serial stops it.
+serial stops it. A workbench that was already running when its image or
+this setting changed has neither the `adb` client nor the socket: stop its
+session and attach it again (or `host/workbench down`, then `up`). A
+session gets its level's socket folder read only, so no workbench can put a
+socket of its own in the broker's place for another.
 
 Why a broker, and not the device in L2: a device holds personal data an
 adb shell reads, and it has a network of its own, which `adb shell`,

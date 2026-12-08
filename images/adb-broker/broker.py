@@ -40,8 +40,12 @@ in the code at every level:
   them), and a package updated or replaced since by anything else is
   dropped, as the device owner's.
 - What sees or touches the screen runs on the device behind a check, in the
-  same shell, that the package's activity is the one in front. Keys are a
-  few that act inside an app (no home, app switch, power or volume).
+  same shell, that the package's activity is the one in front, and what reads
+  the screen is checked again after it and thrown away if that changed. Keys
+  are a few that act inside an app (no home, app switch, power or volume).
+- The device is asked about a package in every user (a work profile too),
+  and a device that does not answer fails the request without forgetting
+  anything. A log is read by uid only for a package with a uid of its own.
 - Nothing else: no free form shell, no push or pull, no forward or reverse,
   no root, remount, reboot, tcpip or backup.
 
@@ -163,33 +167,53 @@ class Device:
         what joins and runs them."""
         return self.adb("shell", " ".join(shlex.quote(a) for a in args))
 
+    def package_dump(self, package):
+        """`dumpsys package` for `package`, which knows it in every user
+        (a work profile too), or DeviceError when the device did not
+        answer: an offline device is not an absent package."""
+        rc, out, err = self.shell("dumpsys", "package", package)
+        if rc != 0 or not out.strip():
+            raise DeviceError((err or out or "no answer").strip())
+        return out
+
     def present(self, package):
-        rc, out, _ = self.shell("pm", "path", package)
-        return rc == 0 and out.strip().startswith("package:")
+        """Whether `package` is on the device, in any user."""
+        return f"Package [{package}]" in self.package_dump(package)
 
     def stamp(self, package):
-        """The package's last update time on the device, or None."""
-        _, out, _ = self.shell("dumpsys", "package", package)
+        """The package's last update time on the device, or None when it is
+        not there."""
+        out = self.package_dump(package)
         m = re.search(r"^\s*lastUpdateTime=(.+)$", out, re.M)
-        return m.group(1).strip() if m else None
+        return m.group(1).strip() if f"Package [{package}]" in out and m else None
 
     def uid(self, package):
-        rc, out, _ = self.shell("cmd", "package", "list", "packages", "-U", package)
-        for line in out.splitlines():
-            m = re.match(r"^package:(\S+) uid:(\d+)", line.strip())
-            if rc == 0 and m and m.group(1) == package:
-                return m.group(2)
-        return None
+        """The package's uid, or None when it has none of its own: a uid
+        shared with another package would bring that one's log too."""
+        rc, out, err = self.shell("cmd", "package", "list", "packages", "-U")
+        if rc != 0:
+            raise DeviceError((err or "no answer").strip())
+        uids = dict(m.groups() for m in re.finditer(r"^package:(\S+) uid:(\d+)", out, re.M))
+        mine = uids.get(package)
+        return mine if mine and list(uids.values()).count(mine) == 1 else None
 
-    def guarded(self, package, *command):
-        """`command` run on the device only if `package`'s activity is the
-        one in front, checked in the same device shell."""
-        script = (
-            'top="$(dumpsys activity activities | grep -m 1 -E \'topResumedActivity|mResumedActivity\')"; '
-            f'case "$top" in *" {package}/"*) {" ".join(shlex.quote(c) for c in command)} ;; '
-            f"*) echo {NOT_IN_FRONT}; exit 3 ;; esac"
+    def guarded(self, package, command, then=None):
+        """`command` run on the device only while `package`'s activity is
+        the one in front, checked in the same device shell, before it and,
+        for what reads the screen, after it too: a screen that changed under
+        it is thrown away (`then` is the file it wrote)."""
+        front = (
+            'case "$(dumpsys activity activities | grep -m 1 -E \'topResumedActivity|mResumedActivity\')" in '
+            f'*" {package}/"*) ;; *) %s echo {NOT_IN_FRONT}; exit 3 ;; esac'
         )
+        script = f"{front % ''}; {' '.join(shlex.quote(c) for c in command)} || exit $?"
+        if then:
+            script += f"; {front % ('rm -f ' + shlex.quote(then) + ';')}"
         return self.adb("shell", script)
+
+
+class DeviceError(Exception):
+    """The device did not answer (offline, unplugged, not authorized)."""
 
 
 def refuse(why):
@@ -278,7 +302,7 @@ def view_tree(xml_text, package):
 def screen(device, package, command, path):
     """Run `command` (writing `path` on the device) behind the front check,
     then read `path` back and remove it. (rc, bytes, err) or a refusal."""
-    rc, out, err = device.guarded(package, *command)
+    rc, out, err = device.guarded(package, command, then=path)
     if rc == 3 and NOT_IN_FRONT in out:
         return refuse(f"{package} is not in front, so the screen is not its")
     if rc != 0:
@@ -289,6 +313,15 @@ def screen(device, package, command, path):
 
 
 def handle(device, policy, argv, apk=None):
+    """The reply to one request, at the level whose commands are `policy`;
+    a device that does not answer fails the request and changes nothing."""
+    try:
+        return act(device, policy, argv, apk)
+    except DeviceError as e:
+        return reply(1, "", f"adb-broker: the device did not answer ({e})\n")
+
+
+def act(device, policy, argv, apk=None):
     """The reply to one request, at the level whose commands are `policy`."""
     why = early_refusal(policy, argv, apk is not None)
     if why is not None:
@@ -329,11 +362,11 @@ def handle(device, policy, argv, apk=None):
     if command == "logcat":
         uid = device.uid(package)
         if uid is None:
-            return reply(1, "", f"adb-broker: no uid for {package}\n")
+            return refuse(f"{package} has no uid of its own, so its log would hold another package's too")
         lines = min(int(rest[0]) if rest else 200, MAX_LINES)
         return reply(*device.adb("logcat", "-d", "-t", str(lines), f"--uid={uid}"))
     if command == "input":
-        rc, out, err = device.guarded(package, *args)
+        rc, out, err = device.guarded(package, args)
         if rc == 3 and NOT_IN_FRONT in out:
             return refuse(f"{package} is not in front, so the screen is not its")
         return reply(rc, out, err)
@@ -409,8 +442,16 @@ def receive(conn, policy):
 def serve(conn, level, device, policies, slots=None):
     try:
         with conn:
+            # Each read waits READ_TIMEOUT at most, and the whole request
+            # (an APK included) READ_TIMEOUT in all: a client that trickles
+            # it in has its connection cut, and its slot back.
             conn.settimeout(READ_TIMEOUT)
-            argv, apk, early = receive(conn, policies[level])
+            cut = threading.Timer(READ_TIMEOUT, conn.shutdown, (socket.SHUT_RD,))
+            cut.start()
+            try:
+                argv, apk, early = receive(conn, policies[level])
+            finally:
+                cut.cancel()
             try:
                 if early is not None:
                     result = early
@@ -454,7 +495,11 @@ def accept(sock, level, device, policies, slots):
     conn, _ = sock.accept()
     if not slots.acquire(blocking=False):
         with conn:
-            conn.sendall(json.dumps(reply(75, "", "adb-broker: busy, try again\n")).encode())
+            try:
+                conn.sendall(json.dumps(reply(75, "", "adb-broker: busy, try again\n")).encode())
+            except OSError:
+                # Gone already; nothing to tell, and the others go on.
+                pass
         return
     threading.Thread(target=serve, args=(conn, level, device, policies, slots), daemon=True).start()
 

@@ -8,6 +8,8 @@
     "badging",
     "busnum",
     "plugdev",
+    "RDWR",
+    "uids",
     "socketpair",
     "devnum",
     "dumpsys",
