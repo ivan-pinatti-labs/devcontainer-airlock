@@ -47,7 +47,7 @@ class Runner:
     def __call__(self, cmd, **kwargs):
         line = " ".join(cmd)
         self.calls.append(line)
-        text = kwargs.get("text", True)
+        text = kwargs.get("text") or "encoding" in kwargs
         for key, answer in self.answers.items():
             if key in line:
                 if isinstance(answer, Exception):
@@ -182,7 +182,9 @@ def test_a_package_changed_since_its_install_is_dropped(make, state):
 
 def test_a_package_gone_from_the_device_is_dropped(make):
     d = make(packages={})
-    assert run(d, ["logcat", PKG])["rc"] == 126
+    result = run(d, ["logcat", PKG])
+    assert result["rc"] == 126
+    assert "no longer on the device; install puts it back" in result["err"]
     assert d.installed == {}
 
 
@@ -339,6 +341,19 @@ def test_install_again_after_the_package_was_removed(make, state):
     assert run(d, ["install"], apk="u.apk")["rc"] == 0
     assert d.run.ran(" install -r ")
     assert saved(state) == {PKG: STAMP}
+
+
+def test_an_install_that_times_out_is_kept_pending(make, state):
+    d = make(
+        {
+            "aapt dump": Done(0, "package: name='dev.new.debug'\n"),
+            " install -r ": subprocess.TimeoutExpired("adb", 300),
+        },
+        installed=(),
+    )
+    with pytest.raises(subprocess.TimeoutExpired):
+        run(d, ["install"], apk="u.apk")
+    assert saved(state) == {"dev.new.debug": broker.PENDING}
 
 
 def test_install_refuses_what_aapt_cannot_read(make):
@@ -772,6 +787,44 @@ def test_serve_times_out(make):
     assert serve(request(["devices"]), d)["rc"] == 124
 
 
+def test_a_request_behind_another_is_answered_busy(make, monkeypatch):
+    monkeypatch.setattr(broker, "QUEUE_WAIT", 0.05)
+    d = make({"get-state": Done(0, "device\n")})
+    d.lock.acquire()
+    try:
+        result = serve(request(["devices"]), d)
+    finally:
+        d.lock.release()
+    assert result["rc"] == 75
+    assert "busy" in result["err"]
+    assert not d.run.ran("get-state")
+
+
+def test_a_failure_inside_the_broker_fails_the_request(make, capsys):
+    d = make({"get-state": RuntimeError("boom")})
+    result = serve(request(["devices"]), d)
+    assert result["rc"] == 1
+    assert "failed inside the broker" in result["err"]
+    assert "RuntimeError('boom')" in capsys.readouterr().err
+    assert d.lock.acquire(blocking=False)
+
+
+def test_device_output_that_is_not_utf8_is_read_anyway(make):
+    d = make()
+    seen = {}
+
+    def adb(cmd, **kwargs):
+        seen.update(kwargs)
+        return Done(0, "x", "")
+
+    d.run = adb
+    d.adb("logcat", "-d")
+    assert seen["encoding"] == "utf-8"
+    assert seen["errors"] == "replace"
+    d.adb("exec-out", "screencap", "-p", binary=True)
+    assert "encoding" not in seen or seen.get("text") is not True
+
+
 @pytest.mark.parametrize(
     "raw",
     [b"not json\n", b'{"length": 0}\n', b'{"argv": ["devices"], "length": "x"}\n'],
@@ -843,6 +896,18 @@ def test_a_busy_reply_to_a_client_gone_stops_nothing(make):
     slots = threading.BoundedSemaphore(1)
     slots.acquire()
     broker.accept(Listener(GoneClient()), "hardened", make(), POLICIES, slots)
+
+
+class Refusing:
+    def accept(self):
+        raise OSError(24, "Too many open files")
+
+
+def test_an_accept_that_fails_is_logged_and_passed(make, capsys):
+    slots = threading.BoundedSemaphore(1)
+    broker.accept(Refusing(), "hardened", make(), POLICIES, slots)
+    assert "accept failed" in capsys.readouterr().err
+    assert slots.acquire(blocking=False)
 
 
 def test_accept_serves_on_a_thread(make):

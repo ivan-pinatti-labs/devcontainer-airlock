@@ -1920,7 +1920,10 @@ restart_shared() {
   devcontainer-ssh-agent) start_ssh_agent ;;
   mirror-gate) start_mirror ;;
   review-broker) start_review_broker ;;
-  adb-broker) start_adb_broker ;;
+  # Optional, as in start_helpers: a broker that cannot start (no device, no
+  # image) says why and leaves the caller running, in a child shell so its
+  # die ends only that.
+  adb-broker) (start_adb_broker) || return 1 ;;
   esac
 }
 

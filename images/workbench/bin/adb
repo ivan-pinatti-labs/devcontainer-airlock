@@ -107,9 +107,14 @@ def main(argv):
     except OSError as e:
         sys.stderr.write(f"adb: the connection to the adb broker failed ({e.strerror})\n")
         return 127
-    reply = json.loads(raw or b'{"rc":1,"out":"","err":"adb: empty reply from broker\\n"}')
-    sys.stdout.write(reply["out"])
-    sys.stderr.write(reply["err"])
+    try:
+        reply = json.loads(raw or b'{"rc":1,"out":"","err":"adb: empty reply from broker\\n"}')
+        out, err, rc = reply["out"], reply["err"], reply["rc"]
+    except (ValueError, KeyError, TypeError):
+        sys.stderr.write("adb: malformed reply from the adb broker\n")
+        return 127
+    sys.stdout.write(out)
+    sys.stderr.write(err)
     if out_path and reply.get("data"):
         try:
             with open(out_path, "xb") as f:
@@ -117,7 +122,7 @@ def main(argv):
         except OSError as e:
             sys.stderr.write(f"adb: cannot write {out_path} ({e.strerror})\n")
             return 1
-    return reply["rc"]
+    return rc
 
 
 if __name__ == "__main__":

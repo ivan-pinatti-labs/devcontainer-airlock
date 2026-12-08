@@ -187,6 +187,13 @@ def test_client_empty_reply(sock, capsys, monkeypatch):
     server.close()
 
 
+@pytest.mark.parametrize("answer", [{"rc": 0}, "not an object", [1, 2]])
+def test_client_malformed_reply(sock, capsys, answer):
+    Broker(sock, answer)
+    assert client.main(["devices"]) == 127
+    assert "malformed reply from the adb broker" in capsys.readouterr().err
+
+
 def test_client_reads_a_refusal_sent_before_the_apk_was_read(sock, tmp_path):
     apk = tmp_path / "big.apk"
     apk.write_bytes(b"x" * (16 << 20))

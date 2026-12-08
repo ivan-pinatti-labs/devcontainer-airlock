@@ -89,6 +89,14 @@ assert "the proxy before the gate, which goes out through it" \
 run "${wb}" pull
 refute "a second pull finds them current" "podman rm -f -t 5"
 
+# The adb broker is optional: its device unplugged, it cannot come back, and
+# the pull goes on with the others.
+fresh
+running_on sha256:old
+WORKBENCH_ADB_SERIAL=GONE run "${wb}" pull
+check "a pull whose adb broker cannot restart still succeeds" 0 err "workbench: restarted gh-broker on the new localhost/airlock-gh-broker:local"
+check "saying why the broker did not" 0 err "workbench: no USB device with serial GONE is connected"
+
 # A workbench (a session's, or one `up` started) uses them: nothing restarts.
 fresh
 running_on sha256:old

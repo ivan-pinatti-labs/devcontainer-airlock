@@ -83,6 +83,9 @@ MAX_APK = 1 << 30
 MAX_LINES = 5000
 TIMEOUT = 300
 READ_TIMEOUT = 60
+# How long a request waits for the device behind another one; the client
+# gives up TIMEOUT plus 30 seconds after asking.
+QUEUE_WAIT = 20
 SLOTS = 4
 PACKAGE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
 SERIAL = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
@@ -162,7 +165,8 @@ class Device:
     def adb(self, *args, binary=False):
         p = self.run(
             ["adb", "-s", self.serial, *args],
-            capture_output=True, text=not binary, timeout=TIMEOUT,
+            capture_output=True, timeout=TIMEOUT,
+            **({} if binary else {"encoding": "utf-8", "errors": "replace"}),
         )
         return p.returncode, p.stdout, p.stderr
 
@@ -255,6 +259,10 @@ def owned(device, package):
     if device.installed[package] == PENDING and stamp:
         device.installed[package] = stamp
         device.save()
+    if stamp is None:
+        del device.installed[package]
+        device.save()
+        return refuse(f"{package} is no longer on the device; install puts it back")
     if stamp != device.installed[package]:
         del device.installed[package]
         device.save()
@@ -284,7 +292,14 @@ def install(device, apk):
     # A streamed install splices the APK from the broker's tmpfs, which the
     # kernel refuses (measured 2026-12-08: "splice failed: EINVAL"); a push
     # then install does not.
-    rc, out, err = device.adb("install", "-r", "--no-streaming", "--user", "0", apk)
+    try:
+        rc, out, err = device.adb("install", "-r", "--no-streaming", "--user", "0", apk)
+    except subprocess.TimeoutExpired:
+        # The device may have taken it all the same: kept as this broker's,
+        # adopted or forgotten at the next look.
+        device.installed[package] = PENDING
+        device.save()
+        raise
     if rc == 0:
         try:
             device.installed[package] = device.stamp(package) or PENDING
@@ -493,6 +508,23 @@ def logged(argv):
     return argv
 
 
+def run_locked(device, policy, argv, apk):
+    """handle(), one request on the device at a time: one that waits
+    QUEUE_WAIT behind another is answered busy, and whatever goes wrong
+    inside fails the request, not the broker."""
+    if not device.lock.acquire(timeout=QUEUE_WAIT):
+        return reply(75, "", "adb-broker: busy with another request, try again\n")
+    try:
+        return handle(device, policy, argv, apk)
+    except subprocess.TimeoutExpired:
+        return reply(124, "", f"adb-broker: timed out after {TIMEOUT}s\n")
+    except Exception as e:  # noqa: BLE001 (a reply rather than a dead thread)
+        print(f"adb-broker: request failed: {e!r}", file=sys.stderr, flush=True)
+        return reply(1, "", "adb-broker: the request failed inside the broker; its log says why\n")
+    finally:
+        device.lock.release()
+
+
 def serve(conn, level, device, policies, slots=None):
     try:
         with conn:
@@ -510,11 +542,7 @@ def serve(conn, level, device, policies, slots=None):
                 if early is not None:
                     result = early
                 else:
-                    with device.lock:
-                        try:
-                            result = handle(device, policies[level], argv, apk)
-                        except subprocess.TimeoutExpired:
-                            result = reply(124, "", f"adb-broker: timed out after {TIMEOUT}s\n")
+                    result = run_locked(device, policies[level], argv, apk)
             finally:
                 if apk:
                     os.unlink(apk)
@@ -546,7 +574,12 @@ def listen(level, policies):
 def accept(sock, level, device, policies, slots):
     """Serve one connection on a thread of its own, or answer busy when
     SLOTS are already taken."""
-    conn, _ = sock.accept()
+    try:
+        conn, _ = sock.accept()
+    except OSError as e:
+        # Out of descriptors, say: this connection is lost, the others go on.
+        print(f"adb-broker: accept failed: {e}", file=sys.stderr, flush=True)
+        return
     if not slots.acquire(blocking=False):
         with conn:
             try:
