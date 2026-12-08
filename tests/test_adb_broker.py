@@ -287,7 +287,7 @@ def test_install_records_a_package_that_matches(make, state):
         installed=(),
     )
     assert run(d, ["install"], apk="u.apk")["rc"] == 0
-    assert d.run.ran("adb -s TAB123 install -r u.apk")
+    assert d.run.ran("adb -s TAB123 install -r --user 0 u.apk")
     assert d.installed == {"dev.new.debug": STAMP}
     assert saved(state) == {"dev.new.debug": STAMP}
 
@@ -365,9 +365,9 @@ def test_stop_clear_and_uninstall(make, state):
     run(d, ["stop", PKG])
     run(d, ["clear", PKG])
     assert d.run.ran(f"shell am force-stop {PKG}")
-    assert d.run.ran(f"shell pm clear {PKG}")
+    assert d.run.ran(f"shell pm clear --user 0 {PKG}")
     run(d, ["uninstall", PKG])
-    assert d.run.ran(f"adb -s TAB123 uninstall {PKG}")
+    assert d.run.ran(f"adb -s TAB123 shell pm uninstall --user 0 {PKG}")
     assert d.installed == {}
     assert saved(state) == {}
 
@@ -505,8 +505,93 @@ def test_ui_with_no_dump(make):
     assert run(d, ["ui", PKG]) == {
         "rc": 1,
         "out": "",
+        "err": f"adb-broker: {broker.SCRATCH}.xml did not come back from the device\n",
+    }
+
+
+def test_a_dump_cut_short_is_no_tree():
+    assert broker.view_tree("<?xml version='1.0' ?><hierarchy><node", PKG) is None
+
+
+def test_ui_with_a_broken_dump(make):
+    d = make(
+        {
+            "exec-out cat": Done(
+                0, b"<?xml version='1.0' ?><hierarchy><node></hierarchy>", b""
+            )
+        }
+    )
+    assert run(d, ["ui", PKG]) == {
+        "rc": 1,
+        "out": "",
         "err": "adb-broker: no view tree in the dump\n",
     }
+
+
+def test_a_screenshot_that_did_not_come_back(make):
+    d = make({"exec-out cat": Done(0, b"", b"")})
+    result = run(d, ["screencap", PKG])
+    assert result["rc"] == 1
+    assert "did not come back" in result["err"]
+    assert "data" not in result
+
+
+def test_input_needs_the_packages_window_to_have_the_focus(make):
+    d = make()
+    run(d, ["input", PKG, "tap", "1", "2"])
+    assert "dumpsys window | grep -m 1 mCurrentFocus" in d.run.calls[-1]
+
+
+def test_a_package_also_in_another_user_is_out_of_reach(make):
+    d = make(
+        {
+            "dumpsys package": Done(
+                0,
+                f"  Package [{PKG}]\n    lastUpdateTime={STAMP}\n"
+                "    User 0: installed=true\n    User 10: installed=true\n",
+            )
+        }
+    )
+    result = run(d, ["uninstall", PKG])
+    assert result["rc"] == 126
+    assert "another user" in result["err"]
+    assert not d.run.ran("pm uninstall")
+
+
+def test_an_install_whose_time_could_not_be_read_is_adopted_later(make, state):
+    d = make({"aapt dump": Done(0, "package: name='dev.new.debug'\n")}, installed=())
+    real = d.run
+
+    def drops_after_install(cmd, **kwargs):
+        line = " ".join(cmd)
+        if (
+            "dumpsys package" in line
+            and real.ran(" install -r ")
+            and not real.ran("monkey")
+        ):
+            real.calls.append(line)
+            return OFFLINE
+        return real(cmd, **kwargs)
+
+    d.run = drops_after_install
+    assert run(d, ["install"], apk="u.apk")["rc"] == 0
+    assert d.installed == {"dev.new.debug": broker.PENDING}
+    d.run = real
+    assert run(d, ["start", "dev.new.debug"])["rc"] == 0
+    assert saved(state) == {"dev.new.debug": STAMP}
+
+
+def test_typed_text_is_left_out_of_the_log(make, capsys):
+    a, b = socket.socketpair()
+    a.sendall(
+        json.dumps({"argv": ["input", PKG, "text", "hunter2"], "length": 0}).encode()
+        + b"\n"
+    )
+    a.shutdown(socket.SHUT_WR)
+    broker.serve(b, "unattended", make(), POLICIES)
+    out = capsys.readouterr().out
+    assert "hunter2" not in out
+    assert '"<text>"' in out
 
 
 def test_ui_that_fails_on_the_device(make):
@@ -586,7 +671,8 @@ def serve(raw, d, level="unattended", slots=None):
     a.sendall(raw)
     a.shutdown(socket.SHUT_WR)
     broker.serve(b, level, d, POLICIES, slots)
-    return json.loads(a.makefile("rb").read())
+    raw = a.makefile("rb").read()
+    return json.loads(raw.removeprefix(b"continue\n"))
 
 
 def test_serve_answers_a_request(make, capsys):

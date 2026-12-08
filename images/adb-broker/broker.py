@@ -7,9 +7,11 @@ is: the host passes it the device's USB node and nothing else, and the
 workbench reaches it through a unix socket per session level, as it reaches
 the gh broker.
 
-A request is one JSON line, {"argv": [...], "length": N}, followed by N bytes
-(the APK of an install, else nothing). The reply is one JSON object, {"rc":
-int, "out": str, "err": str}, with "data" (base64) for a screenshot. Every
+A request is one JSON line, {"argv": [...], "length": N}. For an install
+(N > 0) the broker answers "continue" once the request passes its checks,
+and only then do the N bytes of the APK follow. The reply is one JSON
+object, {"rc": int, "out": str, "err": str}, with "data" (base64) for a
+screenshot. Every
 request is logged with its level, so `podman logs adb-broker` is the record
 of what was done on the device.
 
@@ -93,6 +95,8 @@ KEYS = frozenset(
     )
 )
 NOT_IN_FRONT = "adb-broker-not-in-front"
+# An install the device took whose update time could not be read yet.
+PENDING = "pending"
 SCRATCH = "/data/local/tmp/adb-broker"
 
 
@@ -202,13 +206,21 @@ class Device:
         the one in front, checked in the same device shell, before it and,
         for what reads the screen, after it too: a screen that changed under
         it is thrown away (`then` is the file it wrote)."""
-        front = (
-            'case "$(dumpsys activity activities | grep -m 1 -E \'topResumedActivity|mResumedActivity\')" in '
-            f'*" {package}/"*) ;; *) %s echo {NOT_IN_FRONT}; exit 3 ;; esac'
-        )
-        script = f"{front % ''}; {' '.join(shlex.quote(c) for c in command)} || exit $?"
+        # Resumed is not enough: the notification shade or Quick Settings
+        # can hold the input focus over a resumed activity. Its window must
+        # have the focus too.
+        def front(on_fail=""):
+            return "; ".join(
+                f'case "$({source})" in *" {package}/"*) ;; *) {on_fail}echo {NOT_IN_FRONT}; exit 3 ;; esac'
+                for source in (
+                    "dumpsys activity activities | grep -m 1 -E 'topResumedActivity|mResumedActivity'",
+                    "dumpsys window | grep -m 1 mCurrentFocus",
+                )
+            )
+
+        script = f"{front()}; {' '.join(shlex.quote(c) for c in command)} || exit $?"
         if then:
-            script += f"; {front % ('rm -f ' + shlex.quote(then) + ';')}"
+            script += f"; {front(f'rm -f {shlex.quote(then)}; ')}"
         return self.adb("shell", script)
 
 
@@ -233,13 +245,22 @@ def package_of(apk, run=subprocess.run):
 
 def owned(device, package):
     """None when `package` is the broker's own install, still as it left
-    it; else the refusal, dropping a package changed since."""
+    it and in user 0 alone; else the refusal, dropping a package changed
+    since. An install whose time could not be read (the device dropped off
+    just after) is adopted at the next look."""
     if package not in device.installed:
         return refuse(f"{package} was not installed by this broker, so it is not in reach")
-    if device.stamp(package) != device.installed[package]:
+    out = device.package_dump(package)
+    stamp = device.stamp(package)
+    if device.installed[package] == PENDING and stamp:
+        device.installed[package] = stamp
+        device.save()
+    if stamp != device.installed[package]:
         del device.installed[package]
         device.save()
         return refuse(f"{package} changed on the device since this broker installed it; it is the device owner's now")
+    if re.search(r"^\s*User [1-9]\d*:.*\binstalled=true", out, re.M):
+        return refuse(f"{package} is installed in another user on the device too; that copy is the device owner's")
     return None
 
 
@@ -255,9 +276,12 @@ def install(device, apk):
             return why
     elif device.present(package):
         return refuse(f"{package} is already on the device and was not installed here; it is the device owner's")
-    rc, out, err = device.adb("install", "-r", apk)
+    rc, out, err = device.adb("install", "-r", "--user", "0", apk)
     if rc == 0:
-        device.installed[package] = device.stamp(package) or ""
+        try:
+            device.installed[package] = device.stamp(package) or PENDING
+        except DeviceError:
+            device.installed[package] = PENDING
         device.save()
     return reply(rc, out, err)
 
@@ -307,8 +331,13 @@ def screen(device, package, command, path):
         return refuse(f"{package} is not in front, so the screen is not its")
     if rc != 0:
         return reply(rc, "", err or out)
+    # exec-out is a raw stream with no exit status of the command it ran,
+    # so what came back is checked for what was asked.
     rc, data, err = device.adb("exec-out", "cat", path, binary=True)
     device.shell("rm", "-f", path)
+    expected = b"\x89PNG" if path.endswith(".png") else b"<?xml"
+    if rc == 0 and not data.startswith(expected):
+        return reply(1, "", f"adb-broker: {path} did not come back from the device\n")
     return rc, data, err
 
 
@@ -352,9 +381,9 @@ def act(device, policy, argv, apk=None):
     if command == "stop":
         return reply(*device.shell("am", "force-stop", package))
     if command == "clear":
-        return reply(*device.shell("pm", "clear", package))
+        return reply(*device.shell("pm", "clear", "--user", "0", package))
     if command == "uninstall":
-        rc, out, err = device.adb("uninstall", package)
+        rc, out, err = device.shell("pm", "uninstall", "--user", "0", package)
         if rc == 0:
             del device.installed[package]
             device.save()
@@ -419,6 +448,9 @@ def receive(conn, policy):
         return argv, None, why
     if not length:
         return argv, None, None
+    # The client sends the APK only on this, so a request refused above
+    # never has one to leave unread.
+    conn.sendall(b"continue\n")
     path, left = None, length
     try:
         fd, path = tempfile.mkstemp(suffix=".apk")
@@ -437,6 +469,14 @@ def receive(conn, policy):
         os.unlink(path)
         return argv, None, reply(2, "", "adb-broker: the APK ended early\n")
     return argv, path, None
+
+
+def logged(argv):
+    """argv as the log shows it: text typed into an app (a password, say)
+    is left out."""
+    if argv and argv[0] == "input" and len(argv) > 3 and argv[2] == "text":
+        return [*argv[:3], "<text>"]
+    return argv
 
 
 def serve(conn, level, device, policies, slots=None):
@@ -464,7 +504,7 @@ def serve(conn, level, device, policies, slots=None):
             finally:
                 if apk:
                     os.unlink(apk)
-            print("REFUSE" if result["rc"] == 126 else "RUN", level, json.dumps(argv), flush=True)
+            print("REFUSE" if result["rc"] == 126 else "RUN", level, json.dumps(logged(argv)), flush=True)
             conn.sendall(json.dumps(result).encode())
     except OSError:
         # The client went away or never sent its request in time.

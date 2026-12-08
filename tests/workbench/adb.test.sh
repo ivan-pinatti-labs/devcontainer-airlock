@@ -92,6 +92,12 @@ check "a broker that stops at once is no restart" 1 err "workbench: the adb brok
 check "with what it said" 1 err "adb-broker: set ADB_BROKER_PACKAGES"
 rm -f "${PODMAN_STATE}/dies/adb-broker" "${PODMAN_STATE}/start-logs/adb-broker"
 
+# Running, but not listening yet: waited for, then given up on.
+echo "adb-broker: starting" >"${PODMAN_STATE}/start-logs/adb-broker"
+run "${wb}" restart-adb-broker
+check "a broker that never listens is no restart either" 1 err "workbench: the adb broker did not start; podman logs adb-broker"
+rm -f "${PODMAN_STATE}/start-logs/adb-broker"
+
 # A new device that is not plugged in leaves no broker on the old one.
 run "${wb}" restart-adb-broker
 WORKBENCH_ADB_SERIAL=PHONE9 run "${wb}" helpers

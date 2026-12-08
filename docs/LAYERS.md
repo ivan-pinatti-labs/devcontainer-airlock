@@ -869,8 +869,11 @@ is the one the agent kept.
 An Android app built in L2 ends at an APK. Checking it on a real device
 (install it, start it, read its log, look at the screen, tap through it)
 goes through the **adb broker**, the one container the host gives the
-device. It is off unless the host names one device, by the serial `adb
-devices` shows for it, and the package names it may install, as patterns:
+device. It is off unless the host names one device, by its serial (`cat
+/sys/bus/usb/devices/*/serial` on the host lists the connected ones), and
+the package names it may install, as patterns. Only one adb server can hold
+a device: if you ran `adb` on the host, stop its server first (`adb
+kill-server`), or the broker starts and every command fails.
 
 ```bash
 WORKBENCH_ADB_SERIAL=0123456789abcdef
@@ -933,12 +936,13 @@ broker. What the broker holds in its code, whatever a list says:
   is read unless it is an install the level allows; a few are served at
   once, and the rest are told to try again.
 
-The APK is read in the workbench and streamed to the broker after the
-request, so the broker never reads a path; a screenshot comes back the same
-way and is written in the workbench, to a new `.png` file, never over an
-existing one. Every request is logged with its level: `podman logs
-adb-broker`. agent-policy asks before anything that changes the device, in
-a hardened session, on top of the lists.
+The APK is read in the workbench and streamed to the broker once it has
+taken the request, so the broker never reads a path; a screenshot comes
+back the same way and is written in the workbench, to a new `.png` file,
+never over an existing one. Every request is logged with its level, text
+typed into an app left out: `podman logs adb-broker`. agent-policy asks
+before anything that changes the device, in a hardened session, on top of
+the lists.
 
 What the broker does not hold: **an app it installs runs on the device,
 with the device's own network.** Installing a build is running the

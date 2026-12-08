@@ -19,8 +19,8 @@ The commands are the broker's own, a few fixed forms, not adb's:
   adb uninstall PACKAGE
   adb clear PACKAGE
 
-An APK is read here, in the workbench, and sent after the request; the
-broker never reads a path. A screenshot comes back as data and is written
+An APK is read here, in the workbench, and sent once the broker has taken
+the request; the broker never reads a path. A screenshot comes back as data and is written
 here, to OUT.png, a new file: an existing one is never overwritten.
 
 Exit status codes:
@@ -90,15 +90,17 @@ def main(argv):
         return 127
     try:
         s.sendall((json.dumps({"argv": argv, "length": len(payload)}) + "\n").encode())
-        try:
-            if payload:
+        f = s.makefile("rb")
+        first = b""
+        if payload:
+            # The APK goes only once the broker has taken the request and
+            # says so; any other first line is its answer (busy, refused).
+            first = f.readline()
+            if first == b"continue\n":
                 s.sendall(payload)
-            s.shutdown(socket.SHUT_WR)
-        except (BrokenPipeError, ConnectionResetError):
-            # The broker answered (busy, or refused) without reading the
-            # APK; its reply is still there to read.
-            pass
-        raw = b"".join(iter(lambda: s.recv(65536), b""))
+                first = b""
+        s.shutdown(socket.SHUT_WR)
+        raw = first + f.read()
     except socket.timeout:
         sys.stderr.write(f"adb: no reply from the adb broker after {TIMEOUT}s\n")
         return 124

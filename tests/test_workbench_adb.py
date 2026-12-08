@@ -32,6 +32,8 @@ class Broker:
         with conn:
             f = conn.makefile("rb")
             head = json.loads(f.readline())
+            if head["length"]:
+                conn.sendall(b"continue\n")
             self.seen = (head, f.read(head["length"]) if head["length"] else b"")
             conn.sendall(json.dumps(self.answer).encode())
         self.server.close()
