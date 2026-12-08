@@ -70,6 +70,8 @@ def domains(name):
         ("android", "dl.google.com"),
         ("android", "maven.google.com"),
         ("gradle", "services.gradle.org"),
+        # The plugin portal answers every download with a 303 to this host.
+        ("gradle", "plugins-artifacts.gradle.org"),
         ("gradle", "repo.maven.apache.org"),
     ],
 )
