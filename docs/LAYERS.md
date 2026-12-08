@@ -1071,9 +1071,10 @@ The `android` and `gradle` sets serve tools that run on the JVM: Gradle, its
 wrapper and the Android SDK manager. The JVM ignores `HTTPS_PROXY`, so with
 the variable alone their requests go straight out and fail before the proxy
 sees them. Give them the proxy as JVM properties, set inside L2 in the same
-command as the build. `HTTPS_PROXY` there is the egress proxy `l2 --net`
-passes in; in the workbench shell it is not (under Claude Code it is a local
-relay), and nothing exported there reaches L2 anyway (measured 2026-12-08,
+command as the build, from the `HTTPS_PROXY` `l2 --net` passes in (the
+egress proxy, which under Claude Code it puts in place of the workbench's
+local relay). `l2` does not pass `JAVA_TOOL_OPTIONS` on by itself, so
+setting it in the workbench shell has no effect (measured 2026-12-08,
 building a Flutter Android app in a container the engine started, given
 `HTTPS_PROXY` from the L2 run):
 
