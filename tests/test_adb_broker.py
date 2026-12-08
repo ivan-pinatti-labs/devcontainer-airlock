@@ -287,7 +287,7 @@ def test_install_records_a_package_that_matches(make, state):
         installed=(),
     )
     assert run(d, ["install"], apk="u.apk")["rc"] == 0
-    assert d.run.ran("adb -s TAB123 install -r --user 0 u.apk")
+    assert d.run.ran("adb -s TAB123 install -r --no-streaming --user 0 u.apk")
     assert d.installed == {"dev.new.debug": STAMP}
     assert saved(state) == {"dev.new.debug": STAMP}
 
@@ -332,6 +332,13 @@ def test_install_will_not_replace_its_own_package_changed_since(make):
     )
     assert run(d, ["install"], apk="u.apk")["rc"] == 126
     assert not d.run.ran(" install -r ")
+
+
+def test_install_again_after_the_package_was_removed(make, state):
+    d = make({"aapt dump": Done(0, f"package: name='{PKG}'\n")}, packages={})
+    assert run(d, ["install"], apk="u.apk")["rc"] == 0
+    assert d.run.ran(" install -r ")
+    assert saved(state) == {PKG: STAMP}
 
 
 def test_install_refuses_what_aapt_cannot_read(make):
@@ -539,7 +546,7 @@ def test_a_screenshot_that_did_not_come_back(make):
 def test_input_needs_the_packages_window_to_have_the_focus(make):
     d = make()
     run(d, ["input", PKG, "tap", "1", "2"])
-    assert "dumpsys window | grep -m 1 mCurrentFocus" in d.run.calls[-1]
+    assert "dumpsys window 2>/dev/null | grep -m 1 mCurrentFocus" in d.run.calls[-1]
 
 
 def test_a_package_also_in_another_user_is_out_of_reach(make):

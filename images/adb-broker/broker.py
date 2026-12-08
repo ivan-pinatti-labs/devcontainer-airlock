@@ -213,8 +213,8 @@ class Device:
             return "; ".join(
                 f'case "$({source})" in *" {package}/"*) ;; *) {on_fail}echo {NOT_IN_FRONT}; exit 3 ;; esac'
                 for source in (
-                    "dumpsys activity activities | grep -m 1 -E 'topResumedActivity|mResumedActivity'",
-                    "dumpsys window | grep -m 1 mCurrentFocus",
+                    "dumpsys activity activities 2>/dev/null | grep -m 1 -E 'topResumedActivity|mResumedActivity'",
+                    "dumpsys window 2>/dev/null | grep -m 1 mCurrentFocus",
                 )
             )
 
@@ -270,13 +270,21 @@ def install(device, apk):
         return refuse("not an APK whose package name aapt can read")
     if not any(fnmatch.fnmatchcase(package, p) for p in device.allowed):
         return refuse(f"{package} matches none of the packages the host allows (WORKBENCH_ADB_PACKAGES)")
+    if package in device.installed and not device.present(package):
+        # Removed from the device since (by its owner, say): forgotten, and
+        # installed afresh like any other.
+        del device.installed[package]
+        device.save()
     if package in device.installed:
         why = owned(device, package)
         if why is not None:
             return why
     elif device.present(package):
         return refuse(f"{package} is already on the device and was not installed here; it is the device owner's")
-    rc, out, err = device.adb("install", "-r", "--user", "0", apk)
+    # A streamed install splices the APK from the broker's tmpfs, which the
+    # kernel refuses (measured 2026-12-08: "splice failed: EINVAL"); a push
+    # then install does not.
+    rc, out, err = device.adb("install", "-r", "--no-streaming", "--user", "0", apk)
     if rc == 0:
         try:
             device.installed[package] = device.stamp(package) or PENDING

@@ -304,7 +304,12 @@ device's USB node, which `container_engine_t` may not (measured 2026-12-08:
 `denied { read }` on `usb_device_t`). Rather than give that to every
 workbench and engine, the broker runs in a type of its own, `adb_broker_t`:
 a container domain that may also use USB devices, whose socket the
-workbenches may connect to, and that nothing else runs in.
+workbenches may connect to, and that nothing else runs in. The rules beyond
+an ordinary container's were measured with the type permissive while the
+broker installed, launched, read and drove an app on a tablet (2026-12-08):
+the USB node, and adb's client talking to its own server over TCP on
+loopback, inside the broker's network namespace, which has no other
+interface. The same run then passed with the type enforcing.
 [host/selinux/devcontainer_adb_broker.cil](../host/selinux/devcontainer_adb_broker.cil)
 defines it, installed once on a host that uses the broker:
 

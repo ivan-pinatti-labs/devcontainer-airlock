@@ -8,6 +8,7 @@
     "badging",
     "busnum",
     "plugdev",
+    "EINVAL",
     "RDWR",
     "uids",
     "socketpair",

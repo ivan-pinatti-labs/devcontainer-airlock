@@ -1,5 +1,5 @@
 ; Host SELinux policy for the adb broker (docs/LAYERS.md, "Android devices").
-; cspell:words roletype typeattributeset getattr connectto
+; cspell:words roletype typeattributeset getattr connectto svirt
 ;
 ; The broker is the one container given an Android device's USB node. The
 ; other airlock containers run in container_engine_t, which may not read or
@@ -18,7 +18,14 @@
 (roletype system_r adb_broker_t)
 (typeattributeset domain (adb_broker_t))
 (typeattributeset container_domain (adb_broker_t))
+(typeattributeset svirt_sandbox_domain (adb_broker_t))
 (typeattributeset mcs_constrained_type (adb_broker_t))
 
 (allow adb_broker_t usb_device_t (chr_file (getattr ioctl open read write)))
+; adb's client and its server talk over TCP on loopback (tcp:5037), inside
+; the broker's own network namespace, which has no other interface
+; (measured 2026-12-08 with the type permissive: these and nothing else).
+(allow adb_broker_t self (tcp_socket (listen)))
+(allow adb_broker_t node_t (tcp_socket (node_bind)))
+(allow adb_broker_t unreserved_port_t (tcp_socket (name_bind name_connect)))
 (allow container_engine_t adb_broker_t (unix_stream_socket (connectto)))
