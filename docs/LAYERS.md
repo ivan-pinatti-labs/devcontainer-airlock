@@ -1040,7 +1040,7 @@ What a proxy allows is built from **egress sets**, one per service, in
 | `alpine`, `fedora`, `trivy`, `sigstore` | Alpine and Fedora packages (and Alpine's GitLab, for aports issues), trivy's database, sigstore's trust root | |
 | `flutter` | pub.dev, and every Cloud Storage bucket (below), where the Flutter tool gets the Dart SDK, its engine artifacts and the engine's Maven repository | |
 | `android` | the Android SDK's downloads (its SDK manager) and Google's Maven repository | |
-| `gradle` | the Gradle distribution the wrapper downloads, the plugin portal and Maven Central | |
+| `gradle` | the Gradle distribution the wrapper downloads, the plugin portal and its artifact host, and Maven Central | |
 | `gitlab` | GitLab.com, to follow an upstream merge request or issue hosted there (its pages and API; the proxy allows the host, not methods) | |
 | `github-docs` | GitHub's docs (`docs.github.com`, and `gh.io`, the short links its error annotations use) and its status page (`www.githubstatus.com`), served from a CDN outside GitHub's ranges | |
 | `aws` | AWS service APIs, and ECR Public with its CloudFront download host | AWS's ranges from `ip-ranges.amazonaws.com`, enforced |
@@ -1066,6 +1066,21 @@ ranges (measured 2026-09-25: `pypi.org` placed in a set bound to GitHub's
 ranges was refused, `github.com` in the same set passed). Adding a service is
 adding a file; adding a provider is a function in
 `images/egress-proxy/bin/egress-refresh`.
+
+The `android` and `gradle` sets serve tools that run on the JVM: Gradle, its
+wrapper and the Android SDK manager. The JVM ignores `HTTPS_PROXY`, so with
+the variable alone their requests go straight out and fail before the proxy
+sees them. Give them the proxy as JVM properties, taken from the variable
+`l2 --net` sets (measured 2026-12-08, building a Flutter Android app in a
+container the engine started):
+
+```bash
+p="${HTTPS_PROXY#http://}"
+export JAVA_TOOL_OPTIONS="-Dhttps.proxyHost=${p%:*} -Dhttps.proxyPort=${p##*:} -Dhttp.proxyHost=${p%:*} -Dhttp.proxyPort=${p##*:}"
+```
+
+The Flutter tool and pub, which are not on the JVM, read `HTTPS_PROXY`
+themselves.
 
 ### Keeping the lists current
 

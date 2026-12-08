@@ -64,13 +64,13 @@ def domains(name):
         # What a Flutter Android build asks for first, each refused before
         # these sets (measured 2026-12-08): packages, the Dart SDK and engine
         # artifacts, the Android SDK and Google's Maven repository, the
-        # Gradle distribution and Maven Central.
+        # Gradle distribution, the plugin portal and Maven Central.
         ("flutter", "pub.dev"),
         ("flutter", "storage.googleapis.com"),
         ("android", "dl.google.com"),
-        ("android", "maven.google.com"),
         ("gradle", "services.gradle.org"),
-        # The plugin portal answers every download with a 303 to this host.
+        # The plugin portal answers a request for an artifact it hosts with
+        # a 303 to this host.
         ("gradle", "plugins-artifacts.gradle.org"),
         ("gradle", "repo.maven.apache.org"),
     ],
