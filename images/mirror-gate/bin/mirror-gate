@@ -285,7 +285,8 @@ class Gate(http.server.BaseHTTPRequestHandler):
                 # Never a challenge on an anonymous route: a client
                 # answering one would send its credentials to the gate,
                 # which is plain http.
-                self.refuse(rest, "the backend asked for credentials, and this route takes none")
+                # The log line names the path; the answer does not echo it.
+                self.refuse("the download", "the backend asked for credentials, and this route takes none")
                 return
             if want_body is None or resp.status != 200:
                 self.relay(resp, prefix, target)

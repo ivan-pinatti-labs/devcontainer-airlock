@@ -1288,14 +1288,14 @@ mirror_sets() {
   if running "${PROXY}"; then
     known="$(podman exec "${PROXY}" egress-refresh --list 2>/dev/null | awk '{print $1}')" || known=""
   fi
-  if [ -z "${known}" ]; then
+  if [[ -z "${known}" ]]; then
     known="$(podman run --rm --network none "${PROXY_IMAGE}" egress-refresh --list | awk '{print $1}')" ||
       die "could not list the egress sets in ${PROXY_IMAGE}"
   fi
   for name in ${MIRROR_SETS//,/ }; do
     if grep -qx "${name}" <<<"${known}"; then keep+=("${name}"); else late+=("${name}"); fi
   done
-  [ "${#late[@]}" -eq 0 ] ||
+  [[ "${#late[@]}" -eq 0 ]] ||
     echo "workbench: the egress proxy does not know the sets ${late[*]} yet, so the package mirror goes without them; they come with a proxy image that has them (host/workbench pull or build), then host/workbench restart-proxy and restart-mirror" >&2
   local IFS=,
   echo "${keep[*]}"
