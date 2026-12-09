@@ -139,3 +139,35 @@ def test_agent_policy_is_graded_by_arg_tag_commit() -> None:
     ]
     assert len(refs) == 1
     assert ARG_TAG_COMMIT.match(refs[0])
+
+
+def renovate_package_rules() -> list[str]:
+    """The text of each packageRules entry in .github/renovate.json5.
+
+    Read as text: the test environment has no json5 parser. The entries hold
+    only scalars and arrays, so each is one brace pair with none inside it.
+    """
+    text = (REPO_ROOT / ".github/renovate.json5").read_text()
+    section = text[text.index("\n  packageRules: [") :]
+    body = re.sub(r"//[^\n]*", "", section)
+    return re.findall(r"\{[^{}]*\}", body)
+
+
+def test_every_script_pin_digest_merges_unattended() -> None:
+    # digest is an update type of its own, which the patch and minor grant
+    # does not match: a script pin without this grant gets no `automerge`
+    # label, bot-auto-merge never approves it, and a rebuild of the same tag
+    # waits for a person.
+    granted: set[str] = set()
+    for rule in renovate_package_rules():
+        if (
+            'matchManagers: ["custom.regex"]' in rule
+            and 'matchUpdateTypes: ["digest"]' in rule
+            and "automerge: true" in rule
+            and 'addLabels: ["automerge"]' in rule
+        ):
+            files = re.search(r"matchFileNames: \[([^\]]*)\]", rule)
+            assert files, f"a digest grant with no matchFileNames: {rule}"
+            granted |= set(re.findall(r'"([^"]+)"', files[1]))
+    missing = scripts_with_image_pins() - granted
+    assert not missing, f"no digest automerge grant for {sorted(missing)}"

@@ -123,7 +123,9 @@
   // shell_image_pin grammar (.github/pin-only.yml): the variable, the image
   // and the quoting have to stay as they are, and only the tag and the
   // digest may move, so a patch or minor bump merges unattended like any
-  // other pin. A bump of the registry, trivy or skopeo still goes through
+  // other pin, and so does a rebuild of the same tag under a new digest
+  // (the shell pin digest grant in packageRules below). A bump of the
+  // registry, trivy or skopeo still goes through
   // the job that builds and scans the images with them before it merges.
   customManagers: [
     {
@@ -456,6 +458,24 @@
     {
       matchManagers: ["custom.regex"],
       matchFileNames: ["Makefile"],
+      matchUpdateTypes: ["digest"],
+      automerge: true,
+      addLabels: ["automerge"],
+    },
+    // The same for the images the scripts pin (scripts/build-images.sh,
+    // host/workbench, host/scrub). A new digest on the same tag is the
+    // upstream rebuild with its security fixes, and it arrived with no
+    // `automerge` label and waited for a person (the registry:3 rebuild in
+    // pull request 239 sat open for five weeks). `Pin Only` grades these
+    // files with shell_image_pin, which lets only the tag and the digest
+    // move, and the seven day window holds as for the Makefile images above.
+    {
+      matchManagers: ["custom.regex"],
+      matchFileNames: [
+        "scripts/build-images.sh",
+        "host/workbench",
+        "host/scrub",
+      ],
       matchUpdateTypes: ["digest"],
       automerge: true,
       addLabels: ["automerge"],
