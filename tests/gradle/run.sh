@@ -233,6 +233,34 @@ if [ "${kind}" = modern ]; then
   expect "without the gate's exemption" "https://example.com/m2/ insecure=false" "${d}/out"
 fi
 
+# 4d'. The same after the build is evaluated, so the afterEvaluate recheck
+# has already run: the recheck before the resolution itself takes the
+# exemption away, and the build's address stays.
+d="$(
+  project scheme-after-repoint-resolved <<'EOF'
+def central = repositories.mavenCentral()
+configurations { c }
+dependencies { c "org.example:lib:1.0" }
+gradle.projectsEvaluated {
+  central.url = "https://example.com/m2/"
+  central.credentials { username "u"; password "p" }
+  central.authentication { basic(BasicAuthentication) }
+}
+task resolve {
+  doLast {
+    configurations.c.incoming.artifactView { lenient(true) }.files.files
+    def insecure = central.hasProperty("allowInsecureProtocol") ? central.allowInsecureProtocol : "n/a"
+    println "RESOLVED AFTER REPOINT ${central.url} insecure=${insecure}"
+  }
+}
+EOF
+)"
+gradle_in "${d}" resolve
+expect "repointed and given a scheme after evaluation: the build's address at resolution" "RESOLVED AFTER REPOINT https://example.com/m2/" "${d}/out"
+if [ "${kind}" = modern ]; then
+  expect "and no exemption by then" "RESOLVED AFTER REPOINT https://example.com/m2/ insecure=false" "${d}/out"
+fi
+
 # 4e. Pointed away, given a scheme, then pointed back at the gate: the
 # recheck before resolving puts it on its own address, and nothing reaches
 # the gate with credentials.
