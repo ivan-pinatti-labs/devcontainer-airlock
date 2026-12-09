@@ -73,6 +73,10 @@ if (mirror) {
     }
     def settingsRepositories = { settings ->
         redirect(settings.pluginManagement.repositories)
+        // Plugins resolve through a detached configuration, those applied
+        // in settings.gradle before its evaluation ends: checked before
+        // each one, after the build's own pluginManagement block ran.
+        settings.pluginManagement.resolutionStrategy.eachPlugin { recheck() }
         // Settings' own buildscript block, and central repositories (6.8).
         if (settings.hasProperty('buildscript')) {
             redirect(settings.buildscript.repositories)

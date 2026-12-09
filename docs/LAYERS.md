@@ -1375,8 +1375,10 @@ gradlePluginPortal() } }`) closes it.
 
 A build that starts its own container (`l2 --engine --net`, then
 `podman run`; without `--net` the run has no mirror settings at all) gets
-none of these settings: the container sees only what its `podman run`
-passes. It reaches the gate all the same, so a build opts in by passing
+none of the package settings above. podman does hand it the engine's
+`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, so its apt already goes
+through the gate, but Gradle's JVM reads none of them. It reaches the gate
+all the same, so a build opts in by passing
 `AIRLOCK_MIRROR` on, and the init script through the run's `TMPDIR`, which
 the engine mounts at the same path:
 
