@@ -23,6 +23,7 @@ runner" below.
 | `l2-engine` | base | rootless podman serving a socket (the nested runtime below) |
 | `gh-broker` | base | gh and the broker |
 | `review-broker` | base | Codex's native build and the review broker |
+| `adb-broker` | base | adb and aapt, from Ubuntu's archive, and the adb broker |
 | `egress-proxy` | base | squid, the egress sets and the program that refreshes them |
 | `mirror-gate` | base | the package mirror's gate (OSV malicious package filter, backend routes) and the provisioning of its backend; the backend itself is the official Nexus Repository CE image, pinned by digest in `host/workbench` |
 | `podman-nested` | `quay.io/podman/stable`, by digest | rootless podman serving its API socket, podman-compose, a health ticker, and the tools a test suite drives a stack with (make, jq, yq, xmlstarlet, pip) |
@@ -295,6 +296,29 @@ sudo semodule -i devcontainer_nested_devices.pp
 `container_use_devices` boolean is not the alternative: it grants every
 container domain, including the ordinary `container_t` every other container
 on the machine runs in, access to every device node.
+
+### The adb broker's device
+
+The adb broker (docs/LAYERS.md, "Android devices") opens an Android
+device's USB node, which `container_engine_t` may not (measured 2026-12-08:
+`denied { read }` on `usb_device_t`). Rather than give that to every
+workbench and engine, the broker runs in a type of its own, `adb_broker_t`:
+a container domain that may also use USB devices, whose socket the
+workbenches may connect to, and that nothing else runs in. The rules beyond
+an ordinary container's were measured with the type permissive while the
+broker installed, launched, read and drove an app on a tablet (2026-12-08):
+the USB node, and adb's client talking to its own server over TCP on
+loopback, inside the broker's network namespace, which has no other
+interface. The same run then passed with the type enforcing.
+[host/selinux/devcontainer_adb_broker.cil](../host/selinux/devcontainer_adb_broker.cil)
+defines it, installed once on a host that uses the broker:
+
+```shell
+sudo semodule -i host/selinux/devcontainer_adb_broker.cil
+```
+
+`sudo semodule -r devcontainer_adb_broker` removes it. Without it, podman
+cannot start the broker, and `host/workbench` says which module to install.
 
 ## The nested test runner
 

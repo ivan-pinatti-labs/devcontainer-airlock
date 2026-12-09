@@ -60,8 +60,8 @@ NEEDS_NET = [
     ("pre-commit", "install-hooks"), ("pre-commit", "autoupdate"), ("poetry", "install"),
 ]
 ALWAYS_NET = {"npx", "uvx"} | INFRA_NET
-# What L2 never has: the gh broker, the ssh-agent, and a remote for git.
-WORKBENCH_ONLY = {"gh", "ssh", "scp", "ssh-add"}
+# What L2 never has: the gh and adb brokers, the ssh-agent, and a remote for git.
+WORKBENCH_ONLY = {"gh", "adb", "ssh", "scp", "ssh-add"}
 GIT_REMOTE = {"fetch", "pull", "push", "clone", "ls-remote"}
 # What L2 has only with --net.
 NET_TOOLS = {"curl", "wget"}

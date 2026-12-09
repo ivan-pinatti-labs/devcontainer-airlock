@@ -23,7 +23,7 @@ def excluded():
 
 @pytest.mark.parametrize(
     "command",
-    ["l2 *", "git *", "podman *", "gh *", "ssh-add -l", "airlock-worktree *"],
+    ["l2 *", "git *", "podman *", "gh *", "ssh-add -l", "airlock-worktree *", "adb *"],
 )
 def test_the_command_runs_outside_the_sandbox(command):
     assert command in excluded()

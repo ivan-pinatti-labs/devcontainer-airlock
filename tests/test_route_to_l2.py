@@ -110,6 +110,7 @@ def test_classify(hook, command, routed, net):
         ("pytest && git status", False, None),
         ("git", False, None),
         ("pytest && ssh-add -l", False, "ssh-add"),
+        ("pytest && adb devices", False, "adb"),
     ],
 )
 def test_outside_l2(hook, command, net, part):

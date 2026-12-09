@@ -55,7 +55,8 @@ export WORKBENCH_ROOT="${__scratch}/src"
 mkdir -p "${HOME}" "${XDG_RUNTIME_DIR}" "${WORKBENCH_ROOT}"
 unset XDG_CONFIG_HOME XDG_DATA_HOME WORKBENCH_TAG WORKBENCH_TZ WORKBENCH_VOICE \
   WORKBENCH_AGENTS WORKBENCH_ACCOUNTS WORKBENCH_HISTORY WORKBENCH_GH_OWNERS \
-  WORKBENCH_GH_SECRET WORKBENCH_GH_SECRETS WORKBENCH_SSH_KEY WORKBENCH_REGISTRY WORKBENCH_MIRROR \
+  WORKBENCH_GH_SECRET WORKBENCH_GH_SECRETS WORKBENCH_SSH_KEY WORKBENCH_ADB_SERIAL WORKBENCH_ADB_PACKAGES \
+  AIRLOCK_USB_DEVICES WORKBENCH_REGISTRY WORKBENCH_MIRROR \
   WORKBENCH_MIRROR_MIN_AGE WORKBENCH_MIRROR_HEAP WORKBENCH_PULL_TAG L2_EXTRA_IMAGES \
   WORKBENCH_REVIEW_MODELS WORKBENCH_REVIEW_PER_HOUR \
   GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE TERM COLORTERM \
@@ -317,6 +318,7 @@ case "$1" in
           egress-proxy) echo "Accepting HTTP Socket connections" >"${d}/logs" ;;
           mirror-gate) echo "mirror-gate: listening on 8081" >"${d}/logs" ;;
           review-broker) echo "review-broker: listening on /run/review-broker/review.sock" >"${d}/logs" ;;
+          adb-broker) echo "adb-broker: hardened listening on /run/adb-broker/hardened/adb.sock: devices" >"${d}/logs" ;;
         esac
       fi
       [ -f "${S}/dies/${name}" ] || touch "${d}/running"

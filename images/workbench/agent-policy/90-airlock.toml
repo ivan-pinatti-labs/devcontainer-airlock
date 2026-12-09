@@ -15,6 +15,29 @@ reason = "Wait on a pull request's state: the gh broker's own read only command,
 prefix = [["gh", "wait", "pr"]]
 
 [[rule]]
+severity = "read"
+reason = "Look at an Android device through the adb broker: its state, or the log, screen or views of a package the broker installed (docs/LAYERS.md, \"Android devices\")"
+prefix = [
+  ["adb", "devices"],
+  ["adb", "logcat"],
+  ["adb", "screencap"],
+  ["adb", "ui"],
+]
+
+[[rule]]
+severity = "moderate"
+reason = "Change what is on an Android device through the adb broker: install, start, stop, touch, remove or clear a package; ask first, beyond what the broker allows at the level"
+modes = { unattended = "low" }
+prefix = [
+  ["adb", "install"],
+  ["adb", "start"],
+  ["adb", "stop"],
+  ["adb", "input"],
+  ["adb", "uninstall"],
+  ["adb", "clear"],
+]
+
+[[rule]]
 severity = "moderate"
 reason = "Run L2 in an image of the agent's choosing instead of the repository's"
 prefix = [["l2", "--image"]]

@@ -142,7 +142,9 @@ USER 0:0
 #                    the agents' own sandboxes and searches
 #
 # There is no gh here: bin/gh sends every gh command to the gh broker, which
-# holds the token. There is no pre-commit either: hooks run in L2.
+# holds the token. No adb either: bin/adb sends its few commands to the adb
+# broker, which holds the device. There is no pre-commit either: hooks run in
+# L2.
 # hadolint ignore=DL3008
 RUN printf '%s\n' \
       'deb [arch=amd64 signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main' \
@@ -161,7 +163,7 @@ RUN printf '%s\n' \
   && ln -s /usr/bin/podman-remote /usr/local/bin/podman
 
 # The workbench's own tools: root owned and read only to the dev account.
-COPY bin/l2 bin/l2-hooks-install bin/l2-pre-commit bin/gh bin/workbench-init bin/airlock-worktree /usr/local/bin/
+COPY bin/l2 bin/l2-hooks-install bin/l2-pre-commit bin/gh bin/adb bin/workbench-init bin/airlock-worktree /usr/local/bin/
 COPY bin/route-to-l2 bin/status-line bin/conversation-note bin/worktree-hook /usr/local/libexec/workbench/
 # A quoting slip in one of these fails the build, not the first person to run
 # it (a stray apostrophe in a header comment did, twice).

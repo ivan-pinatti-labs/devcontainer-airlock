@@ -189,6 +189,7 @@ and consumed, docs/TOOL_SOURCES.md where every tool comes from.
 | l2-engine | `images/l2-engine/` | the rootless podman that starts L2 containers |
 | gh-broker | `images/gh-broker/` | holds the GitHub token; runs allowlisted gh commands |
 | review-broker | `images/review-broker/` | holds a Codex login of its own; runs the blind cross review for an L2 run given its socket (`l2 --review`) |
+| adb-broker | `images/adb-broker/` | holds an Android device (its USB node) and runs a few fixed commands on it for the workbench, only for packages it installed |
 | egress-proxy | `images/egress-proxy/` | one per host, the only way out to the network, by each workspace's egress sets |
 | mirror-gate | `images/mirror-gate/` | the package mirror's front (on by default) and its backend's provisioning; the backend (Nexus CE) is used by digest, never baked |
 | podman-nested | `images/podman-nested/` | not a layer: a test runner a repository starts directly, rootless podman in podman for a throwaway container stack, never the host's engine socket (docs/IMAGES.md) |
@@ -228,11 +229,16 @@ call podman.
 - SELinux stays enforcing. Never reach for `label=disable`, and never loosen
   the crun-without-masked-paths wrapper beyond removing masked paths. The
   containers that talk over sockets share the `container_engine_t` domain
-  and one category, because a different one cannot connect.
-- Devices passed on to containers the engine starts (the host policy module
-  under `host/selinux/`) are an opt in for the repositories whose tests need
-  them, never a default. Keep the module to the `mounton` permission it
-  grants today, and never suggest the `container_use_devices` boolean
+  and one category, because a different one cannot connect. The adb broker
+  is the one exception: it holds a USB device, so it runs as a type of its
+  own, `adb_broker_t`, in the same category. Its module
+  (`host/selinux/devcontainer_adb_broker.cil`) grants that type the USB
+  device, adb's loopback ports and the one `connectto` that lets
+  `container_engine_t` reach its socket; keep it to those.
+- Devices passed on to containers the engine starts (the other host policy
+  module under `host/selinux/`) are an opt in for the repositories whose
+  tests need them, never a default. Keep that module to the `mounton`
+  permission it grants today, and never suggest the `container_use_devices` boolean
   instead: it widens every container domain on the machine.
 - Rebuilds on a schedule pick up upstream security fixes. They publish new
   digests and cut no release, so nothing consumes them until a repository

@@ -34,6 +34,7 @@ Reading the picture:
 | ssh-agent | one per host | `ssh-agent`, read only, no capabilities | the ssh key, in memory for eight hours after `make unlock` | none |
 | gh-broker | one per host | `gh`, for the commands in its allowlist | the GitHub token | straight to GitHub |
 | review-broker | one per host, once logged in | `codex exec`, the one blind review command | a Codex login of its own | the `openai` set through the proxy, and nothing else |
+| adb-broker | one per host, when a device is set | `adb`, for the few commands in its allowlist, on the one device | the Android device, its USB node and nothing else | none |
 | egress-proxy | one per host | squid | nothing | every workspace's internal network, at `.2` on each, and out for the hosts of each workspace's egress sets |
 | workbench | one per agent and login, per workspace, and one per session | the agent, the VS Code server and extensions, git, a `gh` client of the broker | that agent's own login | the internal network only |
 | L2 engine | one per workspace, and one per session | rootless podman | nothing | the internal network only |
@@ -101,6 +102,7 @@ out.
 | From | To | Over | Carries |
 | --- | --- | --- | --- |
 | workbench (`gh`) | gh-broker | `gh.sock`, one per session level | a `gh` command line; the broker checks it against the allowlist of the level whose socket it came in on and the owners, runs it with the token, and sends back the output |
+| workbench (`adb`) | adb-broker | `adb.sock`, one per session level | one of the broker's fixed commands, and an APK to install; it runs on the device only for a package it installed itself, and sends back the output or a screenshot |
 | workbench (`git`, `ssh`) | ssh-agent | `agent.sock` | signing requests; the key never leaves the agent |
 | workbench (`l2`, `podman`) | L2 engine | `podman.sock` | the podman API: start an L2 run, build an L2 image |
 | L2 engine | L2 run | inside the engine | the run gets the working tree, and nothing of the workbench (not its processes, not its localhost) |

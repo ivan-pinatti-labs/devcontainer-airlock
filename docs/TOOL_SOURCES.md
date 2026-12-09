@@ -132,6 +132,7 @@ credentials and agents in the workbench, project tooling in L2.
 | git, curl, jq, python3, procps | Ubuntu | distribution repository signature | base |
 | podman, crun, catatonit, fuse-overlayfs, passt, nftables, uidmap, libcap2-bin, podman-compose | Ubuntu | distribution repository signature | L2 engine |
 | podman-remote | Ubuntu | distribution repository signature | workbench (as `podman`) and L2, clients of the engine only |
+| adb, aapt | Ubuntu | distribution repository signature | adb broker only; the workbench's `adb` is a client that asks the broker |
 | pre-commit | Ubuntu | distribution repository signature | L2; 4.5.1 on 26.04 |
 | shellcheck, golang-go, make | Ubuntu | distribution repository signature | L2 (make also in the workbench) |
 | bubblewrap, socat, ripgrep, openssh-client | Ubuntu | distribution repository signature | workbench |

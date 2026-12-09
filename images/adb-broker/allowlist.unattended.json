@@ -1,0 +1,4 @@
+{
+  "comment": "What an unattended session may run beyond a supervised one (docs/MODES.md): removing a package the broker installed, or clearing its data. Widening this file is a reviewed change.",
+  "add": ["uninstall", "clear"]
+}

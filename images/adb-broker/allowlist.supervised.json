@@ -1,0 +1,4 @@
+{
+  "comment": "What a supervised session may run beyond a hardened one (docs/MODES.md): touching the screen while the package is in front, and stopping it. Widening this file is a reviewed change.",
+  "add": ["input", "stop"]
+}
