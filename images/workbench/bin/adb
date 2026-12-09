@@ -43,8 +43,10 @@ import socket
 import stat
 import sys
 
-# The broker gives adb 300 s; an install of a large APK takes most of it.
-TIMEOUT = 330
+# The broker bounds every device call (an install's push at 300 s, the
+# others at 60 s) and its wait for the device; this is long enough for all
+# of an install's, so only a broker that hangs runs into it.
+TIMEOUT = 900
 # The broker's own limit, checked here first so nothing is sent for nothing.
 MAX_APK = 1 << 30
 USAGE = __doc__.split("\n\n")[3]
@@ -124,7 +126,7 @@ def main(argv):
         s.shutdown(socket.SHUT_WR)
         raw = first + f.read()
     except socket.timeout:
-        sys.stderr.write(f"adb: no reply from the adb broker after {TIMEOUT}s\n")
+        sys.stderr.write(f"adb: no reply from the adb broker after {TIMEOUT}s; the request may still finish on the device\n")
         return 124
     except OSError as e:
         sys.stderr.write(f"adb: the connection to the adb broker failed ({e.strerror})\n")

@@ -67,6 +67,12 @@ WORKBENCH_ADB_PACKAGES='dev.example.*' run "${wb}" helpers
 check "other package patterns replace it" 0 err "workbench: the adb broker ran with other settings than WORKBENCH_ADB_SERIAL and WORKBENCH_ADB_PACKAGES now, so it is replaced"
 check "on the new ones" 0 calls "-e ADB_BROKER_PACKAGES=dev.example.*"
 
+rule 'rm -f -t 5 adb-broker' 'exit 1'
+WORKBENCH_ADB_SERIAL='' run "${wb}" restart-adb-broker
+check "a broker that will not go is said, not reported stopped" 1 err "workbench: could not remove the adb broker, which still holds the device; podman rm -f adb-broker"
+assert "nor said stopped" test "$(grep -c 'adb broker is stopped' "${__scratch}/err")" -eq 0
+unrule
+
 WORKBENCH_ADB_SERIAL='' run "${wb}" helpers
 check "unsetting the serial stops it" 0 err "workbench: WORKBENCH_ADB_SERIAL is unset, so the adb broker is stopped"
 check "removing it" 0 calls "podman rm -f -t 5 adb-broker"

@@ -1538,6 +1538,8 @@ start_adb_broker() {
   if running adb-broker; then
     [[ -n "${ADB_SERIAL}" && "$(podman inspect --format '{{index .Config.Labels "workbench.adb"}}' adb-broker 2>/dev/null)" == "${want}" ]] && return 0
     podman rm -f -t 5 adb-broker >/dev/null 2>&1 || true
+    # Still running, it still holds the device for every session.
+    running adb-broker && die "could not remove the adb broker, which still holds the device; podman rm -f adb-broker"
     if [[ -z "${ADB_SERIAL}" ]]; then
       echo "workbench: WORKBENCH_ADB_SERIAL is unset, so the adb broker is stopped" >&2
     else

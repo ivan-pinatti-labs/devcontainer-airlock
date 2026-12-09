@@ -81,12 +81,18 @@ COMMANDS = frozenset(
 )
 MAX_APK = 1 << 30
 MAX_LINES = 5000
-TIMEOUT = 300
+# A device call; an install, which pushes the APK first, gets longer.
+TIMEOUT = 60
+INSTALL_TIMEOUT = 300
 READ_TIMEOUT = 60
 # How long a request waits for the device behind another one; the client
-# gives up TIMEOUT plus 30 seconds after asking.
+# waits long enough for that and every device call of an install.
 QUEUE_WAIT = 20
 SLOTS = 4
+# Busy replies being sent at once, each after reading the request it
+# answers so the client gets it rather than a reset; beyond that a
+# connection is closed unanswered.
+REJECTS = 8
 PACKAGE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
 SERIAL = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 # Printable ASCII but %, which `input text` reads as an escape (%s, a space).
@@ -162,10 +168,10 @@ class Device:
             json.dump(self.installed, f)
         os.replace(tmp, self.state)
 
-    def adb(self, *args, binary=False):
+    def adb(self, *args, binary=False, timeout=TIMEOUT):
         p = self.run(
             ["adb", "-s", self.serial, *args],
-            capture_output=True, timeout=TIMEOUT,
+            capture_output=True, timeout=timeout,
             **({} if binary else {"encoding": "utf-8", "errors": "replace"}),
         )
         return p.returncode, p.stdout, p.stderr
@@ -224,7 +230,9 @@ class Device:
 
         script = f"{front()}; {' '.join(shlex.quote(c) for c in command)} || exit $?"
         if then:
-            script += f"; {front(f'rm -f {shlex.quote(then)}; ')}"
+            # Removed first too, so a file left by an earlier capture never
+            # passes for this one's when the command writes nothing.
+            script = f"rm -f {shlex.quote(then)}; {script}; {front(f'rm -f {shlex.quote(then)}; ')}"
         return self.adb("shell", script)
 
 
@@ -292,16 +300,21 @@ def install(device, apk):
     # A streamed install splices the APK from the broker's tmpfs, which the
     # kernel refuses (measured 2026-12-08: "splice failed: EINVAL"); a push
     # then install does not.
-    # -r only over its own install: a first one fails rather than replace a
-    # copy the owner put there while the APK was on its way.
-    replace = ["-r"] if package in device.installed else []
-    rc, out, err = device.adb("install", *replace, "--no-streaming", "--user", "0", apk)
+    # pm replaces by default (its -r is ignored); -R makes a first install
+    # fail rather than replace a copy the owner put there while the APK was
+    # on its way. -r stays for its own install, for older devices.
+    replace = "-r" if package in device.installed else "-R"
+    rc, out, err = device.adb("install", replace, "--no-streaming", "--user", "0", apk, timeout=INSTALL_TIMEOUT)
     if rc == 0:
         try:
             device.installed[package] = device.stamp(package) or PENDING
-        except DeviceError:
+        except (DeviceError, subprocess.TimeoutExpired):
             device.installed[package] = PENDING
-        device.save()
+        try:
+            device.save()
+        except OSError as e:
+            why = f"{package} is installed, but the broker could not record it ({e})"
+            return reply(1, out, f"adb-broker: {why}, so after a restart it counts as the device owner's\n")
     return reply(rc, out, err)
 
 
@@ -461,10 +474,15 @@ def receive(conn, policy):
     is written to a file of its own."""
     f = conn.makefile("rb")
     try:
-        req = json.loads(f.readline(65536))
+        line = f.readline(65536)
+        if not line.endswith(b"\n"):
+            raise ValueError("no whole line")
+        req = json.loads(line)
         argv = [str(a) for a in req["argv"]]
-        length = int(req.get("length") or 0)
-    except (ValueError, KeyError, TypeError):
+        length = req.get("length") or 0
+        if type(length) is not int:
+            raise TypeError("length is not an integer")
+    except (ValueError, KeyError, TypeError, AttributeError):
         return None, None, reply(2, "", "adb-broker: malformed request\n")
     if not 0 <= length <= MAX_APK:
         return None, None, refuse(f"an APK is at most {MAX_APK} bytes")
@@ -505,15 +523,15 @@ def logged(argv):
 
 
 def run_locked(device, policy, argv, apk):
-    """handle(), one request on the device at a time: one that waits
-    QUEUE_WAIT behind another is answered busy, and whatever goes wrong
-    inside fails the request, not the broker."""
+    """handle(), one request on the device at a time: None for one that
+    waited QUEUE_WAIT behind another, never run; whatever goes wrong inside
+    fails the request, not the broker."""
     if not device.lock.acquire(timeout=QUEUE_WAIT):
-        return reply(75, "", "adb-broker: busy with another request, try again\n")
+        return None
     try:
         return handle(device, policy, argv, apk)
-    except subprocess.TimeoutExpired:
-        return reply(124, "", f"adb-broker: timed out after {TIMEOUT}s\n")
+    except subprocess.TimeoutExpired as e:
+        return reply(124, "", f"adb-broker: a device call timed out after {e.timeout:g}s\n")
     except Exception as e:  # noqa: BLE001 (a reply rather than a dead thread)
         print(f"adb-broker: request failed: {e!r}", file=sys.stderr, flush=True)
         return reply(1, "", "adb-broker: the request failed inside the broker; its log says why\n")
@@ -535,14 +553,19 @@ def serve(conn, level, device, policies, slots=None):
             finally:
                 cut.cancel()
             try:
-                if early is not None:
-                    result = early
-                else:
-                    result = run_locked(device, policies[level], argv, apk)
+                result = early if early is not None else run_locked(device, policies[level], argv, apk)
             finally:
                 if apk:
                     os.unlink(apk)
-            print("REFUSE" if result["rc"] == 126 else "RUN", level, json.dumps(logged(argv)), flush=True)
+            # RUN only for what reached the device's turn; REJECT for a
+            # request that never did (malformed, upload failed, busy).
+            if result is None:
+                result, label = reply(75, "", "adb-broker: busy with another request, try again\n"), "REJECT"
+            elif result["rc"] == 126:
+                label = "REFUSE"
+            else:
+                label = "REJECT" if early is not None else "RUN"
+            print(label, level, json.dumps(logged(argv)), flush=True)
             conn.sendall(json.dumps(result).encode())
     except OSError:
         # The client went away or never sent its request in time.
@@ -567,9 +590,24 @@ def listen(level, policies):
     return s
 
 
-def accept(sock, level, device, policies, slots):
+def reject(conn, rejects):
+    """Answer busy, after reading the request, so the client reads the
+    answer rather than a reset from a close over unread bytes."""
+    try:
+        with conn:
+            conn.settimeout(2)
+            conn.makefile("rb").readline(65536)
+            conn.sendall(json.dumps(reply(75, "", "adb-broker: busy, try again\n")).encode())
+    except OSError:
+        # Gone already, or too slow to say what it wanted; the others go on.
+        pass
+    finally:
+        rejects.release()
+
+
+def accept(sock, level, device, policies, slots, rejects=None):
     """Serve one connection on a thread of its own, or answer busy when
-    SLOTS are already taken."""
+    SLOTS are already taken (REJECTS of those at once, then close)."""
     try:
         conn, _ = sock.accept()
     except OSError as e:
@@ -577,12 +615,10 @@ def accept(sock, level, device, policies, slots):
         print(f"adb-broker: accept failed: {e}", file=sys.stderr, flush=True)
         return
     if not slots.acquire(blocking=False):
-        with conn:
-            try:
-                conn.sendall(json.dumps(reply(75, "", "adb-broker: busy, try again\n")).encode())
-            except OSError:
-                # Gone already; nothing to tell, and the others go on.
-                pass
+        if rejects is not None and rejects.acquire(blocking=False):
+            threading.Thread(target=reject, args=(conn, rejects), daemon=True).start()
+        else:
+            conn.close()
         return
     threading.Thread(target=serve, args=(conn, level, device, policies, slots), daemon=True).start()
 
@@ -608,9 +644,10 @@ def main():
         print(f"adb-broker: no level folder in {SOCK_DIR} to listen in", file=sys.stderr)
         sys.exit(1)
     slots = threading.BoundedSemaphore(SLOTS)
+    rejects = threading.BoundedSemaphore(REJECTS)
     while True:
         for key, _ in sel.select():
-            accept(key.fileobj, key.data, device, policies, slots)
+            accept(key.fileobj, key.data, device, policies, slots, rejects)
 
 
 if __name__ == "__main__":

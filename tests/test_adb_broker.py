@@ -299,7 +299,7 @@ def test_install_records_a_package_that_matches(make, state):
         installed=(),
     )
     assert run(d, ["install"], apk="u.apk")["rc"] == 0
-    assert d.run.ran("adb -s TAB123 install --no-streaming --user 0 u.apk")
+    assert d.run.ran("adb -s TAB123 install -R --no-streaming --user 0 u.apk")
     assert d.installed == {"dev.new.debug": STAMP}
     assert saved(state) == {"dev.new.debug": STAMP}
 
@@ -350,7 +350,7 @@ def test_install_will_not_replace_its_own_package_changed_since(make):
 def test_install_again_after_the_package_was_removed(make, state):
     d = make({"aapt dump": Done(0, f"package: name='{PKG}'\n")}, packages={})
     assert run(d, ["install"], apk="u.apk")["rc"] == 0
-    assert d.run.ran(" install --no-streaming ")
+    assert d.run.ran(" install -R --no-streaming ")
     assert saved(state) == {PKG: STAMP}
 
 
@@ -365,6 +365,32 @@ def test_an_install_that_times_out_records_nothing(make):
     with pytest.raises(subprocess.TimeoutExpired):
         run(d, ["install"], apk="u.apk")
     assert d.installed == {}
+
+
+def test_a_time_read_that_times_out_after_the_install_is_pending(make, state):
+    d = make({"aapt dump": Done(0, "package: name='dev.new.debug'\n")}, installed=())
+    real = d.run
+
+    def slow_after_install(cmd, **kwargs):
+        if "dumpsys package" in " ".join(cmd) and real.ran("--no-streaming"):
+            raise subprocess.TimeoutExpired("adb", 60)
+        return real(cmd, **kwargs)
+
+    d.run = slow_after_install
+    assert run(d, ["install"], apk="u.apk")["rc"] == 0
+    assert saved(state) == {"dev.new.debug": broker.PENDING}
+
+
+def test_an_install_it_cannot_record_is_said(make, monkeypatch):
+    d = make({"aapt dump": Done(0, "package: name='dev.new.debug'\n")}, installed=())
+
+    def full():
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(d, "save", full)
+    result = run(d, ["install"], apk="u.apk")
+    assert result["rc"] == 1
+    assert "is installed, but the broker could not record it" in result["err"]
 
 
 def test_install_refuses_what_aapt_cannot_read(make):
@@ -507,6 +533,13 @@ def test_what_reads_the_screen_is_checked_again_after(make):
     assert f"rm -f {broker.SCRATCH}.png; echo {broker.NOT_IN_FRONT}; exit 3" in after
 
 
+def test_a_file_left_from_an_earlier_capture_is_removed_first(make):
+    d = make({"exec-out cat": Done(0, b"\x89PNG", b"")})
+    run(d, ["screencap", PKG])
+    script = next(c for c in d.run.calls if "screencap -p" in c)
+    assert script.startswith(f"adb -s TAB123 shell rm -f {broker.SCRATCH}.png; case ")
+
+
 def test_screencap_returns_the_png_as_data(make):
     d = make({"exec-out cat": Done(0, b"\x89PNG", b"")})
     result = run(d, ["screencap", PKG])
@@ -638,13 +671,15 @@ def test_an_install_whose_time_could_not_be_read_is_adopted_later(make, state):
 def test_typed_text_is_left_out_of_the_log(make, capsys):
     a, b = socket.socketpair()
     a.sendall(
-        json.dumps({"argv": ["input", PKG, "text", "hunter2"], "length": 0}).encode()
+        json.dumps(
+            {"argv": ["input", PKG, "text", "synthetic-marker"], "length": 0}
+        ).encode()
         + b"\n"
     )
     a.shutdown(socket.SHUT_WR)
     broker.serve(b, "unattended", make(), POLICIES)
     out = capsys.readouterr().out
-    assert "hunter2" not in out
+    assert "synthetic-marker" not in out
     assert '"<text>"' in out
 
 
@@ -668,7 +703,7 @@ def test_view_trees():
         (["swipe", "1", "2", "3", "4"], "input swipe 1 2 3 4"),
         (["swipe", "1", "2", "3", "4", "300"], "input swipe 1 2 3 4 300"),
         (["keyevent", "KEYCODE_BACK"], "input keyevent KEYCODE_BACK"),
-        (["text", "172.16.40.1"], "input text 172.16.40.1"),
+        (["text", "192.0.2.1"], "input text 192.0.2.1"),
         (["text", "a b"], "input text a%sb"),
         (["text", "it's"], "input text 'it'\"'\"'s'"),
     ],
@@ -829,26 +864,52 @@ def test_a_failure_inside_the_broker_fails_the_request(make, capsys):
 
 def test_device_output_that_is_not_utf8_is_read_anyway(make):
     d = make()
-    seen = {}
+    seen = []
 
     def adb(cmd, **kwargs):
-        seen.update(kwargs)
+        seen.append(kwargs)
         return Done(0, "x", "")
 
     d.run = adb
     d.adb("logcat", "-d")
-    assert seen["encoding"] == "utf-8"
-    assert seen["errors"] == "replace"
     d.adb("exec-out", "screencap", "-p", binary=True)
-    assert "encoding" not in seen or seen.get("text") is not True
+    text, binary = seen
+    assert (text["encoding"], text["errors"]) == ("utf-8", "replace")
+    assert not {"encoding", "errors", "text"} & binary.keys()
 
 
 @pytest.mark.parametrize(
     "raw",
-    [b"not json\n", b'{"length": 0}\n', b'{"argv": ["devices"], "length": "x"}\n'],
+    [
+        b"not json\n",
+        b'{"length": 0}\n',
+        b'{"argv": ["devices"], "length": "x"}\n',
+        b'{"argv": ["devices"], "length": 1e999}\n',
+        b'{"argv": ["devices"], "length": true}\n',
+        b"[1]\n",
+        b'{"argv": ["devices"]}',
+    ],
 )
-def test_serve_refuses_a_malformed_request(make, raw):
+def test_serve_refuses_a_malformed_request(make, raw, capsys):
     assert serve(raw, make())["rc"] == 2
+    assert "REJECT unattended" in capsys.readouterr().out
+
+
+def test_a_request_never_run_is_logged_as_rejected(make, monkeypatch, capsys):
+    monkeypatch.setattr(broker, "QUEUE_WAIT", 0.05)
+    d = make()
+    d.lock.acquire()
+    try:
+        serve(request(["devices"]), d)
+    finally:
+        d.lock.release()
+    assert 'REJECT unattended ["devices"]' in capsys.readouterr().out
+
+
+def test_a_failed_upload_is_logged_as_rejected(make, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(broker.tempfile, "tempdir", str(tmp_path))
+    serve(request(["install"], b"short", length=100), make())
+    assert 'REJECT unattended ["install"]' in capsys.readouterr().out
 
 
 def test_serve_refuses_an_apk_too_large(make):
@@ -872,6 +933,36 @@ def test_a_request_that_trickles_in_is_cut_off(make, monkeypatch):
     a.close()
 
 
+def test_a_request_kept_alive_past_the_deadline_is_cut_off(make, monkeypatch):
+    # Each piece comes well within the idle timeout; the whole request does
+    # not, and the total deadline ends it before the sender gives up.
+    monkeypatch.setattr(broker, "READ_TIMEOUT", 0.3)
+    a, b = socket.socketpair()
+    stop = threading.Event()
+
+    def trickle():
+        a.sendall(b'{"argv": ["devices"], "pad": "')
+        while not stop.wait(0.05):
+            try:
+                a.sendall(b"x")
+            except OSError:
+                return
+
+    sender = threading.Thread(target=trickle, daemon=True)
+    sender.start()
+    slots = threading.BoundedSemaphore(1)
+    slots.acquire()
+    done = threading.Thread(
+        target=broker.serve, args=(b, "hardened", make(), POLICIES, slots), daemon=True
+    )
+    done.start()
+    done.join(3)
+    stop.set()
+    assert not done.is_alive()
+    assert slots.acquire(blocking=False)
+    a.close()
+
+
 def test_a_client_that_goes_away_frees_its_slot(make):
     a, b = socket.socketpair()
     a.close()
@@ -891,29 +982,38 @@ class Listener:
         return self.conn, None
 
 
-class GoneClient:
-    def sendall(self, data):
-        raise BrokenPipeError(32, "Broken pipe")
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-
-def test_accept_answers_busy_when_the_slots_are_taken(make):
-    a, b = socket.socketpair()
+def taken():
     slots = threading.BoundedSemaphore(1)
     slots.acquire()
-    broker.accept(Listener(b), "hardened", make(), POLICIES, slots)
-    assert json.loads(a.makefile("rb").read())["rc"] == 75
+    return slots
+
+
+@pytest.mark.parametrize("argv", [["devices"], ["install"]])
+def test_accept_answers_busy_after_reading_the_request(make, argv):
+    # As the client does: the request first, then (an install waiting for
+    # "continue") the first line back, with nothing shut down.
+    a, b = socket.socketpair()
+    a.sendall(request(argv, length=5 if argv == ["install"] else 0))
+    rejects = threading.BoundedSemaphore(1)
+    broker.accept(Listener(b), "hardened", make(), POLICIES, taken(), rejects)
+    assert json.loads(a.makefile("rb").readline())["rc"] == 75
+    assert rejects.acquire(timeout=2)
+
+
+def test_with_no_busy_reply_left_the_connection_is_closed(make):
+    a, b = socket.socketpair()
+    rejects = threading.BoundedSemaphore(1)
+    rejects.acquire()
+    broker.accept(Listener(b), "hardened", make(), POLICIES, taken(), rejects)
+    assert a.recv(10) == b""
 
 
 def test_a_busy_reply_to_a_client_gone_stops_nothing(make):
-    slots = threading.BoundedSemaphore(1)
-    slots.acquire()
-    broker.accept(Listener(GoneClient()), "hardened", make(), POLICIES, slots)
+    a, b = socket.socketpair()
+    a.close()
+    rejects = threading.BoundedSemaphore(1)
+    broker.accept(Listener(b), "hardened", make(), POLICIES, taken(), rejects)
+    assert rejects.acquire(timeout=2)
 
 
 class Refusing:
@@ -988,7 +1088,7 @@ def test_main_serves_on_each_folder(tmp_path, monkeypatch):
     (tmp_path / "hardened").mkdir()
     served = threading.Event()
 
-    def fake_accept(sock, level, dev, policies, slots):
+    def fake_accept(sock, level, dev, policies, slots, rejects):
         sock.accept()[0].close()
         served.set()
 

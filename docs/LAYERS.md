@@ -932,8 +932,10 @@ broker. What the broker holds in its code, whatever a list says:
   app switch, power and volume are refused. What the check cannot see:
   a notification shown over the app, and another app beside it in split
   screen, are part of the screen and so of a screenshot; something that
-  comes to the front between the check and the command is caught only by
-  the check after it, for what reads the screen; and a swipe from the
+  comes to the front between the check and the command, and is gone again
+  before the check after it, is not caught at all (the second check only
+  throws away a capture taken while the app had already lost the front);
+  and a swipe from the
   edge of the screen can be a system gesture (home, recents, the
   notification shade) with gesture navigation on. After such a gesture the
   app is no longer in front, so every command that needs it is refused
