@@ -68,7 +68,14 @@ def test_the_init_script_redirects_only_inside_its_check_for_a_mirror():
     # and nothing else is outside it.
     assert "System.getenv('AIRLOCK_MIRROR')" in INIT
     inside = guarded_block(INIT, "\nif (mirror) {")
-    for hook in ("beforeSettings", "settingsEvaluated", "allprojects", ".all {"):
+    for hook in (
+        "beforeSettings",
+        "settingsEvaluated",
+        "allprojects",
+        ".all {",
+        "DependencyResolutionListener",
+        "eachPlugin",
+    ):
         assert hook in inside
     outside = INIT.replace(inside, "")
     code = [

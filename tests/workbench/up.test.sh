@@ -125,6 +125,13 @@ assert "a proxy that lists nothing: the image's sets" grep -qx \
   "sets=python,node,golang,docker-hub,ghcr,ubuntu,debian,alpine,fedora,flutter,android,gradle" "${run_dir}/egress/airlock-mirror.conf"
 rm -f "${PODMAN_STATE}/running-sets"
 
+# So is one whose listing fails part way: what it printed is not used.
+rule '*exec egress-proxy egress-refresh --list*' 'echo "python  PyPI"; exit 1'
+run "${wb}" restart-mirror
+assert "a running proxy's failed listing: the image's sets" grep -qx \
+  "sets=python,node,golang,docker-hub,ghcr,ubuntu,debian,alpine,fedora,flutter,android,gradle" "${run_dir}/egress/airlock-mirror.conf"
+unrule
+
 # An older local image, with no proxy running yet: the same, from the image.
 cp "${PODMAN_STATE}/sets" "${PODMAN_STATE}/sets.all"
 grep -vE '^(flutter|android|gradle) ' "${PODMAN_STATE}/sets.all" >"${PODMAN_STATE}/sets"

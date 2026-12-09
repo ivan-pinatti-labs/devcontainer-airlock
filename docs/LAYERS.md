@@ -1352,8 +1352,10 @@ way to pass `--init-script`. The L2 image carries
 is set, points the four public repositories a build names at the gate
 (plain http, so it allows that for them alone) and leaves every other
 repository as the build wrote it, as well as any of the four the build
-gives credentials, which would cross to the gate in the clear. Gradle reads it from the Gradle home's
-`init.d`, so a build copies it there first:
+gives an authentication scheme (preemptive Basic, say), whose credentials
+would cross to the gate in the clear. Credentials without a scheme go only
+to a server that asks for them, and the gate never does. Gradle reads the
+script from the Gradle home's `init.d`, so a build copies it there first:
 
 ```bash
 mkdir -p "${GRADLE_USER_HOME:-${HOME}/.gradle}/init.d"
@@ -1368,8 +1370,10 @@ or the gate's requests go to the egress proxy, which refuses them.
 One gap it leaves: a plugin applied in `settings.gradle` itself, with no
 `pluginManagement` repositories named, is fetched from the plugin portal
 while the settings are still being read, before the script can name the
-portal through the gate. Naming them (`pluginManagement { repositories {
-gradlePluginPortal() } }`) closes it.
+portal through the gate. On Gradle 6.0 and later, naming them
+(`pluginManagement { repositories { gradlePluginPortal() } }`) closes it;
+before 6.0 the script reaches the settings only once they are read, so a
+plugin applied there always goes to the portal directly.
 
 #### A build in a container of its own
 
