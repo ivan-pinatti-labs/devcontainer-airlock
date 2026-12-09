@@ -125,8 +125,10 @@
   // digest may move, so a patch or minor bump merges unattended like any
   // other pin, and so does a rebuild of the same tag under a new digest
   // (the shell pin digest grant in packageRules below). A bump of the
-  // registry, trivy or skopeo still goes through
-  // the job that builds and scans the images with them before it merges.
+  // registry, trivy or skopeo also runs the job that builds and scans the
+  // images with them, on its pull request. That job is not a required
+  // check, so a bump that breaks it shows there and on main rather than
+  // being held back.
   customManagers: [
     {
       customType: "regex",

@@ -157,11 +157,15 @@ def test_every_script_pin_digest_merges_unattended() -> None:
     # digest is an update type of its own, which the patch and minor grant
     # does not match: a script pin without this grant gets no `automerge`
     # label, bot-auto-merge never approves it, and a rebuild of the same tag
-    # waits for a person.
+    # waits for a person. A grant narrowed by any other selector (a package
+    # name, a dependency name, a current value) covers only part of a file,
+    # so it does not count.
     granted: set[str] = set()
     for rule in renovate_package_rules():
+        selectors = set(re.findall(r"\b(match[A-Za-z]+):", rule))
         if (
-            'matchManagers: ["custom.regex"]' in rule
+            selectors == {"matchManagers", "matchFileNames", "matchUpdateTypes"}
+            and 'matchManagers: ["custom.regex"]' in rule
             and 'matchUpdateTypes: ["digest"]' in rule
             and "automerge: true" in rule
             and 'addLabels: ["automerge"]' in rule

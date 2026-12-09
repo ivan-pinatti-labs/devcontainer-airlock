@@ -146,7 +146,8 @@ pin only:
    verdict as the `Pin Only` status. A number that is not a pin does not
    count as one.
 2. **Renovate asks for the merge by label.** Its patch and minor bumps,
-   the digest bumps of the base image and the Makefile's images, and the
+   the digest bumps of the base image, the Makefile's images and the
+   annotated image pins in the scripts above, and the
    weekly refresh of the hash locked test requirements (lockFileMaintenance)
    carry the `automerge` label (`.github/renovate.json5`); a major does
    not. A lock refresh needs no reader because the lock's own
