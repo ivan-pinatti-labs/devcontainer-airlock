@@ -1253,7 +1253,7 @@ proxy_leave() {
 # whose only way out is the egress proxy with the upstream registries' sets,
 # and the gate, the only part clients reach, at .254 on every workspace's
 # network. The backend is never on a workspace network.
-MIRROR_SETS=python,node,golang,docker-hub,ghcr,ubuntu,debian,alpine,fedora
+MIRROR_SETS=python,node,golang,docker-hub,ghcr,ubuntu,debian,alpine,fedora,flutter,android,gradle
 mirror_on() {
   case "${MIRROR}" in
   1 | on | yes | true) return 0 ;;
@@ -1277,11 +1277,36 @@ mirror_net_ip() {
   echo "${s%.0/24}.$1"
 }
 
+# MIRROR_SETS as far as the egress proxy knows them: the running one, or
+# the image a new one starts from. A proxy kept running from an older image
+# (a session held it through an upgrade), or an older local image, may not
+# know the newest sets yet and would refuse the whole registration,
+# stopping `up` for every workspace: the mirror takes the sets it knows and
+# says how the rest come.
+mirror_sets() {
+  local known="" name keep=() late=()
+  if running "${PROXY}"; then
+    known="$(podman exec "${PROXY}" egress-refresh --list 2>/dev/null | awk '{print $1}')" || known=""
+  fi
+  if [[ -z "${known}" ]]; then
+    known="$(podman run --rm --network none "${PROXY_IMAGE}" egress-refresh --list | awk '{print $1}')" ||
+      die "could not list the egress sets in ${PROXY_IMAGE}"
+  fi
+  for name in ${MIRROR_SETS//,/ }; do
+    if grep -qx "${name}" <<<"${known}"; then keep+=("${name}"); else late+=("${name}"); fi
+  done
+  [[ "${#late[@]}" -eq 0 ]] ||
+    echo "workbench: the egress proxy does not know the sets ${late[*]} yet, so the package mirror goes without them; they come with a proxy image that has them (host/workbench pull or build), then host/workbench restart-proxy and restart-mirror" >&2
+  local IFS=,
+  echo "${keep[*]}"
+}
+
 start_mirror() {
   local nexus upstream f net nets=() heap="${WORKBENCH_MIRROR_HEAP:-1024}" fresh=""
   create_net "${MIRROR_NET}"
-  check_sets "the package mirror" "${MIRROR_SETS}"
-  proxy_register airlock-mirror mirror "${MIRROR_SETS}"
+  local sets
+  sets="$(mirror_sets)" || exit 1
+  proxy_register airlock-mirror mirror "${sets}"
   nexus="$(mirror_net_ip 10)"
   upstream="$(mirror_net_ip 2):8888"
   if ! running mirror-nexus; then

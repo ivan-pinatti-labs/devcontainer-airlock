@@ -157,7 +157,7 @@ HTTPS_PROXY=http://127.0.0.1:8889 https_proxy=http://127.0.0.1:8889 HTTP_PROXY=h
 check "under the relay, the egress proxy itself" 0 calls \
   "-e HTTPS_PROXY=http://egress:3128 -e https_proxy=http://egress:3128"
 check "with a mirror, its gate for packages and apt" 0 calls \
-  "-e PIP_INDEX_URL=http://mirror-gate:8080/pypi/simple/ -e PIP_TRUSTED_HOST=mirror-gate -e UV_DEFAULT_INDEX=http://mirror-gate:8080/pypi/simple/ -e UV_INSECURE_HOST=mirror-gate -e NPM_CONFIG_REGISTRY=http://mirror-gate:8080/npm/ -e GOPROXY=http://mirror-gate:8080/go -e HTTP_PROXY=http://mirror-gate:8080 -e http_proxy=http://mirror-gate:8080"
+  "-e AIRLOCK_MIRROR=http://mirror-gate:8080 -e PIP_INDEX_URL=http://mirror-gate:8080/pypi/simple/ -e PIP_TRUSTED_HOST=mirror-gate -e UV_DEFAULT_INDEX=http://mirror-gate:8080/pypi/simple/ -e UV_INSECURE_HOST=mirror-gate -e NPM_CONFIG_REGISTRY=http://mirror-gate:8080/npm/ -e GOPROXY=http://mirror-gate:8080/go -e HTTP_PROXY=http://mirror-gate:8080 -e http_proxy=http://mirror-gate:8080"
 refute "instead of the egress proxy for plain http" "HTTP_PROXY=http://egress:3128"
 
 # shellcheck disable=SC2016 # expanded by the podman stub

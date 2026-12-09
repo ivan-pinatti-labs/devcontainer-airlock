@@ -1,0 +1,121 @@
+// The airlock's package mirror for Gradle (docs/LAYERS.md, "Package mirror").
+//
+// With AIRLOCK_MIRROR set (l2 --net sets it when the host runs the mirror),
+// the public Maven repositories a build names are read through the
+// mirror's gate instead: Maven Central, Google's Maven, the Gradle plugin
+// portal and the Flutter engine's artifacts. Any other repository, and
+// every one when AIRLOCK_MIRROR is unset, is left as the build wrote it.
+//
+// Gradle reads init scripts from GRADLE_USER_HOME/init.d, so a build that
+// should use the mirror copies this file there; `flutter build` gives no
+// other way in. The L2 image carries it at
+// /usr/local/share/airlock/mirror.init.gradle.
+
+def mirror = System.getenv('AIRLOCK_MIRROR')?.replaceAll('/+$', '')
+if (mirror) {
+    def routes = [
+        'https://repo.maven.apache.org/maven2'                  : 'central',
+        'https://repo1.maven.org/maven2'                        : 'central',
+        'https://dl.google.com/dl/android/maven2'               : 'google',
+        'https://maven.google.com'                              : 'google',
+        'https://plugins.gradle.org/m2'                         : 'gradle-plugins',
+        'https://storage.googleapis.com/download.flutter.io'    : 'flutter',
+    ]
+    // allowInsecureProtocol and beforeSettings are Gradle 6.0; before it,
+    // plain http needs no opt in and settings are reached once evaluated.
+    def modern = org.gradle.util.GradleVersion.current() >= org.gradle.util.GradleVersion.version('6.0')
+    // Each repository pointed at the gate, with the address it replaces.
+    def original = [:]
+    // Gradle sends a repository's credentials unasked only under an
+    // authentication scheme the build names (preemptive Basic, say); else
+    // only to a server that asks, and the gate never asks. A repository
+    // with a scheme keeps its own address, so nothing crosses to the plain
+    // http gate in the clear. The credentials themselves are not looked at:
+    // reading a lazy credentials provider would resolve it.
+    def authenticated = { repo -> !repo.authentication.isEmpty() }
+    def toGate = { repo, route ->
+        original[repo] = repo.url.toString()
+        repo.url = "${mirror}/maven/${route}/"
+        // The gate is plain http on the workspace's own network.
+        if (modern) {
+            repo.allowInsecureProtocol = true
+        }
+        // The moment the build gives it an authentication scheme, however
+        // late (inside a configuration's own beforeResolve, say), it goes
+        // back to its own address, before any request is made with it.
+        repo.authentication.whenObjectAdded {
+            if (repo.url.toString().startsWith("${mirror}/")) {
+                repo.url = original[repo]
+                if (modern) {
+                    repo.allowInsecureProtocol = false
+                }
+            }
+        }
+    }
+    def redirect = { RepositoryHandler repositories ->
+        // all, not configureEach (Gradle 4.9): repositories are eager anyway.
+        repositories.withType(MavenArtifactRepository).all { repo ->
+            def route = routes[repo.url.toString().replaceAll('/+$', '')]
+            if (route && !authenticated(repo)) {
+                toGate(repo, route)
+            }
+        }
+    }
+    // Run before anything resolves: a repository back at the gate with a
+    // scheme (pointed away, given one, then pointed back) gets its own
+    // address again, and one pointed somewhere else does not keep the
+    // plain http exemption.
+    def recheck = {
+        original.each { repo, from ->
+            def atGate = repo.url.toString().startsWith("${mirror}/")
+            if (atGate && authenticated(repo)) {
+                repo.url = from
+                atGate = false
+            }
+            if (!atGate && modern) {
+                repo.allowInsecureProtocol = false
+            }
+        }
+    }
+    // Every resolution in the build: detached configurations, the
+    // buildscript classpath, and plugins, those applied in settings.gradle
+    // included.
+    gradle.addListener(new DependencyResolutionListener() {
+        void beforeResolve(ResolvableDependencies dependencies) { recheck() }
+        void afterResolve(ResolvableDependencies dependencies) {}
+    })
+    def settingsRepositories = { settings ->
+        redirect(settings.pluginManagement.repositories)
+        // Settings' own buildscript block, and central repositories (6.8).
+        if (settings.hasProperty('buildscript')) {
+            redirect(settings.buildscript.repositories)
+        }
+        if (settings.hasProperty('dependencyResolutionManagement')) {
+            redirect(settings.dependencyResolutionManagement.repositories)
+        }
+    }
+    if (modern) {
+        beforeSettings { settings -> settingsRepositories(settings) }
+    }
+    settingsEvaluated { settings ->
+        if (!modern) {
+            settingsRepositories(settings)
+        }
+        // With no plugin repository named, Gradle reads the plugin portal
+        // on its own, past the list this script redirects: named here, it
+        // goes through the gate like the rest, and is checked like them.
+        if (settings.pluginManagement.repositories.isEmpty()) {
+            settings.pluginManagement.repositories.maven { repo ->
+                repo.url = 'https://plugins.gradle.org/m2/'
+                toGate(repo, 'gradle-plugins')
+            }
+        }
+    }
+    allprojects {
+        redirect(buildscript.repositories)
+        redirect(repositories)
+        // So a repointed repository has lost the exemption before any task
+        // looks at it, resolution or not.
+        afterEvaluate { recheck() }
+    }
+}

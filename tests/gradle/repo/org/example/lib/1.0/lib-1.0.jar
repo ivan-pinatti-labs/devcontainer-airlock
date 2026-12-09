@@ -1,0 +1,1 @@
+A stand-in for a jar: Gradle downloads it and never opens it in these tests.

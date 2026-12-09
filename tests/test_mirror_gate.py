@@ -559,6 +559,40 @@ def test_go_other_paths_pass(mg, backend):
     assert ask(mg, "GET", "/go/x/@v/v1.txt").body == b"ok"
 
 
+# Maven ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("repo", ["central", "google", "gradle-plugins", "flutter"])
+def test_maven_repositories_are_served_from_the_mirror(mg, backend, repo):
+    path = "junit/junit/4.13.2/junit-4.13.2.pom"
+    backend.table = {
+        f"/repository/maven-{repo}/{path}": Resp(
+            200,
+            b"<project/>",
+            {"Content-Type": "application/xml", "Content-Length": "10"},
+        )
+    }
+    assert ask(mg, "GET", f"/maven/{repo}/{path}").body == b"<project/>"
+
+
+def test_a_maven_route_never_relays_a_credential_challenge(mg, backend, capsys):
+    path = "junit/junit/4.13.2/junit-4.13.2.pom"
+    backend.table = {
+        f"/repository/maven-central/{path}": Resp(
+            401,
+            b"",
+            {
+                "WWW-Authenticate": 'BASIC realm="Sonatype Nexus Repository Manager"',
+                "Content-Length": "0",
+            },
+        )
+    }
+    r = ask(mg, "GET", f"/maven/central/{path}")
+    assert r.status == 403
+    assert "www-authenticate" not in r.headers
+    assert "the backend asked for credentials" in capsys.readouterr().out
+
+
 # Starting up ----------------------------------------------------------------
 
 

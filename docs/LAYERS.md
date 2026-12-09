@@ -1301,6 +1301,7 @@ workbench says where it is):
 | PyPI (pip, uv, pre-commit's python hooks) | `PIP_INDEX_URL`, `UV_DEFAULT_INDEX` | `/pypi/simple/` |
 | npm (and pre-commit's node hooks) | `NPM_CONFIG_REGISTRY` | `/npm/` |
 | Go | `GOPROXY`; `GOSUMDB` stays on, the gate serves `sum.golang.org` too | `/go/` |
+| Gradle (Maven Central, Google's Maven, the plugin portal, Flutter's engine artifacts) | `AIRLOCK_MIRROR`, read by the airlock's init script once the build copies it into its Gradle home ("Gradle and pub", below) | `/maven/central/`, `/maven/google/`, `/maven/gradle-plugins/`, `/maven/flutter/` |
 | apt (Ubuntu, main and security) | the gate as the plain http proxy | `/apt/ubuntu/`, `/apt/ubuntu-security/` |
 | apt (Debian, main and security) | the gate as the plain http proxy | `/apt/debian/`, `/apt/debian-security/` |
 | Alpine apk | its sources switched to http (below), then the gate as the plain http proxy | `/apk/alpine/` |
@@ -1342,6 +1343,71 @@ workspace installs through the mirror, and `up` refuses it when the mirror is
 off. A workspace that lists it and nothing else reaches no registry directly
 (measured below: pypi.org refused through the proxy, installs through the
 gate working).
+
+### Gradle and pub
+
+Gradle has no setting for a repository mirror, and `flutter build` gives no
+way to pass `--init-script`. The L2 image carries
+`/usr/local/share/airlock/mirror.init.gradle`, which, while `AIRLOCK_MIRROR`
+is set, points the four public repositories a build names at the gate
+(plain http, so it allows that for them alone) and leaves every other
+repository as the build wrote it, as well as any of the four the build
+gives an authentication scheme (preemptive Basic, say), whose credentials
+would cross to the gate in the clear. Credentials without a scheme go only
+to a server that asks for them, and the gate never does. Gradle reads the
+script from the Gradle home's `init.d`, so a build copies it there first:
+
+```bash
+mkdir -p "${GRADLE_USER_HOME:-${HOME}/.gradle}/init.d"
+cp /usr/local/share/airlock/mirror.init.gradle "${GRADLE_USER_HOME:-${HOME}/.gradle}/init.d/"
+```
+
+A JVM ignores `HTTP_PROXY` and `NO_PROXY`. A build that gives Gradle the
+egress proxy, through `JAVA_TOOL_OPTIONS` or `systemProp.http.proxyHost` in
+a `gradle.properties`, adds the gate to `http.nonProxyHosts` the same way,
+or the gate's requests go to the egress proxy, which refuses them.
+
+One gap it leaves: a plugin applied in `settings.gradle` itself, with no
+`pluginManagement` repositories named, is fetched from the plugin portal
+while the settings are still being read, before the script can name the
+portal through the gate. On Gradle 6.0 and later, naming them
+(`pluginManagement { repositories { gradlePluginPortal() } }`) closes it;
+before 6.0 the script reaches the settings only once they are read, so a
+plugin applied there always goes to the portal directly.
+
+#### A build in a container of its own
+
+A build that starts its own container (`l2 --engine --net`, then
+`podman run`; without `--net` the run has no mirror settings at all) gets
+none of the package settings above. podman does hand it the engine's
+`HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, so its apt already goes
+through the gate, but Gradle's JVM reads none of them. It reaches the gate
+all the same, so a build opts in by passing
+`AIRLOCK_MIRROR` on, and the init script through the run's `TMPDIR`, which
+the engine mounts at the same path:
+
+```bash
+cp /usr/local/share/airlock/mirror.init.gradle "${TMPDIR}/"
+podman run -e AIRLOCK_MIRROR \
+  -v "${TMPDIR}/mirror.init.gradle:/etc/airlock/mirror.init.gradle:ro,Z" ... \
+  sh -c 'd="${GRADLE_USER_HOME:-${HOME}/.gradle}/init.d" && mkdir -p "$d" && cp /etc/airlock/mirror.init.gradle "$d/" && ...'
+```
+
+A build that does not pass them goes through the egress proxy instead, so
+it works where the workspace lists the `gradle`, `android` and `flutter`
+sets and the build gives its JVM the proxy (`JAVA_TOOL_OPTIONS` with
+`-Dhttps.proxyHost` and `-Dhttps.proxyPort`, since a JVM ignores
+`HTTPS_PROXY`), fetches from upstream on every cold cache, and fails in a workspace
+that lists only `mirror`.
+
+#### pub is not mirrored
+
+pub's only switch for a mirror, `PUB_HOSTED_URL`, makes it set aside a
+project's `pubspec.lock`, whose packages name `https://pub.dev`. Measured
+2026-12-09 on a Flutter app: `--enforce-lockfile` refused to resolve, and a
+plain `pub get` changed 168 dependencies and wrote the mirror's address into
+every entry of the lock file. pub keeps going out through the egress proxy
+on the `flutter` set.
 
 ### The filter
 
@@ -1422,6 +1488,17 @@ for the gate collides with the workbenches, so the gate takes `.254`.
 
 Sonatype's documented minimum heap is 2703 MB (2.3 GB resident, measured);
 1 GB served these clients, and `WORKBENCH_MIRROR_HEAP` sets it.
+
+The Maven repositories, 2026-12-09, with Nexus Repository CE 3.98.3 in an L2
+engine provisioned from this `repositories.json` and reaching upstream
+through the workspace's egress proxy, behind this gate:
+
+| Check | Result |
+| --- | --- |
+| a POM, a JAR, a `maven-metadata.xml`, a plugin marker, a plugin artifact | all through `/maven/...` |
+| a container nested in the L2 engine, to the host's gate | reached |
+| a Flutter Android build (Obtainium) in its own container, empty Gradle home, the init script copied in | dependency resolution complete through the gate: 3,059 requests (Google's Maven 1,893, Central 1,089, the plugin portal 70, Flutter 7), none failed or missing |
+| the same app with `PUB_HOSTED_URL` at a pub proxy | `--enforce-lockfile` refused; a plain `pub get` changed 168 dependencies and rewrote the lock file, so pub is not mirrored |
 
 ## Extensions
 
