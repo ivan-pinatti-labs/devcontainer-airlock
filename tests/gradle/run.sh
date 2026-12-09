@@ -122,11 +122,23 @@ repositories {
     authentication { basic(BasicAuthentication) }
   }
 }
+println "AT ADD " + repositories.collect { it.url }
 ${show_repos}
 EOF
 )"
 gradle_in "${d}" show
-expect "an authenticated Maven Central keeps its own address" "https://repo.maven.apache.org/maven2/" "${d}/out"
+expect "an authenticated Maven Central keeps its own address from the start" "AT ADD [https://repo.maven.apache.org/maven2/]" "${d}/out"
+expect "and after" "REPO maven https://repo.maven.apache.org/maven2/" "${d}/out"
+
+# 3b. A project's own buildscript repositories go through the gate too.
+d="$(
+  project project-buildscript <<'EOF'
+buildscript { repositories { mavenCentral() } }
+println "PROJECT BUILDSCRIPT " + buildscript.repositories.collect { it.url }
+EOF
+)"
+gradle_in "${d}" help
+expect "a project's buildscript repositories go through the gate" "PROJECT BUILDSCRIPT [${gate}/maven/central/]" "${d}/out"
 
 # 4. Credentials given after naming the repository, then a detached
 # configuration resolved while the build is still being read: the
@@ -216,6 +228,55 @@ EOF
 d="$(project implicit-portal </dev/null)"
 gradle_in "${d}" help
 expect "the implicit plugin portal goes through the gate" "PLUGIN REPOS [${gate}/maven/gradle-plugins/]" "${d}/out"
+
+# 7b. Plugin repositories named: redirected (on Gradle 5 once the settings
+# are read), and no portal added beside them.
+mkdir -p "${work}/projects/named-plugin-repos"
+cat >"${work}/projects/named-plugin-repos/settings.gradle" <<'EOF'
+pluginManagement { repositories { google() } }
+gradle.settingsEvaluated { s -> println "PLUGIN REPOS " + s.pluginManagement.repositories.collect { it.url } }
+EOF
+d="$(project named-plugin-repos </dev/null)"
+gradle_in "${d}" help
+expect "named plugin repositories go through the gate, alone" "PLUGIN REPOS [${gate}/maven/google/]" "${d}/out"
+
+# 7c. Settings' own buildscript repositories and, on Gradle 6.8 and later,
+# central repositories.
+if [ "${kind}" = modern ]; then
+  mkdir -p "${work}/projects/settings-repos"
+  cat >"${work}/projects/settings-repos/settings.gradle" <<'EOF'
+buildscript { repositories { mavenCentral() } }
+dependencyResolutionManagement { repositories { google() } }
+gradle.settingsEvaluated { s ->
+  println "SETTINGS BUILDSCRIPT " + s.buildscript.repositories.collect { it.url }
+  println "CENTRAL REPOS " + s.dependencyResolutionManagement.repositories.collect { it.url }
+}
+EOF
+  d="$(project settings-repos </dev/null)"
+  gradle_in "${d}" help
+  expect "settings' buildscript repositories go through the gate" "SETTINGS BUILDSCRIPT [${gate}/maven/central/]" "${d}/out"
+  expect "so do central repositories" "CENTRAL REPOS [${gate}/maven/google/]" "${d}/out"
+fi
+
+# 7d. Credentials given only once the build is evaluated, just before a
+# named configuration resolves: the resolution listener alone puts the
+# repository back on its own address.
+: >"${log}"
+d="$(
+  project credentials-after-evaluation <<'EOF'
+def central = repositories.mavenCentral()
+configurations { c }
+dependencies { c "org.example:lib:1.0" }
+gradle.projectsEvaluated {
+  central.credentials { username "u"; password "p" }
+  central.authentication { basic(BasicAuthentication) }
+}
+task resolve { doLast { configurations.c.incoming.artifactView { lenient(true) }.files.files; println "AFTER ${central.url}" } }
+EOF
+)"
+gradle_in "${d}" resolve
+expect "credentials added after evaluation: back on its own address" "AFTER https://repo.maven.apache.org/maven2/" "${d}/out"
+refute "and none reached the gate" " auth" "${log}"
 
 # 8. A plugin repository given credentials inside pluginManagement, and a
 # plugin applied in settings.gradle: it resolves (and fails, offline)

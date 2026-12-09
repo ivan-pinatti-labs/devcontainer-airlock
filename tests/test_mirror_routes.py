@@ -74,7 +74,6 @@ def test_the_init_script_redirects_only_inside_its_check_for_a_mirror():
         "allprojects",
         ".all {",
         "DependencyResolutionListener",
-        "eachPlugin",
     ):
         assert hook in inside
     outside = INIT.replace(inside, "")

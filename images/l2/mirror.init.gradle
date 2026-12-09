@@ -65,18 +65,15 @@ if (mirror) {
             }
         }
     }
-    // Every resolution in the build, detached configurations and the
-    // buildscript classpath included.
+    // Every resolution in the build: detached configurations, the
+    // buildscript classpath, and plugins, those applied in settings.gradle
+    // included (tests/gradle/run.sh shows each).
     gradle.addListener(new DependencyResolutionListener() {
         void beforeResolve(ResolvableDependencies dependencies) { recheck() }
         void afterResolve(ResolvableDependencies dependencies) {}
     })
     def settingsRepositories = { settings ->
         redirect(settings.pluginManagement.repositories)
-        // Plugins applied in settings.gradle resolve before its evaluation
-        // ends: checked before each one, after the build's own
-        // pluginManagement block ran.
-        settings.pluginManagement.resolutionStrategy.eachPlugin { recheck() }
         // Settings' own buildscript block, and central repositories (6.8).
         if (settings.hasProperty('buildscript')) {
             redirect(settings.buildscript.repositories)
@@ -101,11 +98,12 @@ if (mirror) {
                 toGate(repo, 'gradle-plugins')
             }
         }
-        recheck()
     }
     allprojects {
         redirect(buildscript.repositories)
         redirect(repositories)
+        // So a repointed repository has lost the exemption before any task
+        // looks at it, resolution or not.
         afterEvaluate { recheck() }
     }
 }
