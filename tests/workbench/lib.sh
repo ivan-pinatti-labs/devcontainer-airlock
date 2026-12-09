@@ -396,6 +396,9 @@ case "$1" in
     shift
     case "$1" in
       podman) shift; store "${C}/${name}/images" "$@" ;;
+      # The running proxy's sets: running-sets when a test sets an older
+      # proxy's, else the image's.
+      egress-refresh) cat "${S}/running-sets" 2>/dev/null || cat "${S}/sets" ;;
     esac ;;
 esac
 PODMAN

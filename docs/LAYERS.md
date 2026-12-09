@@ -1366,8 +1366,9 @@ or the gate's requests go to the egress proxy, which refuses them.
 
 #### A build in a container of its own
 
-A build that starts its own container (`l2 --engine`, then `podman run`)
-gets none of these settings: the container sees only what its `podman run`
+A build that starts its own container (`l2 --engine --net`, then
+`podman run`; without `--net` the run has no mirror settings at all) gets
+none of these settings: the container sees only what its `podman run`
 passes. It reaches the gate all the same, so a build opts in by passing
 `AIRLOCK_MIRROR` on, and the init script through the run's `TMPDIR`, which
 the engine mounts at the same path:
@@ -1379,8 +1380,10 @@ podman run -e AIRLOCK_MIRROR \
   sh -c 'd="${GRADLE_USER_HOME:-${HOME}/.gradle}/init.d" && mkdir -p "$d" && cp /etc/airlock/mirror.init.gradle "$d/" && ...'
 ```
 
-A build that does not pass them still works, through the egress proxy and
-its sets, and fetches from upstream on every cold cache.
+A build that does not pass them goes through the egress proxy instead, so
+it works where the workspace lists the `gradle`, `android` and `flutter`
+sets, fetches from upstream on every cold cache, and fails in a workspace
+that lists only `mirror`.
 
 #### pub is not mirrored
 
@@ -1470,6 +1473,17 @@ for the gate collides with the workbenches, so the gate takes `.254`.
 
 Sonatype's documented minimum heap is 2703 MB (2.3 GB resident, measured);
 1 GB served these clients, and `WORKBENCH_MIRROR_HEAP` sets it.
+
+The Maven repositories, 2026-12-09, with Nexus Repository CE 3.98.3 in an L2
+engine provisioned from this `repositories.json` and reaching upstream
+through the workspace's egress proxy, behind this gate:
+
+| Check | Result |
+| --- | --- |
+| a POM, a JAR, a `maven-metadata.xml`, a plugin marker, a plugin artifact | all through `/maven/...` |
+| a container nested in the L2 engine, to the host's gate | reached |
+| a Flutter Android build (Obtainium) in its own container, empty Gradle home, the init script copied in | dependency resolution complete through the gate: 3,059 requests (Google's Maven 1,893, Central 1,089, the plugin portal 70, Flutter 7), none failed or missing |
+| the same app with `PUB_HOSTED_URL` at a pub proxy | `--enforce-lockfile` refused; a plain `pub get` changed 168 dependencies and rewrote the lock file, so pub is not mirrored |
 
 ## Extensions
 

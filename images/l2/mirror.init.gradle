@@ -1,10 +1,10 @@
 // The airlock's package mirror for Gradle (docs/LAYERS.md, "Package mirror").
 //
-// With AIRLOCK_MIRROR set (l2 sets it when the host runs the mirror), the
-// public Maven repositories a build names are read through the mirror's
-// gate instead: Maven Central, Google's Maven, the Gradle plugin portal and
-// the Flutter engine's artifacts. Any other repository, and every one when
-// AIRLOCK_MIRROR is unset, is left as the build wrote it.
+// With AIRLOCK_MIRROR set (l2 --net sets it when the host runs the mirror),
+// the public Maven repositories a build names are read through the
+// mirror's gate instead: Maven Central, Google's Maven, the Gradle plugin
+// portal and the Flutter engine's artifacts. Any other repository, and
+// every one when AIRLOCK_MIRROR is unset, is left as the build wrote it.
 //
 // Gradle reads init scripts from GRADLE_USER_HOME/init.d, so a build that
 // should use the mirror copies this file there; `flutter build` gives no
@@ -21,20 +21,31 @@ if (mirror) {
         'https://plugins.gradle.org/m2'                         : 'gradle-plugins',
         'https://storage.googleapis.com/download.flutter.io'    : 'flutter',
     ]
+    // allowInsecureProtocol and beforeSettings are Gradle 6.0; before it,
+    // plain http needs no opt in and settings are reached once evaluated.
+    def modern = GradleVersion.current() >= GradleVersion.version('6.0')
+    def touched = [] as Set
     def redirect = { RepositoryHandler repositories ->
         repositories.withType(MavenArtifactRepository).configureEach { repo ->
             def route = routes[repo.url.toString().replaceAll('/+$', '')]
             if (route) {
                 repo.url = "${mirror}/maven/${route}/"
                 // The gate is plain http on the workspace's own network.
-                repo.allowInsecureProtocol = true
+                if (modern) {
+                    repo.allowInsecureProtocol = true
+                }
+                touched << repo
             }
         }
     }
-    beforeSettings { settings ->
+    // A build that points one of these repositories somewhere else after
+    // naming it does not keep the gate's plain http exemption.
+    def revoke = {
+        touched.findAll { !it.url.toString().startsWith("${mirror}/") }.each { it.allowInsecureProtocol = false }
+    }
+    def settingsRepositories = { settings ->
         redirect(settings.pluginManagement.repositories)
-        // Newer than some builds' Gradle: settings' own buildscript block
-        // and central repositories (6.8).
+        // Settings' own buildscript block, and central repositories (6.8).
         if (settings.hasProperty('buildscript')) {
             redirect(settings.buildscript.repositories)
         }
@@ -42,8 +53,33 @@ if (mirror) {
             redirect(settings.dependencyResolutionManagement.repositories)
         }
     }
+    if (modern) {
+        beforeSettings { settings -> settingsRepositories(settings) }
+    }
+    settingsEvaluated { settings ->
+        if (!modern) {
+            settingsRepositories(settings)
+        }
+        // With no plugin repository named, Gradle reads the plugin portal
+        // on its own, past the list this script redirects: named here, it
+        // goes through the gate like the rest.
+        if (settings.pluginManagement.repositories.isEmpty()) {
+            settings.pluginManagement.repositories.maven { repo ->
+                repo.url = "${mirror}/maven/gradle-plugins/"
+                if (modern) {
+                    repo.allowInsecureProtocol = true
+                }
+            }
+        }
+        if (modern) {
+            revoke()
+        }
+    }
     allprojects {
         redirect(buildscript.repositories)
         redirect(repositories)
+        if (modern) {
+            afterEvaluate { revoke() }
+        }
     }
 }

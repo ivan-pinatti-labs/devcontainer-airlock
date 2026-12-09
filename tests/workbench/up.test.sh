@@ -58,6 +58,7 @@ check "the gate runs at .254" 0 calls \
   "podman run -d --name mirror-gate --network workbench-net-airlock-mirror:ip=10.203.2.254 --add-host mirror-nexus:10.203.2.10 --cap-drop=all --security-opt no-new-privileges --read-only --tmpfs /tmp -v mirror-osv:/var/lib/mirror-gate/osv:U -e HTTPS_PROXY=http://10.203.2.2:8888 -e https_proxy=http://10.203.2.2:8888 -e MIN_AGE_DAYS=0 localhost/airlock-mirror-gate:local"
 check "and joins the workspace at .254" 0 calls "podman network connect --ip 10.203.1.254 workbench-net-app mirror-gate"
 assert "the workspace is the mirror's" grep -qx "${ws}" "${run_dir}/mirror/app.ws"
+
 assert "its engine pulls through the gate" grep -qx 'location = "10.203.1.254:5000"' "${run_dir}/mirror/app.registries.conf"
 
 check "the L2 image goes into the shared store" 0 out "workbench: copying localhost/airlock-l2:local into the shared L2 store"
@@ -107,5 +108,21 @@ assert "they are in its store" grep -qx sha256:extra "${PODMAN_STATE}/ctr/l2-eng
 refute "an extra image the host lacks is skipped" "podman save localhost/missing:1"
 L2_EXTRA_IMAGES="localhost/extra:1" run "${wb}" up
 refute "an older engine already holding them is left alone" "podman load"
+
+# A proxy kept running from an image older than the mirror's newest sets
+# (a session held it through an upgrade): the mirror goes without those
+# and says so, rather than stopping every workspace.
+printf '%s\n' python node golang docker-hub ghcr ubuntu debian alpine fedora >"${PODMAN_STATE}/running-sets"
+run "${wb}" restart-mirror
+check "a proxy older than the mirror's sets is said" 0 err \
+  "workbench: the running egress proxy is older than the sets flutter android gradle, so the package mirror goes without them until host/workbench restart-proxy"
+assert "and the mirror registers the sets it knows" grep -qx \
+  "sets=python,node,golang,docker-hub,ghcr,ubuntu,debian,alpine,fedora" "${run_dir}/egress/airlock-mirror.conf"
+# One that cannot say which it knows gets the whole list, as before.
+: >"${PODMAN_STATE}/running-sets"
+run "${wb}" restart-mirror
+assert "a proxy that lists nothing gets every set" grep -qx \
+  "sets=python,node,golang,docker-hub,ghcr,ubuntu,debian,alpine,fedora,flutter,android,gradle" "${run_dir}/egress/airlock-mirror.conf"
+rm -f "${PODMAN_STATE}/running-sets"
 
 finish

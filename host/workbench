@@ -1277,11 +1277,32 @@ mirror_net_ip() {
   echo "${s%.0/24}.$1"
 }
 
+# MIRROR_SETS as far as the running egress proxy knows them. One kept
+# running from an older image (a session held it through an upgrade) may
+# not know the newest sets yet, and would refuse the whole registration,
+# stopping `up` for every workspace: the mirror takes the sets it knows and
+# says which wait for restart-proxy.
+mirror_sets() {
+  local known name keep=() late=()
+  if ! running "${PROXY}" || ! known="$(podman exec "${PROXY}" egress-refresh --list 2>/dev/null | awk '{print $1}')" ||
+    [ -z "${known}" ]; then
+    echo "${MIRROR_SETS}"
+    return 0
+  fi
+  for name in ${MIRROR_SETS//,/ }; do
+    if grep -qx "${name}" <<<"${known}"; then keep+=("${name}"); else late+=("${name}"); fi
+  done
+  [ "${#late[@]}" -eq 0 ] ||
+    echo "workbench: the running egress proxy is older than the sets ${late[*]}, so the package mirror goes without them until host/workbench restart-proxy" >&2
+  local IFS=,
+  echo "${keep[*]}"
+}
+
 start_mirror() {
   local nexus upstream f net nets=() heap="${WORKBENCH_MIRROR_HEAP:-1024}" fresh=""
   create_net "${MIRROR_NET}"
   check_sets "the package mirror" "${MIRROR_SETS}"
-  proxy_register airlock-mirror mirror "${MIRROR_SETS}"
+  proxy_register airlock-mirror mirror "$(mirror_sets)"
   nexus="$(mirror_net_ip 10)"
   upstream="$(mirror_net_ip 2):8888"
   if ! running mirror-nexus; then

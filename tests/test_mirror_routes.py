@@ -51,11 +51,32 @@ def test_each_redirect_has_a_route_whose_backend_proxies_that_address(upstream, 
     assert remote == aliases.get(upstream, upstream)
 
 
-def test_the_init_script_reads_the_mirror_and_redirects_only_inside_its_check():
-    # A text check, not a Gradle run (docs/LAYERS.md, "Measured", has the
-    # build): every redirect is set up after the check that a mirror is set.
+def guarded_block(text, opening):
+    """The text between `opening`'s brace and the one closing it."""
+    start = text.index(opening) + len(opening)
+    depth = 1
+    for i in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if depth == 0:
+            return text[start:i]
+    raise AssertionError(f"{opening} is never closed")
+
+
+def test_the_init_script_redirects_only_inside_its_check_for_a_mirror():
+    # Read as text, not run by Gradle (docs/LAYERS.md, "Measured", has the
+    # build): every hook is inside the block that runs only with a mirror,
+    # and nothing else is outside it.
     assert "System.getenv('AIRLOCK_MIRROR')" in INIT
-    check = re.search(r"^if \(mirror\) \{", INIT, re.MULTILINE)
-    assert check
-    for hook in ("beforeSettings", "allprojects", "redirect("):
-        assert INIT.index(hook) > check.start()
+    inside = guarded_block(INIT, "\nif (mirror) {")
+    for hook in ("beforeSettings", "settingsEvaluated", "allprojects", "configureEach"):
+        assert hook in inside
+    outside = INIT.replace(inside, "")
+    code = [
+        line
+        for line in outside.splitlines()
+        if line.strip() and not line.strip().startswith("//")
+    ]
+    assert code == [
+        "def mirror = System.getenv('AIRLOCK_MIRROR')?.replaceAll('/+$', '')",
+        "if (mirror) {}",
+    ]

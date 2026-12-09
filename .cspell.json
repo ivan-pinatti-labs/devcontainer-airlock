@@ -10,6 +10,7 @@
     "allprojects",
     "buildscript",
     "connectto",
+    "Obtainium",
     "getenv",
     "pubspec",
     "ISREG",
