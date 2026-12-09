@@ -381,16 +381,40 @@ def test_a_time_read_that_times_out_after_the_install_is_pending(make, state):
     assert saved(state) == {"dev.new.debug": broker.PENDING}
 
 
-def test_an_install_it_cannot_record_is_said(make, monkeypatch):
+def full():
+    raise OSError(28, "No space left on device")
+
+
+def test_a_first_install_it_cannot_record_is_not_kept(make, monkeypatch):
     d = make({"aapt dump": Done(0, "package: name='dev.new.debug'\n")}, installed=())
-
-    def full():
-        raise OSError(28, "No space left on device")
-
     monkeypatch.setattr(d, "save", full)
     result = run(d, ["install"], apk="u.apk")
     assert result["rc"] == 1
     assert "is installed, but the broker could not record it" in result["err"]
+    assert "remove it from the device" in result["err"]
+    assert d.installed == {}
+
+
+def test_a_replacement_it_cannot_record_keeps_the_old_record(make, monkeypatch):
+    # Memory keeps what disk has: the old time, which the new install no
+    # longer matches, so the package is refused now as after a restart.
+    d = make({"aapt dump": Done(0, f"package: name='{PKG}'\n")}, packages={PKG: STAMP})
+    real = d.run
+
+    def newer_after_install(cmd, **kwargs):
+        if "dumpsys package" in " ".join(cmd) and real.ran(" install -r "):
+            return Done(
+                0,
+                f"Packages:\n  Package [{PKG}]\n    lastUpdateTime=2026-12-09 09:00:00\n",
+            )
+        return real(cmd, **kwargs)
+
+    d.run = newer_after_install
+    monkeypatch.setattr(d, "save", full)
+    assert run(d, ["install"], apk="u.apk")["rc"] == 1
+    assert d.installed == {PKG: STAMP}
+    monkeypatch.undo()
+    assert run(d, ["start", PKG])["rc"] == 126
 
 
 def test_install_refuses_what_aapt_cannot_read(make):
@@ -645,7 +669,9 @@ def test_a_package_also_in_another_user_is_out_of_reach(make):
     assert not d.run.ran("pm uninstall")
 
 
-def test_an_install_whose_time_could_not_be_read_is_adopted_later(make, state):
+def test_an_install_whose_time_could_not_be_read_is_confirmed_by_installing_again(
+    make, state
+):
     d = make({"aapt dump": Done(0, "package: name='dev.new.debug'\n")}, installed=())
     real = d.run
 
@@ -664,8 +690,17 @@ def test_an_install_whose_time_could_not_be_read_is_adopted_later(make, state):
     assert run(d, ["install"], apk="u.apk")["rc"] == 0
     assert d.installed == {"dev.new.debug": broker.PENDING}
     d.run = real
-    assert run(d, ["start", "dev.new.debug"])["rc"] == 0
+    # Whatever is there now (the broker's, or a copy put there since) is
+    # not adopted on its own.
+    result = run(d, ["start", "dev.new.debug"])
+    assert result["rc"] == 126
+    assert "could not be confirmed" in result["err"]
+    assert not real.ran("monkey")
+    assert saved(state) == {"dev.new.debug": broker.PENDING}
+    assert run(d, ["install"], apk="u.apk")["rc"] == 0
+    assert real.ran(" install -r --no-streaming ")
     assert saved(state) == {"dev.new.debug": STAMP}
+    assert run(d, ["start", "dev.new.debug"])["rc"] == 0
 
 
 def test_typed_text_is_left_out_of_the_log(make, capsys):

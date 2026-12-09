@@ -922,7 +922,9 @@ broker. What the broker holds in its code, whatever a list says:
   the broker keeps each package's last update time from its own install (in
   the `adb-broker-keys` volume, a file per device serial, so a restart keeps
   them and another device starts with none), and one updated or
-  installed since by anything else is dropped as the device owner's. The log
+  installed since by anything else is dropped as the device owner's. An
+  install whose time could not be read (the device dropped off just after)
+  is refused to every command until it is installed again. The log
   is that package's uid alone, and `ui` lists only that package's views (the
   status bar and notifications are left out).
 - **The screen only while it is the package's.** `screencap`, `ui` and

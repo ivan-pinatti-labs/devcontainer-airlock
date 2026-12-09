@@ -39,8 +39,10 @@ in the code at every level:
 - Every other command names a package this broker installed, and only while
   that install is still the one on the device: the broker keeps each
   package's last update time from its install (in STATE_DIR, a file per
-  device serial, so a restart keeps them and another device starts empty), and a package updated or replaced since by anything else is
-  dropped, as the device owner's.
+  device serial, so a restart keeps them and another device starts empty),
+  and a package updated or replaced since by anything else is dropped, as
+  the device owner's. An install whose time could not be read is in reach
+  of nothing but a new install through the broker, which confirms it.
 - What sees or touches the screen runs on the device behind a check, in the
   same shell, that the package's activity is the one in front, and what reads
   the screen is checked again after it and thrown away if that changed. Keys
@@ -104,7 +106,8 @@ KEYS = frozenset(
     )
 )
 NOT_IN_FRONT = "adb-broker-not-in-front"
-# An install the device took whose update time could not be read yet.
+# An install the device took whose update time could not be read: never
+# adopted on its own, only confirmed by installing it again.
 PENDING = "pending"
 SCRATCH = "/data/local/tmp/adb-broker"
 
@@ -255,23 +258,25 @@ def package_of(apk, run=subprocess.run):
     return m.group(1) if m else None
 
 
-def owned(device, package):
+def owned(device, package, reinstall=False):
     """None when `package` is the broker's own install, still as it left
     it and in user 0 alone; else the refusal, dropping a package changed
     since. An install whose time could not be read (the device dropped off
-    just after) is adopted at the next look."""
+    just after) is refused to everything but a `reinstall`: what is on the
+    device then cannot be told from a copy put there since."""
     if package not in device.installed:
         return refuse(f"{package} was not installed by this broker, so it is not in reach")
     out = device.package_dump(package)
     stamp = device.stamp(package)
-    if device.installed[package] == PENDING and stamp:
-        device.installed[package] = stamp
-        device.save()
     if stamp is None:
         del device.installed[package]
         device.save()
         return refuse(f"{package} is no longer on the device; install puts it back")
-    if stamp != device.installed[package]:
+    if device.installed[package] == PENDING:
+        if not reinstall:
+            return refuse(f"{package}'s install could not be confirmed (the device stopped answering just after); "
+                          "install it again through the broker to take it back")
+    elif stamp != device.installed[package]:
         del device.installed[package]
         device.save()
         return refuse(f"{package} changed on the device since this broker installed it; it is the device owner's now")
@@ -292,7 +297,7 @@ def install(device, apk):
         del device.installed[package]
         device.save()
     if package in device.installed:
-        why = owned(device, package)
+        why = owned(device, package, reinstall=True)
         if why is not None:
             return why
     elif device.present(package):
@@ -306,6 +311,7 @@ def install(device, apk):
     replace = "-r" if package in device.installed else "-R"
     rc, out, err = device.adb("install", replace, "--no-streaming", "--user", "0", apk, timeout=INSTALL_TIMEOUT)
     if rc == 0:
+        before = device.installed.get(package)
         try:
             device.installed[package] = device.stamp(package) or PENDING
         except (DeviceError, subprocess.TimeoutExpired):
@@ -313,8 +319,15 @@ def install(device, apk):
         try:
             device.save()
         except OSError as e:
+            # Memory goes back to what is on disk, so nothing acts on a
+            # record a restart would not have.
+            if before is None:
+                del device.installed[package]
+            else:
+                device.installed[package] = before
             why = f"{package} is installed, but the broker could not record it ({e})"
-            return reply(1, out, f"adb-broker: {why}, so after a restart it counts as the device owner's\n")
+            fix = "remove it from the device before installing it here again"
+            return reply(1, out, f"adb-broker: {why}, so it counts as the device owner's: {fix}\n")
     return reply(rc, out, err)
 
 
