@@ -139,3 +139,134 @@ def test_agent_policy_is_graded_by_arg_tag_commit() -> None:
     ]
     assert len(refs) == 1
     assert ARG_TAG_COMMIT.match(refs[0])
+
+
+def package_rules(text: str) -> list[str]:
+    """The text of each packageRules entry in a Renovate json5 config.
+
+    Read as text: the test environment has no json5 parser. The entries hold
+    only scalars and arrays, so each is one brace pair with none inside it.
+    """
+    section = text[text.index("\n  packageRules: [") :]
+    # Comments out, both forms, so a rule commented away is not read as live.
+    body = re.sub(r"/\*.*?\*/|//[^\n]*", "", section, flags=re.DOTALL)
+    # json5 keys may be quoted; unquote them so a selector is always seen.
+    body = re.sub(r"""(["'])([A-Za-z_$][\w$]*)\1\s*:""", r"\2:", body)
+    return re.findall(r"\{[^{}]*\}", body)
+
+
+def rule_values(rule: str, key: str) -> list[str] | None:
+    """The strings a packageRules entry lists under key, or None without it."""
+    found = re.search(rf"\b{key}: \[([^\]]*)\]", rule)
+    return None if found is None else re.findall(r'"([^"]+)"', found[1])
+
+
+def digest_grants(text: str) -> set[str]:
+    """The files whose custom.regex digest bumps a config lets merge unattended.
+
+    A grant narrowed by any other selector (a package name, a dependency
+    name, a current value) covers only part of a file, so it does not count.
+    Renovate applies the rules in order and a later value wins, so a later
+    rule that may match and turns automerge off takes the file back out.
+    """
+    granted: set[str] = set()
+    for rule in package_rules(text):
+        selectors = set(re.findall(r"\b(match[A-Za-z]+):", rule))
+        files = rule_values(rule, "matchFileNames")
+        if (
+            selectors == {"matchManagers", "matchFileNames", "matchUpdateTypes"}
+            and rule_values(rule, "matchManagers") == ["custom.regex"]
+            and rule_values(rule, "matchUpdateTypes") == ["digest"]
+            and "automerge: true" in rule
+            and 'addLabels: ["automerge"]' in rule
+        ):
+            granted |= set(files or [])
+        elif "automerge: false" in rule and all(
+            values is None or wanted in values
+            for values, wanted in (
+                (rule_values(rule, "matchManagers"), "custom.regex"),
+                (rule_values(rule, "matchUpdateTypes"), "digest"),
+            )
+        ):
+            granted -= granted if files is None else set(files)
+    return granted
+
+
+def test_every_script_pin_digest_merges_unattended() -> None:
+    # digest is an update type of its own, which the patch and minor grant
+    # does not match: a script pin without this grant gets no `automerge`
+    # label, bot-auto-merge never approves it, and a rebuild of the same tag
+    # waits for a person.
+    granted = digest_grants((REPO_ROOT / ".github/renovate.json5").read_text())
+    missing = scripts_with_image_pins() - granted
+    assert not missing, f"no digest automerge grant for {sorted(missing)}"
+
+
+GRANT = """
+    {
+      matchManagers: ["custom.regex"],
+      matchFileNames: ["a.sh", "b.sh"],
+      matchUpdateTypes: ["digest"],
+      automerge: true,
+      addLabels: ["automerge"],
+    },
+"""
+
+
+def config(*rules: str) -> str:
+    return "{\n  packageRules: [" + "".join(rules) + "  ],\n}\n"
+
+
+def test_digest_grants_reads_a_plain_grant() -> None:
+    assert digest_grants(config(GRANT)) == {"a.sh", "b.sh"}
+
+
+def test_digest_grants_drops_a_file_a_later_rule_turns_off() -> None:
+    denial = """
+    {
+      matchManagers: ["custom.regex"],
+      matchFileNames: ["a.sh"],
+      matchUpdateTypes: ["digest"],
+      automerge: false,
+    },
+"""
+    assert digest_grants(config(GRANT, denial)) == {"b.sh"}
+    # Before the grant it is overridden by the grant, so both stay.
+    assert digest_grants(config(denial, GRANT)) == {"a.sh", "b.sh"}
+
+
+def test_digest_grants_drops_every_file_for_an_unscoped_denial() -> None:
+    denial = '\n    {\n      matchUpdateTypes: ["digest"],\n      automerge: false,\n    },\n'
+    assert digest_grants(config(GRANT, denial)) == set()
+
+
+def test_digest_grants_keeps_files_a_later_rule_cannot_match() -> None:
+    other_manager = """
+    {
+      matchManagers: ["dockerfile"],
+      matchUpdateTypes: ["digest"],
+      automerge: false,
+    },
+"""
+    other_type = """
+    {
+      matchFileNames: ["a.sh"],
+      matchUpdateTypes: ["major"],
+      automerge: false,
+    },
+"""
+    assert digest_grants(config(GRANT, other_manager, other_type)) == {"a.sh", "b.sh"}
+
+
+def test_digest_grants_ignores_a_narrowed_or_commented_grant() -> None:
+    narrowed = GRANT.replace(
+        "automerge: true,", 'automerge: true,\n      "matchPackageNames": ["x"],'
+    )
+    assert digest_grants(config(narrowed)) == set()
+    assert digest_grants(config("\n    /*" + GRANT + "    */\n")) == set()
+    assert (
+        digest_grants(
+            config("".join(f"    // {line}\n" for line in GRANT.splitlines()))
+        )
+        == set()
+    )
