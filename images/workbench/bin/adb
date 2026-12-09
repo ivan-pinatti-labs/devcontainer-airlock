@@ -50,25 +50,18 @@ MAX_APK = 1 << 30
 USAGE = __doc__.split("\n\n")[3]
 
 
-def inside(path):
-    """`path` resolved, when it is inside the current directory; else
-    None."""
-    base = os.path.realpath(os.getcwd())
-    full = os.path.realpath(path)
-    return full if os.path.commonpath([base, full]) == base else None
-
-
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         sys.stdout.write(USAGE + "\n")
         return 0 if argv else 2
     out_path, apk, length = None, None, 0
+    base = os.path.realpath(os.getcwd())
     if argv[0] == "install":
         if len(argv) != 2:
             sys.stderr.write("adb: install takes one APK\n")
             return 2
-        path = inside(argv[1])
-        if path is None:
+        path = os.path.realpath(os.path.join(base, argv[1]))
+        if not path.startswith(base + os.sep):
             sys.stderr.write(f"adb: {argv[1]} is outside the current directory\n")
             return 2
         try:
@@ -90,8 +83,8 @@ def main(argv):
         if len(argv) != 3 or not argv[2].endswith(".png"):
             sys.stderr.write("adb: screencap takes a package and the new .png file to write\n")
             return 2
-        out_path, argv = inside(argv[2]), argv[:2]
-        if out_path is None:
+        out_path, argv = os.path.realpath(os.path.join(base, argv[2])), argv[:2]
+        if not out_path.startswith(base + os.sep):
             sys.stderr.write("adb: the .png file has to be inside the current directory\n")
             return 2
     path = os.environ.get("ADB_BROKER_SOCK", "/run/adb-broker/adb.sock")
