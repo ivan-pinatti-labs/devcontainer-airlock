@@ -117,6 +117,9 @@ COPY --from=go-modules /usr/local/share/go-modules /usr/local/share/go-modules
 ENV L2_BAKED_IMAGES="ghcr.io/hadolint/hadolint=v2.15.1 docker.io/hadolint/hadolint=v2.15.1 docker.io/rhysd/actionlint=1.7.12 docker.io/dotenvlinter/dotenv-linter=4.0.0"
 
 COPY bin/docker bin/l2-prepare-hooks bin/actionlint bin/airlock-review /usr/local/bin/
+# Gradle through the package mirror, for a build that copies it into its
+# GRADLE_USER_HOME/init.d (docs/LAYERS.md, "Package mirror").
+COPY mirror.init.gradle /usr/local/share/airlock/mirror.init.gradle
 COPY engine-bin/ /usr/local/lib/l2/engine-bin/
 
 # The L2 wrapper runs everything here as uid 0 (--user 0:0, overriding the

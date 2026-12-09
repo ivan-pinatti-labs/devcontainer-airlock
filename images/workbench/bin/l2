@@ -320,10 +320,13 @@ if [[ "${net}" = true ]]; then
   # mirror"): pip, uv, npm and go install through its gate, which the
   # workspace reaches directly (it is in NO_PROXY), and apt uses it as its
   # http proxy. GOSUMDB stays on; the gate serves the checksum database too.
+  # AIRLOCK_MIRROR is what Gradle's init script reads, and what a build in
+  # a container of its own passes on.
   if [[ -n "${AIRLOCK_MIRROR:-}" ]]; then
     m="${AIRLOCK_MIRROR%/}"
     gate="${m#http://}"
     gate="${gate%%:*}"
+    args+=(-e "AIRLOCK_MIRROR=${m}")
     args+=(-e "PIP_INDEX_URL=${m}/pypi/simple/" -e "PIP_TRUSTED_HOST=${gate}")
     args+=(-e "UV_DEFAULT_INDEX=${m}/pypi/simple/" -e "UV_INSECURE_HOST=${gate}")
     args+=(-e "NPM_CONFIG_REGISTRY=${m}/npm/" -e "GOPROXY=${m}/go")

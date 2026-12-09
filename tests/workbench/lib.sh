@@ -46,7 +46,7 @@ export PODMAN_STATE="${__scratch}/podman"
 mkdir -p "${PODMAN_STATE}"/{ctr,net,vol,secret,img,store,start-logs,dies,rules}
 printf '%s\n' 'python  PyPI' 'node    npm' 'golang  Go modules' 'docker-hub  Docker Hub' \
   'ghcr  GitHub' 'ubuntu  Ubuntu' 'debian  Debian' 'nodesource  NodeSource' 'alpine  Alpine' 'fedora  Fedora' \
-  'hashicorp  HashiCorp' 'openai  OpenAI' >"${PODMAN_STATE}/sets"
+  'hashicorp  HashiCorp' 'openai  OpenAI' 'flutter  Flutter' 'android  Android' 'gradle  Gradle' >"${PODMAN_STATE}/sets"
 
 # The host: a home, a runtime folder and the folder workspaces live under.
 export HOME="${__scratch}/home"

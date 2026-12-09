@@ -22,6 +22,25 @@ prefix = "/go/"
 target = "/repository/go/"
 filter = "Go"
 
+# Maven repositories, for Gradle through the airlock's init script
+# (images/l2/mirror.init.gradle): Maven Central, Google's Maven, the Gradle
+# plugin portal and the Flutter engine's artifacts.
+[[route]]
+prefix = "/maven/central/"
+target = "/repository/maven-central/"
+
+[[route]]
+prefix = "/maven/google/"
+target = "/repository/maven-google/"
+
+[[route]]
+prefix = "/maven/gradle-plugins/"
+target = "/repository/maven-gradle-plugins/"
+
+[[route]]
+prefix = "/maven/flutter/"
+target = "/repository/maven-flutter/"
+
 [[route]]
 prefix = "/apt/ubuntu/"
 target = "/repository/apt-ubuntu/"

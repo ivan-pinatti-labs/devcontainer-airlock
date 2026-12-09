@@ -1,0 +1,42 @@
+// The airlock's package mirror for Gradle (docs/LAYERS.md, "Package mirror").
+//
+// With AIRLOCK_MIRROR set (l2 sets it when the host runs the mirror), the
+// public Maven repositories a build names are read through the mirror's
+// gate instead: Maven Central, Google's Maven, the Gradle plugin portal and
+// the Flutter engine's artifacts. Any other repository, and every one when
+// AIRLOCK_MIRROR is unset, is left as the build wrote it.
+//
+// Gradle reads init scripts from GRADLE_USER_HOME/init.d, so a build that
+// should use the mirror copies this file there; `flutter build` gives no
+// other way in. The L2 image carries it at
+// /usr/local/share/airlock/mirror.init.gradle.
+
+def mirror = System.getenv('AIRLOCK_MIRROR')?.replaceAll('/+$', '')
+if (mirror) {
+    def routes = [
+        'https://repo.maven.apache.org/maven2'                  : 'central',
+        'https://repo1.maven.org/maven2'                        : 'central',
+        'https://dl.google.com/dl/android/maven2'               : 'google',
+        'https://maven.google.com'                              : 'google',
+        'https://plugins.gradle.org/m2'                         : 'gradle-plugins',
+        'https://storage.googleapis.com/download.flutter.io'    : 'flutter',
+    ]
+    def redirect = { RepositoryHandler repositories ->
+        repositories.withType(MavenArtifactRepository).configureEach { repo ->
+            def route = routes[repo.url.toString().replaceAll('/+$', '')]
+            if (route) {
+                repo.url = "${mirror}/maven/${route}/"
+                // The gate is plain http on the workspace's own network.
+                repo.allowInsecureProtocol = true
+            }
+        }
+    }
+    beforeSettings { settings ->
+        redirect(settings.pluginManagement.repositories)
+        redirect(settings.dependencyResolutionManagement.repositories)
+    }
+    allprojects {
+        redirect(buildscript.repositories)
+        redirect(repositories)
+    }
+}
