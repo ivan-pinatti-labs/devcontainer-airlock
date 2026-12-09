@@ -24,22 +24,28 @@ filter = "Go"
 
 # Maven repositories, for Gradle through the airlock's init script
 # (images/l2/mirror.init.gradle): Maven Central, Google's Maven, the Gradle
-# plugin portal and the Flutter engine's artifacts.
+# plugin portal and the Flutter engine's artifacts. Anonymous: the gate never
+# relays a credential challenge on them, which Gradle would answer over the
+# gate's plain http.
 [[route]]
 prefix = "/maven/central/"
 target = "/repository/maven-central/"
+anonymous = true
 
 [[route]]
 prefix = "/maven/google/"
 target = "/repository/maven-google/"
+anonymous = true
 
 [[route]]
 prefix = "/maven/gradle-plugins/"
 target = "/repository/maven-gradle-plugins/"
+anonymous = true
 
 [[route]]
 prefix = "/maven/flutter/"
 target = "/repository/maven-flutter/"
+anonymous = true
 
 [[route]]
 prefix = "/apt/ubuntu/"
