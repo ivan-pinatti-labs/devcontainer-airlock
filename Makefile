@@ -28,6 +28,9 @@ help:
 # Writes the reports SonarQube Cloud reads into $(COVERAGE_DIR):
 # coverage.xml (Python), lcov.info (JavaScript) and shell.xml (shell, in
 # SonarQube's generic format), and fails if any language is under 100%.
+# It also runs images/l2/mirror.init.gradle in a real Gradle, the current one
+# and Gradle 5, against a stand in gate (tests/gradle/run.sh): Gradle reports
+# no coverage, so those are pass or fail.
 # .github/workflows/sonarqube.yml runs this, and so does the `coverage`
 # pre-push hook.
 #
@@ -44,7 +47,9 @@ help:
 # scratch directory for its report. Nothing else is mounted: no home
 # directory, no SSH agent, no token, and podman passes no environment
 # variable that is not named. Every container drops every capability; the
-# kcov and node ones also get no network and a read only root filesystem.
+# kcov and node ones also get no network and a read only root filesystem;
+# the Gradle ones no network (their images declare a volume, which a read
+# only root cannot take in a nested engine).
 # The Python container needs the network for its pip install, from a lock
 # with hashes. The images are pinned by digest, and Renovate moves the
 # digests.
@@ -63,6 +68,10 @@ PYTHON_IMAGE ?= docker.io/library/python:3.14-slim@sha256:f57c4c23b985d95deea5bc
 NODE_IMAGE ?= docker.io/library/node:24-trixie@sha256:6e5d4c38403930b420404f190be8563396dca2bd156a6cb4722707b0efcf6fc1
 # renovate: datasource=docker depName=docker.io/kcov/kcov
 KCOV_IMAGE ?= docker.io/kcov/kcov:latest@sha256:3eb522881b4e02bda3509bc492ee50dfee37fc16f6b3ec027594b5370ab12f5e
+# renovate: datasource=docker depName=docker.io/library/gradle
+GRADLE_IMAGE ?= docker.io/library/gradle:8.14.3-jdk21@sha256:21bd311ed01360c189b8870c6b6e988199ff10f72d445d02fb39d3cff9da91d7
+# Gradle before 6.0, held there on purpose: the init script's legacy path.
+GRADLE_LEGACY_IMAGE ?= docker.io/library/gradle:5.6.4-jdk11@sha256:0b4c60a9e861a51c626bf23cbd0af903dc862ee7028a16bf174279332e3721ed
 
 # The Python sources. Files ending in .py are listed too, so a module no test
 # imports fails the gate instead of dropping out of the report.
@@ -143,7 +152,7 @@ _sealed := $(_locked) --network=none --read-only --tmpfs /tmp
 coverage:
 	@set -u; out="$$(mktemp -d)"; trap 'rm -rf "$$out"' EXIT; \
 	$(_sources); \
-	mkdir "$$out/python" "$$out/shell" "$$out/js"; py=0; sh=0; js=0; \
+	mkdir "$$out/python" "$$out/shell" "$$out/js"; py=0; sh=0; js=0; gr=0; \
 	$(PODMAN) run <"$$out/src.tar" --rm --interactive $(_locked) \
 		-v "$$out/python:/out:rw,Z" "$(PYTHON_IMAGE)" sh -c '$(_unpack); \
 			pip install --quiet --disable-pip-version-check --root-user-action=ignore \
@@ -181,12 +190,16 @@ coverage:
 				done; \
 			else echo "node wrote no lcov report; see its error above"; status=1; fi; \
 			exit $$status' || js=$$?; \
+	for g in "modern $(GRADLE_IMAGE)" "legacy $(GRADLE_LEGACY_IMAGE)"; do \
+		$(PODMAN) run <"$$out/src.tar" --rm --interactive $(_locked) --network=none "$${g#* }" \
+			sh -c '$(_unpack); bash tests/gradle/run.sh '"$${g%% *}" || gr=1; \
+	done; \
 	mkdir -p "$(COVERAGE_DIR)" && rm -f "$(COVERAGE_DIR)/coverage.xml" "$(COVERAGE_DIR)/shell.xml" "$(COVERAGE_DIR)/lcov.info" || exit 1; \
 	for report in "$$out/python/coverage.xml" "$$out/shell/shell.xml" "$$out/js/lcov.info"; do \
 		if [ -f "$$report" ]; then cp "$$report" "$(COVERAGE_DIR)"/ || exit 1; fi; \
 	done; \
-	echo "coverage: python exit $$py, shell exit $$sh, javascript exit $$js"; \
-	test "$$py" -eq 0 && test "$$sh" -eq 0 && test "$$js" -eq 0 && \
+	echo "coverage: python exit $$py, shell exit $$sh, javascript exit $$js, gradle exit $$gr"; \
+	test "$$py" -eq 0 && test "$$sh" -eq 0 && test "$$js" -eq 0 && test "$$gr" -eq 0 && \
 		test -s "$(COVERAGE_DIR)/coverage.xml" && test -s "$(COVERAGE_DIR)/shell.xml" && test -s "$(COVERAGE_DIR)/lcov.info"
 
 # The shell scripts `make coverage` measures, one per line.

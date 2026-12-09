@@ -23,7 +23,7 @@ if (mirror) {
     ]
     // allowInsecureProtocol and beforeSettings are Gradle 6.0; before it,
     // plain http needs no opt in and settings are reached once evaluated.
-    def modern = GradleVersion.current() >= GradleVersion.version('6.0')
+    def modern = org.gradle.util.GradleVersion.current() >= org.gradle.util.GradleVersion.version('6.0')
     // Each repository pointed at the gate, with the address it replaces.
     def original = [:]
     // Gradle sends a repository's credentials unasked only under an
