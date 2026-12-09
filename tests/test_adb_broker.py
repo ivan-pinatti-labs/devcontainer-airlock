@@ -371,6 +371,43 @@ def test_an_install_that_times_out_is_an_unknown_outcome(make):
     assert d.installed == {}
 
 
+@pytest.mark.parametrize("before", [None, STAMP, "pending"])
+def test_an_install_committed_before_its_timeout_is_the_owners_until_removed(
+    make, state, before
+):
+    # A first install, an update of the broker's own, and an update of a
+    # pending one: the device takes the APK, adb gives up anyway.
+    d = make(
+        {"aapt dump": Done(0, f"package: name='{PKG}'\n")},
+        installed=(),
+        packages={} if before is None else {PKG: STAMP},
+    )
+    if before is not None:
+        d.installed[PKG] = before
+    real = d.run
+
+    def commits_then_times_out(cmd, **kwargs):
+        if "--no-streaming" in " ".join(cmd) and not real.ran("--no-streaming"):
+            real(cmd, **kwargs)
+            raise subprocess.TimeoutExpired("adb", 300)
+        return real(cmd, **kwargs)
+
+    d.run = commits_then_times_out
+    assert run(d, ["install"], apk="u.apk")["rc"] == 124
+    assert d.installed == {}
+    if before is not None:
+        assert saved(state) == {}
+    # Not replaced again, not in reach of any other command.
+    retry = run(d, ["install"], apk="u.apk")
+    assert retry["rc"] == 126
+    assert "device owner's" in retry["err"]
+    assert run(d, ["start", PKG])["rc"] == 126
+    # The owner removes it; the next install is a first one again.
+    del real.packages[PKG]
+    assert run(d, ["install"], apk="u.apk")["rc"] == 0
+    assert d.installed == {PKG: STAMP}
+
+
 def test_a_time_read_that_times_out_after_the_install_is_pending(make, state):
     d = make({"aapt dump": Done(0, "package: name='dev.new.debug'\n")}, installed=())
     real = d.run

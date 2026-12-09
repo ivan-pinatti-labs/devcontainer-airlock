@@ -312,8 +312,11 @@ def install(device, apk):
     try:
         rc, out, err = device.adb("install", replace, "--no-streaming", "--user", "0", apk, timeout=INSTALL_TIMEOUT)
     except subprocess.TimeoutExpired:
-        # Android may have committed it before adb gave up. Not recorded:
-        # if it is there, it is the owner's until they remove it.
+        # Android may have committed it before adb gave up. Not recorded,
+        # and an earlier record (an update's) dropped: whatever is there is
+        # the owner's until they remove it.
+        if device.installed.pop(package, None) is not None:
+            device.save()
         why = f"the install of {package} timed out after {INSTALL_TIMEOUT}s and may have finished on the device"
         fix = "if it is there now, it counts as the device owner's: remove it from the device, then install again"
         return reply(124, "", f"adb-broker: {why}; {fix}\n")
