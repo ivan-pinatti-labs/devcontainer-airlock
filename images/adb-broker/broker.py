@@ -309,7 +309,14 @@ def install(device, apk):
     # fail rather than replace a copy the owner put there while the APK was
     # on its way. -r stays for its own install, for older devices.
     replace = "-r" if package in device.installed else "-R"
-    rc, out, err = device.adb("install", replace, "--no-streaming", "--user", "0", apk, timeout=INSTALL_TIMEOUT)
+    try:
+        rc, out, err = device.adb("install", replace, "--no-streaming", "--user", "0", apk, timeout=INSTALL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        # Android may have committed it before adb gave up. Not recorded:
+        # if it is there, it is the owner's until they remove it.
+        why = f"the install of {package} timed out after {INSTALL_TIMEOUT}s and may have finished on the device"
+        fix = "if it is there now, it counts as the device owner's: remove it from the device, then install again"
+        return reply(124, "", f"adb-broker: {why}; {fix}\n")
     if rc == 0:
         before = device.installed.get(package)
         try:

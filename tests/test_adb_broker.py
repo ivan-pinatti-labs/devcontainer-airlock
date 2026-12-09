@@ -354,7 +354,9 @@ def test_install_again_after_the_package_was_removed(make, state):
     assert saved(state) == {PKG: STAMP}
 
 
-def test_an_install_that_times_out_records_nothing(make):
+def test_an_install_that_times_out_is_an_unknown_outcome(make):
+    # The device may have committed it before adb gave up: not recorded,
+    # and the reply says how the owner gets it back in reach.
     d = make(
         {
             "aapt dump": Done(0, "package: name='dev.new.debug'\n"),
@@ -362,8 +364,10 @@ def test_an_install_that_times_out_records_nothing(make):
         },
         installed=(),
     )
-    with pytest.raises(subprocess.TimeoutExpired):
-        run(d, ["install"], apk="u.apk")
+    result = run(d, ["install"], apk="u.apk")
+    assert result["rc"] == 124
+    assert "may have finished on the device" in result["err"]
+    assert "remove it from the device" in result["err"]
     assert d.installed == {}
 
 
