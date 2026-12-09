@@ -190,6 +190,26 @@ expect "credentials without a scheme go to the gate" "GET /maven/central/org/exa
 refute "after the gate's 403 Gradle sends none" "denied-1.0.pom auth" "${log}"
 expect "while a 401 challenge would have drawn them" "challenge-1.0.pom auth" "${log}"
 
+# 4c. An authentication scheme given inside a configuration's own
+# beforeResolve, which Gradle runs after the build wide listener: the
+# repository is back on its own address the moment it gets the scheme.
+: >"${log}"
+d="$(
+  project scheme-in-before-resolve <<'EOF'
+def central = repositories.mavenCentral()
+configurations { c }
+dependencies { c "org.example:lib:1.0" }
+configurations.c.incoming.beforeResolve {
+  central.credentials { username "u"; password "p" }
+  central.authentication { basic(BasicAuthentication) }
+}
+task resolve { doLast { configurations.c.incoming.artifactView { lenient(true) }.files.files; println "IN BEFORE RESOLVE ${central.url}" } }
+EOF
+)"
+gradle_in "${d}" resolve
+expect "a scheme given in beforeResolve: back on its own address" "IN BEFORE RESOLVE https://repo.maven.apache.org/maven2/" "${d}/out"
+refute "and nothing reached the gate with credentials" " auth" "${log}"
+
 # 5. A repository pointed elsewhere after naming it loses the exemption.
 if [ "${kind}" = modern ]; then
   d="$(
@@ -201,6 +221,22 @@ EOF
   )"
   gradle_in "${d}" show
   expect "a repointed repository loses plain http" "REPOINTED insecure=false" "${d}/out"
+
+  # 5b. Pointed at another plain http host and resolved while the build is
+  # still being read: the exemption is gone by that resolution, not only
+  # once the build is evaluated, so Gradle refuses the host. (A loopback
+  # host would prove nothing: Gradle takes those as secure.)
+  d="$(
+    project repointed-resolved <<'EOF'
+def central = repositories.mavenCentral()
+central.url = "http://example.invalid/m2/"
+def detached = configurations.detachedConfiguration(dependencies.create("org.example:lib:1.0"))
+detached.incoming.artifactView { lenient(true) }.files.files
+EOF
+  )"
+  gradle_in "${d}" help
+  expect "a repointed http host is refused at its first resolution" \
+    "Using insecure protocols with repositories, without explicit opt-in, is unsupported" "${d}/out"
 fi
 
 # 6. Lazy credentials with their properties unset: the build is not made to

@@ -127,7 +127,10 @@ rm -f "${PODMAN_STATE}/running-sets"
 
 # So is one whose listing fails part way: what it printed is not used.
 rule '*exec egress-proxy egress-refresh --list*' 'echo "python  PyPI"; exit 1'
+rm -f "${run_dir}/egress/airlock-mirror.conf"
 run "${wb}" restart-mirror
+check "a running proxy's failed listing still restarts the mirror" 0 out "workbench: package mirror gate restarted"
+check "from the image's list" 0 calls "podman run --rm --network none localhost/airlock-egress-proxy:local egress-refresh --list"
 assert "a running proxy's failed listing: the image's sets" grep -qx \
   "sets=python,node,golang,docker-hub,ghcr,ubuntu,debian,alpine,fedora,flutter,android,gradle" "${run_dir}/egress/airlock-mirror.conf"
 unrule
