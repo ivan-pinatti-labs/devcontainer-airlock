@@ -1301,54 +1301,12 @@ workbench says where it is):
 | PyPI (pip, uv, pre-commit's python hooks) | `PIP_INDEX_URL`, `UV_DEFAULT_INDEX` | `/pypi/simple/` |
 | npm (and pre-commit's node hooks) | `NPM_CONFIG_REGISTRY` | `/npm/` |
 | Go | `GOPROXY`; `GOSUMDB` stays on, the gate serves `sum.golang.org` too | `/go/` |
-| Gradle (Maven Central, Google's Maven, the plugin portal, Flutter's engine artifacts) | `AIRLOCK_MIRROR`, read by the airlock's init script once the build copies it into its Gradle home (below) | `/maven/central/`, `/maven/google/`, `/maven/gradle-plugins/`, `/maven/flutter/` |
+| Gradle (Maven Central, Google's Maven, the plugin portal, Flutter's engine artifacts) | `AIRLOCK_MIRROR`, read by the airlock's init script once the build copies it into its Gradle home ("Gradle and pub", below) | `/maven/central/`, `/maven/google/`, `/maven/gradle-plugins/`, `/maven/flutter/` |
 | apt (Ubuntu, main and security) | the gate as the plain http proxy | `/apt/ubuntu/`, `/apt/ubuntu-security/` |
 | apt (Debian, main and security) | the gate as the plain http proxy | `/apt/debian/`, `/apt/debian-security/` |
 | Alpine apk | its sources switched to http (below), then the gate as the plain http proxy | `/apk/alpine/` |
 | yum and dnf (Fedora) | its sources switched to http (below), then the gate as the plain http proxy | `/yum/fedora/` |
 | docker.io, ghcr.io | the engine's registries.conf, mirrors on ports 5000 and 5001 | `/v2/` |
-
-Gradle has no setting for a repository mirror, and `flutter build` gives no
-way to pass `--init-script`. The L2 image carries
-`/usr/local/share/airlock/mirror.init.gradle`, which, while `AIRLOCK_MIRROR`
-is set, points the four public repositories a build names at the gate
-(plain http, so it allows that for them alone) and leaves every other
-repository as the build wrote it. Gradle reads it from the Gradle home's
-`init.d`, so a build copies it there first:
-
-```bash
-mkdir -p "${GRADLE_USER_HOME:-${HOME}/.gradle}/init.d"
-cp /usr/local/share/airlock/mirror.init.gradle "${GRADLE_USER_HOME:-${HOME}/.gradle}/init.d/"
-```
-
-A JVM ignores `HTTP_PROXY` and `NO_PROXY`. A build that gives Gradle the
-egress proxy through `JAVA_TOOL_OPTIONS` adds the gate to
-`-Dhttp.nonProxyHosts`, or the gate's requests go to the egress proxy.
-
-#### A build in a container of its own
-
-A build that starts its own container (`l2 --engine`, then `podman run`)
-gets none of these settings: the container sees only what its `podman run`
-passes. It reaches the gate all the same, so a build opts in by passing them
-on, and the init script through the run's `TMPDIR`, which the engine mounts
-at the same path:
-
-```bash
-cp /usr/local/share/airlock/mirror.init.gradle "${TMPDIR}/"
-podman run -e AIRLOCK_MIRROR \
-  -v "${TMPDIR}/mirror.init.gradle:/etc/airlock/mirror.init.gradle:ro,Z" ... \
-  sh -c 'mkdir -p "${GRADLE_USER_HOME}/init.d" && cp /etc/airlock/mirror.init.gradle "${GRADLE_USER_HOME}/init.d/" && ...'
-```
-
-pub (Dart and Flutter) is not mirrored. Its only switch for a mirror,
-`PUB_HOSTED_URL`, makes it set aside a project's `pubspec.lock`, whose
-packages name `https://pub.dev`: measured 2026-12-09 on a Flutter app,
-`--enforce-lockfile` refused to resolve, and a plain `pub get` changed 168
-dependencies and wrote the mirror's address into every entry of the lock
-file. pub keeps going out through the egress proxy on the `flutter` set.
-
-A build that does not pass them still works, through the egress proxy and
-its sets, and fetches from upstream on every cold cache.
 
 The engine gets the same for its own pulls and for the images it builds:
 registry mirrors in a registries.conf drop-in, and the gate as its plain http
@@ -1385,6 +1343,53 @@ workspace installs through the mirror, and `up` refuses it when the mirror is
 off. A workspace that lists it and nothing else reaches no registry directly
 (measured below: pypi.org refused through the proxy, installs through the
 gate working).
+
+### Gradle and pub
+
+Gradle has no setting for a repository mirror, and `flutter build` gives no
+way to pass `--init-script`. The L2 image carries
+`/usr/local/share/airlock/mirror.init.gradle`, which, while `AIRLOCK_MIRROR`
+is set, points the four public repositories a build names at the gate
+(plain http, so it allows that for them alone) and leaves every other
+repository as the build wrote it. Gradle reads it from the Gradle home's
+`init.d`, so a build copies it there first:
+
+```bash
+mkdir -p "${GRADLE_USER_HOME:-${HOME}/.gradle}/init.d"
+cp /usr/local/share/airlock/mirror.init.gradle "${GRADLE_USER_HOME:-${HOME}/.gradle}/init.d/"
+```
+
+A JVM ignores `HTTP_PROXY` and `NO_PROXY`. A build that gives Gradle the
+egress proxy, through `JAVA_TOOL_OPTIONS` or `systemProp.http.proxyHost` in
+a `gradle.properties`, adds the gate to `http.nonProxyHosts` the same way,
+or the gate's requests go to the egress proxy, which refuses them.
+
+#### A build in a container of its own
+
+A build that starts its own container (`l2 --engine`, then `podman run`)
+gets none of these settings: the container sees only what its `podman run`
+passes. It reaches the gate all the same, so a build opts in by passing
+`AIRLOCK_MIRROR` on, and the init script through the run's `TMPDIR`, which
+the engine mounts at the same path:
+
+```bash
+cp /usr/local/share/airlock/mirror.init.gradle "${TMPDIR}/"
+podman run -e AIRLOCK_MIRROR \
+  -v "${TMPDIR}/mirror.init.gradle:/etc/airlock/mirror.init.gradle:ro,Z" ... \
+  sh -c 'd="${GRADLE_USER_HOME:-${HOME}/.gradle}/init.d" && mkdir -p "$d" && cp /etc/airlock/mirror.init.gradle "$d/" && ...'
+```
+
+A build that does not pass them still works, through the egress proxy and
+its sets, and fetches from upstream on every cold cache.
+
+#### pub is not mirrored
+
+pub's only switch for a mirror, `PUB_HOSTED_URL`, makes it set aside a
+project's `pubspec.lock`, whose packages name `https://pub.dev`. Measured
+2026-12-09 on a Flutter app: `--enforce-lockfile` refused to resolve, and a
+plain `pub get` changed 168 dependencies and wrote the mirror's address into
+every entry of the lock file. pub keeps going out through the egress proxy
+on the `flutter` set.
 
 ### The filter
 

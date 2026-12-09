@@ -559,7 +559,7 @@ def test_go_other_paths_pass(mg, backend):
     assert ask(mg, "GET", "/go/x/@v/v1.txt").body == b"ok"
 
 
-# Starting up ----------------------------------------------------------------
+# Maven ----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("repo", ["central", "google", "gradle-plugins", "flutter"])
@@ -573,6 +573,9 @@ def test_maven_repositories_are_served_from_the_mirror(mg, backend, repo):
         )
     }
     assert ask(mg, "GET", f"/maven/{repo}/{path}").body == b"<project/>"
+
+
+# Starting up ----------------------------------------------------------------
 
 
 def test_serve(mg, monkeypatch, capsys):

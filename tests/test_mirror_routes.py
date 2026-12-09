@@ -51,6 +51,11 @@ def test_each_redirect_has_a_route_whose_backend_proxies_that_address(upstream, 
     assert remote == aliases.get(upstream, upstream)
 
 
-def test_the_init_script_does_nothing_without_a_mirror():
+def test_the_init_script_reads_the_mirror_and_redirects_only_inside_its_check():
+    # A text check, not a Gradle run (docs/LAYERS.md, "Measured", has the
+    # build): every redirect is set up after the check that a mirror is set.
     assert "System.getenv('AIRLOCK_MIRROR')" in INIT
-    assert re.search(r"^if \(mirror\) \{", INIT, re.MULTILINE)
+    check = re.search(r"^if \(mirror\) \{", INIT, re.MULTILINE)
+    assert check
+    for hook in ("beforeSettings", "allprojects", "redirect("):
+        assert INIT.index(hook) > check.start()

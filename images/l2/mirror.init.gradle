@@ -33,7 +33,14 @@ if (mirror) {
     }
     beforeSettings { settings ->
         redirect(settings.pluginManagement.repositories)
-        redirect(settings.dependencyResolutionManagement.repositories)
+        // Newer than some builds' Gradle: settings' own buildscript block
+        // and central repositories (6.8).
+        if (settings.hasProperty('buildscript')) {
+            redirect(settings.buildscript.repositories)
+        }
+        if (settings.hasProperty('dependencyResolutionManagement')) {
+            redirect(settings.dependencyResolutionManagement.repositories)
+        }
     }
     allprojects {
         redirect(buildscript.repositories)
