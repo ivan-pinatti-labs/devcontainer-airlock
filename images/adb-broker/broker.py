@@ -285,6 +285,14 @@ def owned(device, package, reinstall=False):
     return None
 
 
+def unknown(rc, package, how, out="", err=""):
+    """The reply to an install whose outcome is unknown; nothing of it is
+    recorded."""
+    why = f"the install of {package} {how} and may have finished on the device"
+    fix = "if it is there now, it counts as the device owner's: remove it from the device, then install again"
+    return reply(rc, out, f"{err}adb-broker: {why}; {fix}\n")
+
+
 def install(device, apk):
     package = package_of(apk, device.run)
     if package is None or not PACKAGE.match(package):
@@ -325,12 +333,15 @@ def install(device, apk):
     except subprocess.TimeoutExpired:
         # Android may have committed it before adb gave up: whatever is
         # there is the owner's until they remove it.
-        why = f"the install of {package} timed out after {INSTALL_TIMEOUT}s and may have finished on the device"
-        fix = "if it is there now, it counts as the device owner's: remove it from the device, then install again"
-        return reply(124, "", f"adb-broker: {why}; {fix}\n")
+        return unknown(124, package, f"timed out after {INSTALL_TIMEOUT}s")
     if rc != 0:
-        # A definite failure changed nothing on the device: an update's
-        # record comes back (and stays dropped if that cannot be saved).
+        if rc < 0 or "Failure [" not in out + err:
+            # Killed by a signal, or ended without Android's own refusal:
+            # it may have committed, so the same as a timeout.
+            return unknown(1, package, f"ended without a result (adb exit status {rc})", out, err)
+        # Android refused it ("Failure [...]"), which changed nothing on
+        # the device: an update's record comes back (and stays dropped if
+        # that cannot be saved).
         if before is not None:
             device.installed[package] = before
             try:

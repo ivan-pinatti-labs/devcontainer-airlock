@@ -483,7 +483,9 @@ def test_an_update_it_cannot_record_after_is_not_kept(make, state, monkeypatch):
 def test_a_failed_update_gets_its_record_back(make, state):
     d = updating(make, state)
     d.run.answers["--no-streaming"] = Done(
-        1, "", "INSTALL_FAILED_UPDATE_INCOMPATIBLE\n"
+        1,
+        "",
+        "adb: failed to install u.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]\n",
     )
     assert run(d, ["install"], apk="u.apk")["rc"] == 1
     assert saved(state) == {PKG: STAMP}
@@ -493,7 +495,9 @@ def test_a_failed_update_whose_record_cannot_come_back_stays_dropped(
     make, state, monkeypatch
 ):
     d = updating(make, state)
-    d.run.answers["--no-streaming"] = Done(1, "", "INSTALL_FAILED\n")
+    d.run.answers["--no-streaming"] = Done(
+        1, "", "adb: failed to install u.apk: Failure [INSTALL_FAILED_INVALID_APK]\n"
+    )
     monkeypatch.setattr(d, "save", failing_on(d, 2))
     assert run(d, ["install"], apk="u.apk")["rc"] == 1
     assert d.installed == {}
@@ -523,6 +527,35 @@ def test_a_pending_update_that_commits_times_out_and_cannot_save_is_refused_afte
     assert "device owner's" in retry["err"]
 
 
+@pytest.mark.parametrize(
+    "ending",
+    [Done(-15, "", ""), Done(1, "", "adb: connection reset\n")],
+    ids=["signal", "no-android-result"],
+)
+def test_an_update_that_ends_without_androids_result_keeps_its_record_dropped(
+    make, state, ending
+):
+    # Killed by a signal, or failed without Android's "Failure [...]": it
+    # may have committed, so the record is not restored, on disk either.
+    d = updating(make, state, broker.PENDING)
+    real = d.run
+
+    def commits_then_ends(cmd, **kwargs):
+        if "--no-streaming" in " ".join(cmd):
+            real(cmd, **kwargs)
+            return ending
+        return real(cmd, **kwargs)
+
+    d.run = commits_then_ends
+    result = run(d, ["install"], apk="u.apk")
+    assert result["rc"] == 1
+    assert "may have finished on the device" in result["err"]
+    restarted = broker.Device("TAB123", ["*.debug"], real, state)
+    assert restarted.installed == {}
+    assert run(restarted, ["install"], apk="u.apk")["rc"] == 126
+    assert sum("--no-streaming" in c for c in real.calls) == 1
+
+
 def test_install_refuses_what_aapt_cannot_read(make):
     d = make({"aapt dump": Done(1, "", "not a zip")}, installed=())
     assert run(d, ["install"], apk="u.apk")["rc"] == 126
@@ -532,7 +565,11 @@ def test_a_failed_install_records_nothing(make):
     d = make(
         {
             "aapt dump": Done(0, "package: name='dev.new.debug'\n"),
-            "--no-streaming": Done(1, "", "INSTALL_FAILED\n"),
+            "--no-streaming": Done(
+                1,
+                "",
+                "adb: failed to install u.apk: Failure [INSTALL_FAILED_INVALID_APK]\n",
+            ),
         },
         installed=(),
     )
