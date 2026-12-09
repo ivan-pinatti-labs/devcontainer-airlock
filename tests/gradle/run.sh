@@ -151,6 +151,33 @@ expect "late credentials: back on its own address before the detached resolution
 expect "and for a named configuration" "NAMED https://repo.maven.apache.org/maven2/" "${d}/out"
 refute "no request reached the gate with credentials" " auth" "${log}"
 
+# 4b. Credentials with no authentication scheme go to the gate (Gradle sends
+# them only when asked). Where the backend asks, the real gate answers 403
+# with no challenge (tests/test_mirror_gate.py), and Gradle sends nothing
+# after a 403. The 401 control shows the log would catch a leak: there
+# Gradle does answer with them.
+: >"${log}"
+d="$(
+  project challenge <<'EOF'
+repositories {
+  maven {
+    url "https://repo.maven.apache.org/maven2/"
+    credentials { username "u"; password "p" }
+  }
+}
+configurations { c }
+dependencies {
+  c "org.example:denied:1.0"
+  c "org.example:challenge:1.0"
+}
+task resolve { doLast { configurations.c.incoming.artifactView { lenient(true) }.files.files } }
+EOF
+)"
+gradle_in "${d}" resolve
+expect "credentials without a scheme go to the gate" "GET /maven/central/org/example/denied/1.0/denied-1.0.pom anonymous" "${log}"
+refute "after the gate's 403 Gradle sends none" "denied-1.0.pom auth" "${log}"
+expect "while a 401 challenge would have drawn them" "challenge-1.0.pom auth" "${log}"
+
 # 5. A repository pointed elsewhere after naming it loses the exemption.
 if [ "${kind}" = modern ]; then
   d="$(

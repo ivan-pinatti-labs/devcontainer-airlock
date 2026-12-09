@@ -26,6 +26,20 @@ public class FakeGate {
                 Files.write(log, (method + " " + path + " " + auth + "\n").getBytes(StandardCharsets.UTF_8),
                         StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             }
+            // What the real gate answers on a Maven route when its backend
+            // asks for credentials: a 403 with no challenge. And, to show the
+            // tests would see a leak, what it never answers: a 401 challenge.
+            if (path.contains("/denied/")) {
+                exchange.sendResponseHeaders(403, -1);
+                exchange.close();
+                return;
+            }
+            if (path.contains("/challenge/")) {
+                exchange.getResponseHeaders().add("WWW-Authenticate", "Basic realm=\"backend\"");
+                exchange.sendResponseHeaders(401, -1);
+                exchange.close();
+                return;
+            }
             // /maven/<route>/<path in the repository>
             String[] parts = path.split("/", 4);
             Path file = parts.length == 4 ? root.resolve(parts[3]).normalize() : null;
