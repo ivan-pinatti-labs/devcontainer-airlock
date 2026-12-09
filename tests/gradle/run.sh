@@ -210,6 +210,50 @@ gradle_in "${d}" resolve
 expect "a scheme given in beforeResolve: back on its own address" "IN BEFORE RESOLVE https://repo.maven.apache.org/maven2/" "${d}/out"
 refute "and nothing reached the gate with credentials" " auth" "${log}"
 
+# 4d. A scheme given after the build pointed the repository at another
+# https host: that address stays (the scheme does not undo the build's own
+# choice), and the exemption is gone by the time anything resolves.
+d="$(
+  project scheme-after-repoint <<'EOF'
+def central = repositories.mavenCentral()
+central.url = "https://example.com/m2/"
+central.credentials { username "u"; password "p" }
+central.authentication { basic(BasicAuthentication) }
+task show {
+  doLast {
+    def insecure = central.hasProperty("allowInsecureProtocol") ? central.allowInsecureProtocol : "n/a"
+    println "SCHEME AFTER REPOINT ${central.url} insecure=${insecure}"
+  }
+}
+EOF
+)"
+gradle_in "${d}" show
+expect "a scheme after a repoint keeps the build's address" "SCHEME AFTER REPOINT https://example.com/m2/" "${d}/out"
+if [ "${kind}" = modern ]; then
+  expect "without the gate's exemption" "https://example.com/m2/ insecure=false" "${d}/out"
+fi
+
+# 4e. Pointed away, given a scheme, then pointed back at the gate: the
+# recheck before resolving puts it on its own address, and nothing reaches
+# the gate with credentials.
+: >"${log}"
+d="$(
+  project scheme-then-back-to-gate <<'EOF'
+def central = repositories.mavenCentral()
+def atGate = central.url
+central.url = "https://example.com/m2/"
+central.credentials { username "u"; password "p" }
+central.authentication { basic(BasicAuthentication) }
+central.url = atGate
+configurations { c }
+dependencies { c "org.example:lib:1.0" }
+task resolve { doLast { configurations.c.incoming.artifactView { lenient(true) }.files.files; println "BACK TO GATE ${central.url}" } }
+EOF
+)"
+gradle_in "${d}" resolve
+expect "back at the gate with a scheme: on its own address again" "BACK TO GATE https://repo.maven.apache.org/maven2/" "${d}/out"
+refute "and nothing reached the gate with credentials" " auth" "${log}"
+
 # 5. A repository pointed elsewhere after naming it loses the exemption.
 if [ "${kind}" = modern ]; then
   d="$(
