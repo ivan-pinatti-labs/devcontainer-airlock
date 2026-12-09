@@ -156,25 +156,40 @@ def renovate_package_rules() -> list[str]:
     return re.findall(r"\{[^{}]*\}", body)
 
 
+def rule_values(rule: str, key: str) -> list[str] | None:
+    """The strings a packageRules entry lists under key, or None without it."""
+    found = re.search(rf"\b{key}: \[([^\]]*)\]", rule)
+    return None if found is None else re.findall(r'"([^"]+)"', found[1])
+
+
 def test_every_script_pin_digest_merges_unattended() -> None:
     # digest is an update type of its own, which the patch and minor grant
     # does not match: a script pin without this grant gets no `automerge`
     # label, bot-auto-merge never approves it, and a rebuild of the same tag
     # waits for a person. A grant narrowed by any other selector (a package
     # name, a dependency name, a current value) covers only part of a file,
-    # so it does not count.
+    # so it does not count. Renovate applies the rules in order and a later
+    # value wins, so a later rule that may match and turns automerge off
+    # takes the file back out.
     granted: set[str] = set()
     for rule in renovate_package_rules():
         selectors = set(re.findall(r"\b(match[A-Za-z]+):", rule))
+        files = rule_values(rule, "matchFileNames")
         if (
             selectors == {"matchManagers", "matchFileNames", "matchUpdateTypes"}
-            and 'matchManagers: ["custom.regex"]' in rule
-            and 'matchUpdateTypes: ["digest"]' in rule
+            and rule_values(rule, "matchManagers") == ["custom.regex"]
+            and rule_values(rule, "matchUpdateTypes") == ["digest"]
             and "automerge: true" in rule
             and 'addLabels: ["automerge"]' in rule
         ):
-            files = re.search(r"matchFileNames: \[([^\]]*)\]", rule)
-            assert files, f"a digest grant with no matchFileNames: {rule}"
-            granted |= set(re.findall(r'"([^"]+)"', files[1]))
+            granted |= set(files or [])
+        elif "automerge: false" in rule and all(
+            values is None or wanted in values
+            for values, wanted in (
+                (rule_values(rule, "matchManagers"), "custom.regex"),
+                (rule_values(rule, "matchUpdateTypes"), "digest"),
+            )
+        ):
+            granted -= granted if files is None else set(files)
     missing = scripts_with_image_pins() - granted
     assert not missing, f"no digest automerge grant for {sorted(missing)}"
