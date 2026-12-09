@@ -1389,7 +1389,9 @@ podman run -e AIRLOCK_MIRROR \
 
 A build that does not pass them goes through the egress proxy instead, so
 it works where the workspace lists the `gradle`, `android` and `flutter`
-sets, fetches from upstream on every cold cache, and fails in a workspace
+sets and the build gives its JVM the proxy (`JAVA_TOOL_OPTIONS` with
+`-Dhttps.proxyHost` and `-Dhttps.proxyPort`, since a JVM ignores
+`HTTPS_PROXY`), fetches from upstream on every cold cache, and fails in a workspace
 that lists only `mirror`.
 
 #### pub is not mirrored

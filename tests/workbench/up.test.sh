@@ -115,14 +115,32 @@ refute "an older engine already holding them is left alone" "podman load"
 printf '%s\n' python node golang docker-hub ghcr ubuntu debian alpine fedora >"${PODMAN_STATE}/running-sets"
 run "${wb}" restart-mirror
 check "a proxy older than the mirror's sets is said" 0 err \
-  "workbench: the running egress proxy is older than the sets flutter android gradle, so the package mirror goes without them until host/workbench restart-proxy, then restart-mirror"
+  "workbench: the egress proxy does not know the sets flutter android gradle yet, so the package mirror goes without them; they come with a proxy image that has them (host/workbench pull or build), then host/workbench restart-proxy and restart-mirror"
 assert "and the mirror registers the sets it knows" grep -qx \
   "sets=python,node,golang,docker-hub,ghcr,ubuntu,debian,alpine,fedora" "${run_dir}/egress/airlock-mirror.conf"
-# One that cannot say which it knows gets the whole list, as before.
+# One that cannot say which it knows is read from the image instead.
 : >"${PODMAN_STATE}/running-sets"
 run "${wb}" restart-mirror
-assert "a proxy that lists nothing gets every set" grep -qx \
+assert "a proxy that lists nothing: the image's sets" grep -qx \
   "sets=python,node,golang,docker-hub,ghcr,ubuntu,debian,alpine,fedora,flutter,android,gradle" "${run_dir}/egress/airlock-mirror.conf"
 rm -f "${PODMAN_STATE}/running-sets"
+
+# An older local image, with no proxy running yet: the same, from the image.
+cp "${PODMAN_STATE}/sets" "${PODMAN_STATE}/sets.all"
+grep -vE '^(flutter|android|gradle) ' "${PODMAN_STATE}/sets.all" >"${PODMAN_STATE}/sets"
+gone egress-proxy
+run "${wb}" restart-mirror
+check "an image older than the mirror's sets is said too" 0 err \
+  "workbench: the egress proxy does not know the sets flutter android gradle yet"
+assert "and the mirror starts with the sets it knows" grep -qx \
+  "sets=python,node,golang,docker-hub,ghcr,ubuntu,debian,alpine,fedora" "${run_dir}/egress/airlock-mirror.conf"
+mv "${PODMAN_STATE}/sets.all" "${PODMAN_STATE}/sets"
+
+# An image whose sets cannot be listed stops the mirror, as before.
+gone egress-proxy
+rule '*egress-refresh --list' 'exit 1'
+run "${wb}" restart-mirror
+check "a proxy image that cannot list its sets" 1 err "workbench: could not list the egress sets in localhost/airlock-egress-proxy:local"
+unrule
 
 finish
