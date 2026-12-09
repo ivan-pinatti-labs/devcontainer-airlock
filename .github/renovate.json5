@@ -471,6 +471,9 @@
     // pull request 239 sat open for five weeks). `Pin Only` grades these
     // files with shell_image_pin, which lets only the tag and the digest
     // move, and the seven day window holds as for the Makefile images above.
+    // That window needs a release date, which Renovate reads from Docker Hub
+    // only: skopeo, on quay.io, gets none, so with internalChecksFilter
+    // strict its bumps, tag or digest, never open and it is moved by hand.
     {
       matchManagers: ["custom.regex"],
       matchFileNames: [

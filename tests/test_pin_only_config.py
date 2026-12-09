@@ -149,7 +149,10 @@ def renovate_package_rules() -> list[str]:
     """
     text = (REPO_ROOT / ".github/renovate.json5").read_text()
     section = text[text.index("\n  packageRules: [") :]
-    body = re.sub(r"//[^\n]*", "", section)
+    # Comments out, both forms, so a rule commented away is not read as live.
+    body = re.sub(r"/\*.*?\*/|//[^\n]*", "", section, flags=re.DOTALL)
+    # json5 keys may be quoted; unquote them so a selector is always seen.
+    body = re.sub(r"""(["'])([A-Za-z_$][\w$]*)\1\s*:""", r"\2:", body)
     return re.findall(r"\{[^{}]*\}", body)
 
 
