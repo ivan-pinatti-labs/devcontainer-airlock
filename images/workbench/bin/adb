@@ -21,7 +21,9 @@ The commands are the broker's own, a few fixed forms, not adb's:
 
 An APK is read here, in the workbench, and sent once the broker has taken
 the request; the broker never reads a path. A screenshot comes back as data and is written
-here, to OUT.png, a new file: an existing one is never overwritten.
+here, to OUT.png, a new file: an existing one is never overwritten. Both
+paths are taken only inside the current directory (the working tree, where
+a build puts its APK), symbolic links resolved.
 
 Exit status codes:
   1    a file could not be read or written
@@ -48,6 +50,14 @@ MAX_APK = 1 << 30
 USAGE = __doc__.split("\n\n")[3]
 
 
+def inside(path):
+    """`path` resolved, when it is inside the current directory; else
+    None."""
+    base = os.path.realpath(os.getcwd())
+    full = os.path.realpath(path)
+    return full if os.path.commonpath([base, full]) == base else None
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         sys.stdout.write(USAGE + "\n")
@@ -57,8 +67,12 @@ def main(argv):
         if len(argv) != 2:
             sys.stderr.write("adb: install takes one APK\n")
             return 2
+        path = inside(argv[1])
+        if path is None:
+            sys.stderr.write(f"adb: {argv[1]} is outside the current directory\n")
+            return 2
         try:
-            st = os.stat(argv[1])
+            st = os.stat(path)
             if not stat.S_ISREG(st.st_mode):
                 sys.stderr.write(f"adb: {argv[1]} is not a file\n")
                 return 2
@@ -66,7 +80,7 @@ def main(argv):
                 sys.stderr.write(f"adb: {argv[1]} is over the broker's {MAX_APK >> 20} MiB\n")
                 return 2
             # Left open until the process ends, after its one request.
-            apk = open(argv[1], "rb")
+            apk = open(path, "rb")
         except OSError as e:
             sys.stderr.write(f"adb: cannot read {argv[1]} ({e.strerror})\n")
             return 1
@@ -76,7 +90,10 @@ def main(argv):
         if len(argv) != 3 or not argv[2].endswith(".png"):
             sys.stderr.write("adb: screencap takes a package and the new .png file to write\n")
             return 2
-        out_path, argv = argv[2], argv[:2]
+        out_path, argv = inside(argv[2]), argv[:2]
+        if out_path is None:
+            sys.stderr.write("adb: the .png file has to be inside the current directory\n")
+            return 2
     path = os.environ.get("ADB_BROKER_SOCK", "/run/adb-broker/adb.sock")
     try:
         s = socket.socket(socket.AF_UNIX)

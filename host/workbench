@@ -1516,7 +1516,7 @@ adb_dir() { echo "${ADB_DIR}/$1"; }
 adb_node() {
   local d
   for d in "${USB_DEVICES}"/*; do
-    [ -f "${d}/serial" ] && [ "$(cat "${d}/serial")" = "$1" ] || continue
+    [[ -f "${d}/serial" && "$(cat "${d}/serial")" == "$1" ]] || continue
     printf '/dev/bus/usb/%03d/%03d\n' "$((10#$(cat "${d}/busnum")))" "$((10#$(cat "${d}/devnum")))"
     return 0
   done
@@ -1536,16 +1536,16 @@ start_adb_broker() {
   # so a new setting that fails leaves no broker on the old device.
   want="${ADB_SERIAL}|${ADB_PACKAGES}"
   if running adb-broker; then
-    [ -n "${ADB_SERIAL}" ] && [ "$(podman inspect --format '{{index .Config.Labels "workbench.adb"}}' adb-broker 2>/dev/null)" = "${want}" ] && return 0
+    [[ -n "${ADB_SERIAL}" && "$(podman inspect --format '{{index .Config.Labels "workbench.adb"}}' adb-broker 2>/dev/null)" == "${want}" ]] && return 0
     podman rm -f -t 5 adb-broker >/dev/null 2>&1 || true
-    if [ -z "${ADB_SERIAL}" ]; then
+    if [[ -z "${ADB_SERIAL}" ]]; then
       echo "workbench: WORKBENCH_ADB_SERIAL is unset, so the adb broker is stopped" >&2
     else
       echo "workbench: the adb broker ran with other settings than WORKBENCH_ADB_SERIAL and WORKBENCH_ADB_PACKAGES now, so it is replaced" >&2
     fi
   fi
-  [ -n "${ADB_SERIAL}" ] || return 0
-  [ -n "${ADB_PACKAGES//[, ]/}" ] ||
+  [[ -n "${ADB_SERIAL}" ]] || return 0
+  [[ -n "${ADB_PACKAGES//[, ]/}" ]] ||
     die "WORKBENCH_ADB_SERIAL is set, so set WORKBENCH_ADB_PACKAGES to the package names the adb broker may install, as patterns"
   podman image exists "${ADB_IMAGE}" ||
     die "no ${ADB_IMAGE}, so no adb broker: host/workbench build or pull"
@@ -1882,7 +1882,7 @@ cmd_restart_review_broker() {
 }
 
 cmd_restart_adb_broker() {
-  if [ -z "${ADB_SERIAL}" ]; then
+  if [[ -z "${ADB_SERIAL}" ]]; then
     start_adb_broker
     echo "workbench: WORKBENCH_ADB_SERIAL is not set, so no adb broker runs (docs/LAYERS.md, Android devices)"
     return 0

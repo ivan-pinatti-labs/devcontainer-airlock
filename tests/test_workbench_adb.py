@@ -40,6 +40,12 @@ class Broker:
         self.server.close()
 
 
+@pytest.fixture(autouse=True)
+def in_tmp(tmp_path, monkeypatch):
+    # The client takes paths only inside the current directory.
+    monkeypatch.chdir(tmp_path)
+
+
 @pytest.fixture
 def sock(tmp_path, monkeypatch):
     path = tmp_path / "adb.sock"
@@ -134,6 +140,29 @@ def test_client_refuses_an_apk_over_the_limit(tmp_path, capsys, monkeypatch):
     apk.write_bytes(b"PK\x03\x04data")
     assert client.main(["install", str(apk)]) == 2
     assert "over the broker's" in capsys.readouterr().err
+
+
+def test_client_refuses_an_apk_outside_the_current_directory(
+    tmp_path, capsys, monkeypatch
+):
+    (tmp_path / "app.apk").write_bytes(b"PK")
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+    assert client.main(["install", "../app.apk"]) == 2
+    assert "outside the current directory" in capsys.readouterr().err
+
+
+def test_client_refuses_a_link_out_of_the_current_directory(tmp_path, monkeypatch):
+    (tmp_path / "app.apk").write_bytes(b"PK")
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "app.apk").symlink_to(tmp_path / "app.apk")
+    monkeypatch.chdir(tmp_path / "work")
+    assert client.main(["install", "app.apk"]) == 2
+
+
+def test_client_refuses_a_screenshot_outside_the_current_directory(capsys):
+    assert client.main(["screencap", "dev.example.app.debug", "../shot.png"]) == 2
+    assert "inside the current directory" in capsys.readouterr().err
 
 
 def test_client_without_a_broker(sock, capsys):
