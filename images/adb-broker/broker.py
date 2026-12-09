@@ -308,36 +308,49 @@ def install(device, apk):
     # pm replaces by default (its -r is ignored); -R makes a first install
     # fail rather than replace a copy the owner put there while the APK was
     # on its way. -r stays for its own install, for older devices.
-    replace = "-r" if package in device.installed else "-R"
-    try:
-        rc, out, err = device.adb("install", replace, "--no-streaming", "--user", "0", apk, timeout=INSTALL_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        # Android may have committed it before adb gave up. Not recorded,
-        # and an earlier record (an update's) dropped: whatever is there is
-        # the owner's until they remove it.
-        if device.installed.pop(package, None) is not None:
-            device.save()
-        why = f"the install of {package} timed out after {INSTALL_TIMEOUT}s and may have finished on the device"
-        fix = "if it is there now, it counts as the device owner's: remove it from the device, then install again"
-        return reply(124, "", f"adb-broker: {why}; {fix}\n")
-    if rc == 0:
-        before = device.installed.get(package)
-        try:
-            device.installed[package] = device.stamp(package) or PENDING
-        except (DeviceError, subprocess.TimeoutExpired):
-            device.installed[package] = PENDING
+    before = device.installed.get(package)
+    replace = "-r" if before is not None else "-R"
+    if before is not None:
+        # Fail closed: an update's record is dropped on disk before it
+        # starts, so one that ends unknown (a timeout, a crash, a restart)
+        # leaves nothing that would let a retry replace the package.
+        del device.installed[package]
         try:
             device.save()
         except OSError as e:
-            # Memory goes back to what is on disk, so nothing acts on a
-            # record a restart would not have.
-            if before is None:
+            device.installed[package] = before
+            return reply(1, "", f"adb-broker: {package} was not updated: the broker could not save its record first ({e})\n")
+    try:
+        rc, out, err = device.adb("install", replace, "--no-streaming", "--user", "0", apk, timeout=INSTALL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        # Android may have committed it before adb gave up: whatever is
+        # there is the owner's until they remove it.
+        why = f"the install of {package} timed out after {INSTALL_TIMEOUT}s and may have finished on the device"
+        fix = "if it is there now, it counts as the device owner's: remove it from the device, then install again"
+        return reply(124, "", f"adb-broker: {why}; {fix}\n")
+    if rc != 0:
+        # A definite failure changed nothing on the device: an update's
+        # record comes back (and stays dropped if that cannot be saved).
+        if before is not None:
+            device.installed[package] = before
+            try:
+                device.save()
+            except OSError:
                 del device.installed[package]
-            else:
-                device.installed[package] = before
-            why = f"{package} is installed, but the broker could not record it ({e})"
-            fix = "remove it from the device before installing it here again"
-            return reply(1, out, f"adb-broker: {why}, so it counts as the device owner's: {fix}\n")
+        return reply(rc, out, err)
+    try:
+        device.installed[package] = device.stamp(package) or PENDING
+    except (DeviceError, subprocess.TimeoutExpired):
+        device.installed[package] = PENDING
+    try:
+        device.save()
+    except OSError as e:
+        # Memory goes back to what is on disk (no record), so nothing acts
+        # on a record a restart would not have.
+        del device.installed[package]
+        why = f"{package} is installed, but the broker could not record it ({e})"
+        fix = "remove it from the device before installing it here again"
+        return reply(1, out, f"adb-broker: {why}, so it counts as the device owner's: {fix}\n")
     return reply(rc, out, err)
 
 

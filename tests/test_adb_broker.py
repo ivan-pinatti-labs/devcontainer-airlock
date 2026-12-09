@@ -436,26 +436,91 @@ def test_a_first_install_it_cannot_record_is_not_kept(make, monkeypatch):
     assert d.installed == {}
 
 
-def test_a_replacement_it_cannot_record_keeps_the_old_record(make, monkeypatch):
-    # Memory keeps what disk has: the old time, which the new install no
-    # longer matches, so the package is refused now as after a restart.
-    d = make({"aapt dump": Done(0, f"package: name='{PKG}'\n")}, packages={PKG: STAMP})
+def failing_on(d, *calls):
+    """d.save, failing on the given calls (1 is the first)."""
+    real, count = d.save, {"n": 0}
+
+    def save():
+        count["n"] += 1
+        if count["n"] in calls:
+            raise OSError(28, "No space left on device")
+        real()
+
+    return save
+
+
+def updating(make, state, stamp=STAMP):
+    """A device holding the broker's own PKG (recorded as `stamp`, on
+    disk too), being given an update."""
+    d = make({"aapt dump": Done(0, f"package: name='{PKG}'\n")}, installed=())
+    d.installed[PKG] = stamp
+    d.save()
+    return d
+
+
+def test_an_update_whose_record_cannot_be_dropped_first_is_not_started(
+    make, state, monkeypatch
+):
+    d = updating(make, state)
+    monkeypatch.setattr(d, "save", failing_on(d, 1))
+    result = run(d, ["install"], apk="u.apk")
+    assert result["rc"] == 1
+    assert "was not updated" in result["err"]
+    assert not d.run.ran("--no-streaming")
+    assert d.installed == {PKG: STAMP}
+
+
+def test_an_update_it_cannot_record_after_is_not_kept(make, state, monkeypatch):
+    d = updating(make, state)
+    monkeypatch.setattr(d, "save", failing_on(d, 2))
+    result = run(d, ["install"], apk="u.apk")
+    assert result["rc"] == 1
+    assert "remove it from the device" in result["err"]
+    assert d.installed == {}
+    assert saved(state) == {}
+
+
+def test_a_failed_update_gets_its_record_back(make, state):
+    d = updating(make, state)
+    d.run.answers["--no-streaming"] = Done(
+        1, "", "INSTALL_FAILED_UPDATE_INCOMPATIBLE\n"
+    )
+    assert run(d, ["install"], apk="u.apk")["rc"] == 1
+    assert saved(state) == {PKG: STAMP}
+
+
+def test_a_failed_update_whose_record_cannot_come_back_stays_dropped(
+    make, state, monkeypatch
+):
+    d = updating(make, state)
+    d.run.answers["--no-streaming"] = Done(1, "", "INSTALL_FAILED\n")
+    monkeypatch.setattr(d, "save", failing_on(d, 2))
+    assert run(d, ["install"], apk="u.apk")["rc"] == 1
+    assert d.installed == {}
+
+
+def test_a_pending_update_that_commits_times_out_and_cannot_save_is_refused_after_a_restart(
+    make, state, monkeypatch
+):
+    # The record is dropped on disk before the update, so the save failing
+    # afterwards cannot leave one that a restarted broker would act on.
+    d = updating(make, state, broker.PENDING)
     real = d.run
 
-    def newer_after_install(cmd, **kwargs):
-        if "dumpsys package" in " ".join(cmd) and real.ran(" install -r "):
-            return Done(
-                0,
-                f"Packages:\n  Package [{PKG}]\n    lastUpdateTime=2026-12-09 09:00:00\n",
-            )
+    def commits_then_times_out(cmd, **kwargs):
+        if "--no-streaming" in " ".join(cmd):
+            real(cmd, **kwargs)
+            raise subprocess.TimeoutExpired("adb", 300)
         return real(cmd, **kwargs)
 
-    d.run = newer_after_install
-    monkeypatch.setattr(d, "save", full)
-    assert run(d, ["install"], apk="u.apk")["rc"] == 1
-    assert d.installed == {PKG: STAMP}
-    monkeypatch.undo()
-    assert run(d, ["start", PKG])["rc"] == 126
+    d.run = commits_then_times_out
+    monkeypatch.setattr(d, "save", failing_on(d, 2, 3, 4))
+    assert run(d, ["install"], apk="u.apk")["rc"] == 124
+    restarted = broker.Device("TAB123", ["*.debug"], real, state)
+    assert restarted.installed == {}
+    retry = run(restarted, ["install"], apk="u.apk")
+    assert retry["rc"] == 126
+    assert "device owner's" in retry["err"]
 
 
 def test_install_refuses_what_aapt_cannot_read(make):
