@@ -1293,7 +1293,7 @@ mirror_sets() {
     if grep -qx "${name}" <<<"${known}"; then keep+=("${name}"); else late+=("${name}"); fi
   done
   [ "${#late[@]}" -eq 0 ] ||
-    echo "workbench: the running egress proxy is older than the sets ${late[*]}, so the package mirror goes without them until host/workbench restart-proxy" >&2
+    echo "workbench: the running egress proxy is older than the sets ${late[*]}, so the package mirror goes without them until host/workbench restart-proxy, then restart-mirror" >&2
   local IFS=,
   echo "${keep[*]}"
 }

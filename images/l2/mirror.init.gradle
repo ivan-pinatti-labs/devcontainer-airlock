@@ -25,10 +25,20 @@ if (mirror) {
     // plain http needs no opt in and settings are reached once evaluated.
     def modern = GradleVersion.current() >= GradleVersion.version('6.0')
     def touched = [] as Set
+    // A repository the build gives credentials or an authentication scheme
+    // is left alone: the gate is plain http, and they would go to it in
+    // the clear.
+    def authenticated = { repo ->
+        if (!repo.authentication.isEmpty()) {
+            return true
+        }
+        repo.hasProperty('configuredCredentials') && repo.configuredCredentials.isPresent()
+    }
     def redirect = { RepositoryHandler repositories ->
-        repositories.withType(MavenArtifactRepository).configureEach { repo ->
+        // all, not configureEach (Gradle 4.9): repositories are eager anyway.
+        repositories.withType(MavenArtifactRepository).all { repo ->
             def route = routes[repo.url.toString().replaceAll('/+$', '')]
-            if (route) {
+            if (route && !authenticated(repo)) {
                 repo.url = "${mirror}/maven/${route}/"
                 // The gate is plain http on the workspace's own network.
                 if (modern) {

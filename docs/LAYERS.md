@@ -1351,7 +1351,8 @@ way to pass `--init-script`. The L2 image carries
 `/usr/local/share/airlock/mirror.init.gradle`, which, while `AIRLOCK_MIRROR`
 is set, points the four public repositories a build names at the gate
 (plain http, so it allows that for them alone) and leaves every other
-repository as the build wrote it. Gradle reads it from the Gradle home's
+repository as the build wrote it, as well as any of the four the build
+gives credentials, which would cross to the gate in the clear. Gradle reads it from the Gradle home's
 `init.d`, so a build copies it there first:
 
 ```bash
@@ -1363,6 +1364,12 @@ A JVM ignores `HTTP_PROXY` and `NO_PROXY`. A build that gives Gradle the
 egress proxy, through `JAVA_TOOL_OPTIONS` or `systemProp.http.proxyHost` in
 a `gradle.properties`, adds the gate to `http.nonProxyHosts` the same way,
 or the gate's requests go to the egress proxy, which refuses them.
+
+One gap it leaves: a plugin applied in `settings.gradle` itself, with no
+`pluginManagement` repositories named, is fetched from the plugin portal
+while the settings are still being read, before the script can name the
+portal through the gate. Naming them (`pluginManagement { repositories {
+gradlePluginPortal() } }`) closes it.
 
 #### A build in a container of its own
 

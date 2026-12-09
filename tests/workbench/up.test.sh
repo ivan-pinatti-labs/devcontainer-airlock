@@ -115,7 +115,7 @@ refute "an older engine already holding them is left alone" "podman load"
 printf '%s\n' python node golang docker-hub ghcr ubuntu debian alpine fedora >"${PODMAN_STATE}/running-sets"
 run "${wb}" restart-mirror
 check "a proxy older than the mirror's sets is said" 0 err \
-  "workbench: the running egress proxy is older than the sets flutter android gradle, so the package mirror goes without them until host/workbench restart-proxy"
+  "workbench: the running egress proxy is older than the sets flutter android gradle, so the package mirror goes without them until host/workbench restart-proxy, then restart-mirror"
 assert "and the mirror registers the sets it knows" grep -qx \
   "sets=python,node,golang,docker-hub,ghcr,ubuntu,debian,alpine,fedora" "${run_dir}/egress/airlock-mirror.conf"
 # One that cannot say which it knows gets the whole list, as before.
