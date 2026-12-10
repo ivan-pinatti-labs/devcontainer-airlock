@@ -1331,7 +1331,14 @@ start_mirror() {
     podman rm -f mirror-nexus >/dev/null 2>&1 || true
     # No --network podman: the backend's only way out is the egress proxy,
     # where no Sonatype host is on any set, so its telemetry goes nowhere.
+    # Its network is internal with no DNS of its own, so the resolvers podman
+    # gives it never answer, yet Nexus still looks up each repository's
+    # remote host (then connects through the proxy by name anyway). Waited
+    # out, that is 5 seconds a repository at every start and settings change
+    # (measured: a cold start 164 seconds, 23 with these options). timeout:0
+    # makes the lookup fail at once, with the same result.
     podman run -d --name mirror-nexus --network "${MIRROR_NET}:ip=${nexus}" \
+      --dns-option timeout:0 --dns-option attempts:1 \
       --cap-drop=all --security-opt no-new-privileges \
       -v mirror-nexus-data:/nexus-data \
       -e INSTALL4J_ADD_VM_PARAMS="-Xms${heap}m -Xmx${heap}m -XX:MaxDirectMemorySize=${heap}m -Djava.util.prefs.userRoot=/nexus-data/javaprefs" \
