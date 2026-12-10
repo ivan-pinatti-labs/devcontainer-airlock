@@ -137,6 +137,10 @@ ln -s /dev/bus/usb/003/007 "${proc}/88/fd/5"
 # 99 names itself to look like two holders.
 ln -s /dev/bus/usb/003/007 "${proc}/99/fd/6"
 printf 'x\n1 \033[2J init\n' >"${proc}/99/comm"
+# 66 has a name in another script, which leaves no ASCII.
+mkdir -p "${proc}/66/fd"
+ln -s /dev/bus/usb/003/007 "${proc}/66/fd/7"
+printf '\xe6\x8e\xa2\xe6\xb8\xac\n' >"${proc}/66/comm"
 export AIRLOCK_PROC_DIR="${proc}"
 run "${wb}" restart-adb-broker
 check "a device held elsewhere still starts the broker" 0 out "workbench: adb broker restarted"
@@ -147,8 +151,10 @@ assert "by name, never its arguments" test "$(grep -c SECRET "${__scratch}/err")
 assert "and not a process holding another device" test "$(grep -c something-else "${__scratch}/err")" = 0
 assert "nor one that has ended" test "$(grep -c '^  88' "${__scratch}/err")" = 0
 check "a name is kept to one printable line" 0 err "  99 x1 [2J init"
-assert "so it names no other process" test "$(grep -c '^  1 '"${__scratch}/err")" = 0
-rm "${proc}/4242/fd/3" "${proc}/4242/fd/9" "${proc}/88/fd/5" "${proc}/99/fd/6"
+assert "so it names no other process" test "$(grep -c '^  1 ' "${__scratch}/err")" = 0
+check "a name with nothing printable still shows" 0 err "  66 (a name with no ASCII to print)"
+check "with only an adb server among them to stop" 0 err "Only an adb server among them keeps the adb broker from the device"
+rm "${proc}/4242/fd/3" "${proc}/4242/fd/9" "${proc}/88/fd/5" "${proc}/99/fd/6" "${proc}/66/fd/7"
 run "${wb}" restart-adb-broker
 check "with nothing else holding it" 0 out "workbench: adb broker restarted"
 assert "nothing is said" test "$(grep -c 'open in other processes' "${__scratch}/err")" = 0
