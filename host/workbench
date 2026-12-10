@@ -1579,9 +1579,16 @@ node_holders() {
   done | sort -u
 }
 
-# Whether there is someone at a terminal to ask. WORKBENCH_ASK=1 asks
-# without one, for the tests.
+# How to restart the adb broker, said in hints: the make target where a
+# repository's Makefile includes host/workbench.mk, else the script.
+ADB_RESTART="make adb-broker-restart (or host/workbench restart-adb-broker)"
+
+# Whether to ask before stopping an adb server holding the device: only for
+# adb-broker-start and -restart (ADB_ASK, set by them), never for up or a
+# session start, which hold the state lock, and only with someone at a
+# terminal. WORKBENCH_ASK=1 asks without one, for the tests.
 can_ask() {
+  [ "${ADB_ASK:-}" = 1 ] || return 1
   [ "${WORKBENCH_ASK:-}" = 1 ] || { [ -t 0 ] && [ -t 2 ]; }
 }
 
@@ -1595,25 +1602,25 @@ adb_pids() {
 
 # Node $1's other holders, $2 as node_holders lists them, said; the adb
 # servers among them stopped when you say so at the prompt (Enter does; no
-# answer in a minute is no). They are listed again after the answer, and
-# only those still holding the node are stopped, so a PID reused while the
-# prompt waited is never hit. A browser tab using WebUSB adb holds the
+# answer in a minute is no). Only a PID the prompt named and that still
+# holds the node as adb after the answer is stopped, so one that came or
+# went meanwhile is left alone. A browser tab using WebUSB adb holds the
 # device the same way but is not killed for you: its process is the whole
 # browser. With nobody to ask, it is only said.
 stop_node_holders() {
-  local answer left pid pids
+  local answer asked end left pid pids=""
   echo "workbench: $1 is open in other processes too:" >&2
   sed 's/^/  /' <<<"$2" >&2
-  pids="$(adb_pids <<<"$2")"
-  if [[ -z "${pids}" ]]; then
-    echo "workbench: none is an adb server. A browser tab using WebUSB adb keeps the device from the adb broker too (close it, then make adb-broker-restart); a file browser does not" >&2
+  asked="$(adb_pids <<<"$2")"
+  if [[ -z "${asked}" ]]; then
+    echo "workbench: none is an adb server. A browser tab using WebUSB adb keeps the device from the adb broker too (close it, then ${ADB_RESTART}); a file browser does not" >&2
     return 0
   fi
   if ! can_ask; then
-    echo "workbench: an adb server keeps the device from the adb broker, which then lists none: stop it (adb kill-server where it runs, or kill ${pids}), then make adb-broker-restart" >&2
+    echo "workbench: an adb server keeps the device from the adb broker, which then lists none: stop it (adb kill-server where it runs, or kill ${asked}), then ${ADB_RESTART}" >&2
     return 0
   fi
-  printf 'workbench: an adb server keeps the device from the adb broker. Stop it (kill %s)? [Y/n] ' "${pids}" >&2
+  printf 'workbench: an adb server keeps the device from the adb broker. Stop it (kill %s)? [Y/n] ' "${asked}" >&2
   if ! IFS= read -r -t 60 answer; then
     printf '\n' >&2
     answer=n
@@ -1621,24 +1628,34 @@ stop_node_holders() {
   case "${answer}" in
   '' | [Yy] | [Yy][Ee][Ss]) ;;
   *)
-    echo "workbench: left running, so adb in a workbench finds no device until it stops (then make adb-broker-restart)" >&2
+    echo "workbench: left running, so adb in a workbench finds no device until it stops (then ${ADB_RESTART})" >&2
     return 0
     ;;
   esac
-  pids="$(node_holders "$1" | adb_pids)"
+  for pid in $(node_holders "$1" | adb_pids); do
+    [[ " ${asked} " == *" ${pid} "* ]] && pids="${pids:+${pids} }${pid}"
+  done
+  if [[ -z "${pids}" ]]; then
+    echo "workbench: stopped nothing (it had gone already)" >&2
+    return 0
+  fi
   for pid in ${pids}; do
     "${KILL}" "${pid}" 2>/dev/null || true
   done
-  # adb lets go of the device as it exits; give it five seconds.
-  for _ in $(seq 50); do
-    left="$(node_holders "$1" | adb_pids)"
-    [[ -z "${left}" ]] && break
+  # adb lets go of the device as it exits; give it five seconds in all.
+  end=$((SECONDS + 5))
+  while true; do
+    left=""
+    for pid in $(node_holders "$1" | adb_pids); do
+      [[ " ${pids} " == *" ${pid} "* ]] && left="${left:+${left} }${pid}"
+    done
+    [[ -z "${left}" || "${SECONDS}" -ge "${end}" ]] && break
     sleep 0.1
   done
   if [[ -n "${left}" ]]; then
-    echo "workbench: still holding the device after five seconds: ${left}; kill -9 ${left}, then make adb-broker-restart" >&2
+    echo "workbench: still holding the device: ${left}; kill -9 ${left}, then ${ADB_RESTART}" >&2
   else
-    echo "workbench: stopped ${pids:-nothing (it had gone already)}" >&2
+    echo "workbench: stopped ${pids}" >&2
   fi
 }
 
@@ -1671,10 +1688,15 @@ start_adb_broker() {
   podman image exists "${ADB_IMAGE}" ||
     die "no ${ADB_IMAGE}, so no adb broker: host/workbench build or pull"
   node="$(adb_node "${ADB_SERIAL}")" ||
-    die "no USB device with serial ${ADB_SERIAL} is connected, so no adb broker; plug it in with USB debugging on, then make adb-broker-restart"
+    die "no USB device with serial ${ADB_SERIAL} is connected, so no adb broker; plug it in with USB debugging on, then ${ADB_RESTART}"
   podman rm -f adb-broker >/dev/null 2>&1 || true
   holders="$(node_holders "${node}")"
-  [[ -z "${holders}" ]] || stop_node_holders "${node}" "${holders}"
+  if [[ -n "${holders}" ]]; then
+    stop_node_holders "${node}" "${holders}"
+    # Plugged in again while the prompt waited, it has another node now.
+    node="$(adb_node "${ADB_SERIAL}")" ||
+      die "no USB device with serial ${ADB_SERIAL} is connected any more, so no adb broker; plug it in, then ${ADB_RESTART}"
+  fi
   # keep-id maps the container's user to yours, which the device node's
   # access list lets in; keep-groups keeps your groups too, for a host that
   # grants USB through one (plugdev). No network: adb reaches the device
@@ -2005,6 +2027,7 @@ cmd_restart_review_broker() {
 }
 
 cmd_restart_adb_broker() {
+  ADB_ASK=1
   if [[ -z "${ADB_SERIAL}" ]]; then
     start_adb_broker
     echo "workbench: WORKBENCH_ADB_SERIAL is not set, so no adb broker runs (docs/LAYERS.md, Android devices)"
@@ -2017,6 +2040,7 @@ cmd_restart_adb_broker() {
 # The adb broker started when it is not running; one running with these
 # settings is left as it is.
 cmd_start_adb_broker() {
+  ADB_ASK=1
   if [[ -z "${ADB_SERIAL}" ]]; then
     start_adb_broker
     echo "workbench: WORKBENCH_ADB_SERIAL is not set, so no adb broker runs (docs/LAYERS.md, Android devices)"

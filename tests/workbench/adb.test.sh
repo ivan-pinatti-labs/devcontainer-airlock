@@ -153,22 +153,30 @@ assert "nor one that has ended" test "$(grep -c '^  88' "${__scratch}/err")" = 0
 check "a name is kept to one printable line" 0 err "  99 x1 [2J init"
 assert "so it names no other process" test "$(grep -c '^  1 ' "${__scratch}/err")" = 0
 check "a name with nothing printable still shows" 0 err "  66 (a name with no ASCII to print)"
-check "with nobody to ask, how to stop the adb server" 0 err "workbench: an adb server keeps the device from the adb broker, which then lists none: stop it (adb kill-server where it runs, or kill 4242), then make adb-broker-restart"
+check "with nobody to ask, how to stop the adb server" 0 err "workbench: an adb server keeps the device from the adb broker, which then lists none: stop it (adb kill-server where it runs, or kill 4242), then make adb-broker-restart (or host/workbench restart-adb-broker)"
 assert "and nothing is asked" test "$(grep -c '\[Y/n\]' "${__scratch}/err")" = 0
 
 # At a terminal it asks; the kill is recorded, and the process goes.
-cat >"${__scratch}/kill" <<EOF
+cat >"${__scratch}/kill" <<KILL
 #!/usr/bin/env bash
 echo "kill \$*" >>"${__scratch}/killed"
 rm -rf "${proc}/\$1"
-EOF
+KILL
 chmod +x "${__scratch}/kill"
 export AIRLOCK_KILL="${__scratch}/kill" WORKBENCH_ASK=1
+run "${wb}" stop-adb-broker
+run "${wb}" helpers <<<""
+check "helpers start the broker and say who holds the device" 0 err "workbench: an adb server keeps the device from the adb broker, which then lists none"
+assert "helpers never ask: up and a session start hold the state lock" test "$(grep -c '\[Y/n\]' "${__scratch}/err")" = 0
+assert "nor kill" test ! -e "${__scratch}/killed"
 run "${wb}" restart-adb-broker <<<"n"
-check "asked first" 0 err "workbench: an adb server keeps the device from the adb broker. Stop it (kill 4242)? [Y/n]"
-check "no leaves it" 0 err "workbench: left running, so adb in a workbench finds no device until it stops (then make adb-broker-restart)"
+check "a restart asks first" 0 err "workbench: an adb server keeps the device from the adb broker. Stop it (kill 4242)? [Y/n]"
+check "no leaves it" 0 err "workbench: left running, so adb in a workbench finds no device until it stops (then make adb-broker-restart (or host/workbench restart-adb-broker))"
 assert "nothing killed" test ! -e "${__scratch}/killed"
 check "and starts the broker anyway" 0 out "workbench: adb broker restarted"
+run "${wb}" restart-adb-broker </dev/null
+check "no answer at all is no" 0 err "workbench: left running"
+assert "nothing killed then either" test ! -e "${__scratch}/killed"
 run "${wb}" restart-adb-broker <<<""
 check "Enter stops it" 0 err "workbench: stopped 4242"
 assert "the adb server only, not the others holding the node" test "$(cat "${__scratch}/killed")" = "kill 4242"
@@ -180,26 +188,58 @@ mkdir -p "${proc}/5150/fd"
 ln -s /dev/bus/usb/003/007 "${proc}/5150/fd/3"
 echo adb >"${proc}/5150/comm"
 printf '#!/usr/bin/env bash\necho "kill $*" >>"%s/killed"\n' "${__scratch}" >"${__scratch}/kill"
-run "${wb}" restart-adb-broker <<<"y"
-check "a server that outlives the kill is said" 0 err "workbench: still holding the device after five seconds: 5150; kill -9 5150, then make adb-broker-restart"
+run "${wb}" stop-adb-broker
+run "${wb}" start-adb-broker <<<"y"
+check "a start asks too, and a server that outlives the kill is said" 0 err "workbench: still holding the device: 5150; kill -9 5150, then make adb-broker-restart"
 rm -rf "${proc}/5150" "${__scratch}/killed"
 
-# One that ends while the prompt waits is not killed: its PID could be
-# another process's by then.
+# What changes while the prompt waits: the answer is given by a writer that
+# waits for the question, on an error file emptied first so an earlier
+# question cannot set it off.
+answer_after() {
+  rm -f "${__scratch}/answer"
+  mkfifo "${__scratch}/answer"
+  : >"${__scratch}/err"
+  (
+    until grep -qF '[Y/n]' "${__scratch}/err" 2>/dev/null; do sleep 0.05; done
+    eval "$1"
+    echo
+  ) >"${__scratch}/answer" &
+}
+
+# One that ends while the prompt waits is not killed, nor one that comes.
 mkdir -p "${proc}/6060/fd"
 ln -s /dev/bus/usb/003/007 "${proc}/6060/fd/3"
 echo adb >"${proc}/6060/comm"
-mkfifo "${__scratch}/answer"
-(
-  until grep -qF '[Y/n]' "${__scratch}/err" 2>/dev/null; do sleep 0.05; done
-  rm -rf "${proc}/6060"
-  echo
-) >"${__scratch}/answer" &
+answer_after 'rm -rf "${proc}/6060"; mkdir -p "${proc}/6161/fd"; ln -s /dev/bus/usb/003/007 "${proc}/6161/fd/3"; echo adb >"${proc}/6161/comm"'
 run "${wb}" restart-adb-broker <"${__scratch}/answer"
 wait
-rm -f "${__scratch}/answer"
 check "one gone before the answer is not killed" 0 err "workbench: stopped nothing (it had gone already)"
-assert "no kill sent" test ! -e "${__scratch}/killed"
+assert "nor one the prompt did not name" test ! -e "${__scratch}/killed"
+rm -rf "${proc}/6161"
+
+# The tablet plugged in again while the prompt waits: the broker gets its
+# new node.
+mkdir -p "${proc}/6262/fd"
+ln -s /dev/bus/usb/003/007 "${proc}/6262/fd/3"
+echo adb >"${proc}/6262/comm"
+answer_after 'rm -rf "${proc}/6262"; echo 008 >"${usb}/3-1/devnum"'
+run "${wb}" restart-adb-broker <"${__scratch}/answer"
+wait
+check "plugged in again while asked, it starts on the new node" 0 calls "--device /dev/bus/usb/003/008"
+echo 007 >"${usb}/3-1/devnum"
+answer_after 'rm -rf "${usb}/3-1" "${proc}/6363"'
+mkdir -p "${proc}/6363/fd"
+ln -s /dev/bus/usb/003/007 "${proc}/6363/fd/3"
+echo adb >"${proc}/6363/comm"
+run "${wb}" restart-adb-broker <"${__scratch}/answer"
+wait
+check "and an unplug while asked starts nothing" 1 err "workbench: no USB device with serial TAB123 is connected any more"
+mkdir -p "${usb}/3-1"
+echo TAB123 >"${usb}/3-1/serial"
+echo 003 >"${usb}/3-1/busnum"
+echo 007 >"${usb}/3-1/devnum"
+rm -rf "${proc}/6363" "${__scratch}/answer"
 
 # Holders with no adb server among them: nothing to stop, nothing asked. A
 # name only starting with adb is not one.

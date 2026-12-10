@@ -877,11 +877,13 @@ kill-server`), or the broker starts and every command fails.
 Starting the broker names the other processes running as your own user
 that have the device's USB node open at its host path, by PID and command
 name (another session's `adb` server is the usual one; a file browser on
-the device is harmless). At a terminal it offers to stop the `adb`
-servers among them (Enter for yes; no answer in a minute is no), waits
-up to five seconds for them to let go, and starts either way, saying
-which one still holds the device; a browser tab using WebUSB adb is named but never killed for
-you, since its process is the whole browser. It can miss one:
+the device is harmless). `make adb-broker-start` and `adb-broker-restart`,
+at a terminal, offer to stop the `adb` servers among them (Enter for yes;
+no answer in a minute is no), wait up to five seconds for them to let go,
+and start either way, saying which one still holds the device; `up` and a
+session start only say it, since they hold a lock other commands wait
+on. A browser tab using WebUSB adb is named but never killed for you,
+since its process is the whole browser. It can miss one:
 a process whose descriptors the kernel hides from you, such as one under
 another user ID in a container with a mapped user.
 
