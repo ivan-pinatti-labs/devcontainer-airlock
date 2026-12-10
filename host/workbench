@@ -467,6 +467,8 @@ USB_DEVICES="${AIRLOCK_USB_DEVICES:-/sys/bus/usb/devices}"
 PROC_DIR="${AIRLOCK_PROC_DIR:-/proc}"
 # What stops a process holding the adb device; the tests record it instead.
 KILL="${AIRLOCK_KILL:-kill}"
+# Set by the adb start and restart commands alone, never from outside.
+ADB_ASK=""
 # Where `pull` takes prebuilt images from.
 REGISTRY="${WORKBENCH_REGISTRY:-ghcr.io/ivan-pinatti-labs}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1635,27 +1637,27 @@ stop_node_holders() {
   for pid in $(node_holders "$1" | adb_pids); do
     [[ " ${asked} " == *" ${pid} "* ]] && pids="${pids:+${pids} }${pid}"
   done
-  if [[ -z "${pids}" ]]; then
-    echo "workbench: stopped nothing (it had gone already)" >&2
-    return 0
-  fi
-  for pid in ${pids}; do
-    "${KILL}" "${pid}" 2>/dev/null || true
-  done
-  # adb lets go of the device as it exits; give it five seconds in all.
-  end=$((SECONDS + 5))
-  while true; do
-    left=""
-    for pid in $(node_holders "$1" | adb_pids); do
-      [[ " ${pids} " == *" ${pid} "* ]] && left="${left:+${left} }${pid}"
+  if [[ -n "${pids}" ]]; then
+    for pid in ${pids}; do
+      "${KILL}" "${pid}" 2>/dev/null || true
     done
-    [[ -z "${left}" || "${SECONDS}" -ge "${end}" ]] && break
-    sleep 0.1
-  done
+    # adb lets go of the device as it exits; give it five seconds in all.
+    end=$((SECONDS + 5))
+    while true; do
+      left=""
+      for pid in $(node_holders "$1" | adb_pids); do
+        [[ " ${pids} " == *" ${pid} "* ]] && left="${left:+${left} }${pid}"
+      done
+      [[ -z "${left}" || "${SECONDS}" -ge "${end}" ]] && break
+      sleep 0.1
+    done
+  fi
+  # Whatever holds it now, a server that started meanwhile included.
+  left="$(node_holders "$1" | adb_pids)"
   if [[ -n "${left}" ]]; then
-    echo "workbench: still holding the device: ${left}; kill -9 ${left}, then ${ADB_RESTART}" >&2
+    echo "workbench: an adb server still holds the device: ${left}; kill ${left} (kill -9 if it stays), then ${ADB_RESTART}" >&2
   else
-    echo "workbench: stopped ${pids}" >&2
+    echo "workbench: stopped ${pids:-nothing (it had gone already)}" >&2
   fi
 }
 
@@ -2122,7 +2124,7 @@ shared_restart() {
   devcontainer-ssh-agent) echo "host/workbench restart-ssh-agent, then unlock again (it forgets the key)" ;;
   mirror-gate) echo "host/workbench restart-mirror (an install running then fails)" ;;
   review-broker) echo "host/workbench restart-review-broker (a review running then fails)" ;;
-  adb-broker) echo "make adb-broker-restart (an adb command running then fails)" ;;
+  adb-broker) echo "host/workbench restart-adb-broker (an adb command running then fails)" ;;
   esac
 }
 

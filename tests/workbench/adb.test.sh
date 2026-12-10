@@ -190,7 +190,7 @@ echo adb >"${proc}/5150/comm"
 printf '#!/usr/bin/env bash\necho "kill $*" >>"%s/killed"\n' "${__scratch}" >"${__scratch}/kill"
 run "${wb}" stop-adb-broker
 run "${wb}" start-adb-broker <<<"y"
-check "a start asks too, and a server that outlives the kill is said" 0 err "workbench: still holding the device: 5150; kill -9 5150, then make adb-broker-restart"
+check "a start asks too, and a server that outlives the kill is said" 0 err "workbench: an adb server still holds the device: 5150; kill 5150 (kill -9 if it stays), then make adb-broker-restart"
 rm -rf "${proc}/5150" "${__scratch}/killed"
 
 # What changes while the prompt waits: the answer is given by a writer that
@@ -201,7 +201,10 @@ answer_after() {
   mkfifo "${__scratch}/answer"
   : >"${__scratch}/err"
   (
-    until grep -qF '[Y/n]' "${__scratch}/err" 2>/dev/null; do sleep 0.05; done
+    for _ in $(seq 100); do
+      grep -qF '[Y/n]' "${__scratch}/err" 2>/dev/null && break
+      sleep 0.05
+    done
     eval "$1"
     echo
   ) >"${__scratch}/answer" &
@@ -214,7 +217,7 @@ echo adb >"${proc}/6060/comm"
 answer_after 'rm -rf "${proc}/6060"; mkdir -p "${proc}/6161/fd"; ln -s /dev/bus/usb/003/007 "${proc}/6161/fd/3"; echo adb >"${proc}/6161/comm"'
 run "${wb}" restart-adb-broker <"${__scratch}/answer"
 wait
-check "one gone before the answer is not killed" 0 err "workbench: stopped nothing (it had gone already)"
+check "one gone before the answer is not killed, and one come since is said" 0 err "workbench: an adb server still holds the device: 6161; kill 6161 (kill -9 if it stays)"
 assert "nor one the prompt did not name" test ! -e "${__scratch}/killed"
 rm -rf "${proc}/6161"
 
