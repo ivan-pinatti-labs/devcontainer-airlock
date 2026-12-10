@@ -1555,13 +1555,17 @@ adb_node() {
 # session) has claimed the device's adb interface, and the broker's adb
 # then cannot: it lists no device and says nothing about why.
 node_holders() {
-  local fd pid
+  local comm fd pid
   # Other users' fd folders are unreadable, and a process can end mid
   # walk; find then exits nonzero, which says nothing about yours.
   { find "${PROC_DIR}"/[0-9]*/fd -maxdepth 1 -lname "$1" 2>/dev/null || true; } | while read -r fd; do
     pid="${fd#"${PROC_DIR}"/}"
     pid="${pid%%/*}"
-    printf '%s %s\n' "${pid}" "$(tr '\0' ' ' <"${PROC_DIR}/${pid}/cmdline" 2>/dev/null)"
+    # Its name only, printable and on one line: arguments can carry a
+    # secret, and a name could forge a line. One that has ended since is no
+    # holder.
+    comm="$({ tr -cd '[:graph:] ' <"${PROC_DIR}/${pid}/comm"; } 2>/dev/null)" || continue
+    printf '%s %s\n' "${pid}" "${comm}"
   done | sort -u
 }
 

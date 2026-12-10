@@ -125,20 +125,30 @@ check "helpers-down removes it with the others" 0 calls "review-broker adb-broke
 # Another adb server holding the tablet: the broker still starts, and the
 # restart says which process keeps the device from it.
 proc="${__scratch}/proc"
-mkdir -p "${proc}/4242/fd" "${proc}/77/fd"
+mkdir -p "${proc}/4242/fd" "${proc}/77/fd" "${proc}/88/fd" "${proc}/99/fd"
 ln -s /dev/bus/usb/003/007 "${proc}/4242/fd/3"
 ln -s /dev/bus/usb/003/007 "${proc}/4242/fd/9"
-printf 'adb\0-L\0tcp:5037\0fork-server\0server\0' >"${proc}/4242/cmdline"
+echo adb >"${proc}/4242/comm"
+printf 'adb\0--token=SECRET\0server\0' >"${proc}/4242/cmdline"
 ln -s /dev/bus/usb/003/001 "${proc}/77/fd/4"
-printf 'something-else\0' >"${proc}/77/cmdline"
+echo something-else >"${proc}/77/comm"
+# 88 ended after the walk found it: no name left.
+ln -s /dev/bus/usb/003/007 "${proc}/88/fd/5"
+# 99 names itself to look like two holders.
+ln -s /dev/bus/usb/003/007 "${proc}/99/fd/6"
+printf 'x\n1 \033[2J init\n' >"${proc}/99/comm"
 export AIRLOCK_PROC_DIR="${proc}"
 run "${wb}" restart-adb-broker
 check "a device held elsewhere still starts the broker" 0 out "workbench: adb broker restarted"
 check "and says another process has it open" 0 err "workbench: /dev/bus/usb/003/007 is open in other processes too"
-check "naming it, with its command" 0 err "  4242 adb -L tcp:5037 fork-server server"
+check "naming it" 0 err "  4242 adb"
 assert "once, though it holds the node twice" test "$(grep -c '^  4242 ' "${__scratch}/err")" = 1
+assert "by name, never its arguments" test "$(grep -c SECRET "${__scratch}/err")" = 0
 assert "and not a process holding another device" test "$(grep -c something-else "${__scratch}/err")" = 0
-rm "${proc}/4242/fd/3" "${proc}/4242/fd/9"
+assert "nor one that has ended" test "$(grep -c '^  88' "${__scratch}/err")" = 0
+check "a name is kept to one printable line" 0 err "  99 x1 [2J init"
+assert "so it names no other process" test "$(grep -c '^  1 '"${__scratch}/err")" = 0
+rm "${proc}/4242/fd/3" "${proc}/4242/fd/9" "${proc}/88/fd/5" "${proc}/99/fd/6"
 run "${wb}" restart-adb-broker
 check "with nothing else holding it" 0 out "workbench: adb broker restarted"
 assert "nothing is said" test "$(grep -c 'open in other processes' "${__scratch}/err")" = 0
