@@ -100,3 +100,14 @@ def test_scrub_show_takes_the_ids_from_the_environment() -> None:
         '@$(WORKBENCH) scrub show $(if $(ID),$$ID,$(error which secret? ID=<n>, several as ID="3 5"))'
     )
     assert " scrub-show " in WORKBENCH_MK.read_text().splitlines()[19]
+
+
+@pytest.mark.parametrize("action", ["start", "restart", "stop"])
+def test_adb_broker_targets_call_their_command(action: str) -> None:
+    """Each adb-broker-<action> runs host/workbench <action>-adb-broker, is
+    phony, and is in the help. Text stands in for make, as above."""
+    target = f"adb-broker-{action}"
+    assert recipes()[target] == f"@$(WORKBENCH) {action}-adb-broker"
+    lines = WORKBENCH_MK.read_text().splitlines()
+    assert f" {target}" in lines[19]
+    assert any(line.lstrip("\t").startswith(f"'  {target} ") for line in lines)

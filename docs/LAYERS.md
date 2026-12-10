@@ -876,8 +876,14 @@ a device: if you ran `adb` on the host, stop its server first (`adb
 kill-server`), or the broker starts and every command fails.
 Starting the broker names the other processes running as your own user
 that have the device's USB node open at its host path, by PID and command
-name, as a hint to the one to stop (another session's `adb` server is the
-usual one; a file browser on the device is harmless). It can miss one:
+name (another session's `adb` server is the usual one; a file browser on
+the device is harmless). `make adb-broker-start` and `adb-broker-restart`,
+at a terminal, offer to stop the `adb` servers among them (Enter for yes;
+no answer in a minute is no), wait up to five seconds for them to let go,
+and start either way, saying which one still holds the device; `up` and a
+session start only say it, since they hold a lock other commands wait
+on. A browser tab using WebUSB adb is named but never killed for you,
+since its process is the whole browser. It can miss one:
 a process whose descriptors the kernel hides from you, such as one under
 another user ID in a container with a mapped user.
 
@@ -892,7 +898,9 @@ On an SELinux host, install the broker's policy once (docs/IMAGES.md, "The
 adb broker's device"). `host/workbench build` (or `pull`) makes its image, and the next `up` or
 `make claude` starts it. The first command asks the device to trust the
 broker's key, once; the key is kept in the `adb-broker-keys` volume. After
-plugging the device in again, `host/workbench restart-adb-broker`. Changing
+plugging the device in again, `make adb-broker-restart`; `make
+adb-broker-stop` lets go of the device until `make adb-broker-start` (or
+the next `up`). Changing
 either setting replaces the running broker at the next `up`; unsetting the
 serial stops it. A workbench that was already running when its image or
 this setting changed has neither the `adb` client nor the socket: stop its
