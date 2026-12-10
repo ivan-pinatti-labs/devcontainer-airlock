@@ -164,9 +164,10 @@ existed has no socket for it, and `host/workbench helpers` says so;
 
 The adb broker, when the host gives it a device, works the same way, from
 `${XDG_RUNTIME_DIR}/workbench-adb/<level>`: a hardened session may install
-and look, a supervised one may also touch the screen and stop the app, an
-unattended one may also uninstall it or clear its data, each only for a
-package the broker installed (docs/LAYERS.md, "Android devices").
+and look, a supervised one may also touch the screen, stop the app, uninstall it
+or clear its data, each after a prompt, and an unattended one runs the same
+commands without asking, each only for a package the broker installed
+(docs/LAYERS.md, "Android devices").
 
 `supervised` replaced an earlier `assisted` level. A stopped session
 recorded as `assisted` attaches as hardened, which asks more, never less,

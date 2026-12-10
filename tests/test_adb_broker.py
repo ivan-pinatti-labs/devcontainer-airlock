@@ -116,8 +116,13 @@ def test_levels_add_to_each_other():
         "screencap",
         "ui",
     }
-    assert POLICIES["supervised"] == POLICIES["hardened"] | {"input", "stop"}
-    assert POLICIES["unattended"] == POLICIES["supervised"] | {"uninstall", "clear"}
+    assert POLICIES["supervised"] == POLICIES["hardened"] | {
+        "input",
+        "stop",
+        "uninstall",
+        "clear",
+    }
+    assert POLICIES["unattended"] == POLICIES["supervised"]
 
 
 @pytest.mark.parametrize(

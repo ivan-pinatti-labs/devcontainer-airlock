@@ -1,4 +1,4 @@
 {
-  "comment": "What an unattended session may run beyond a supervised one (docs/MODES.md): removing a package the broker installed, or clearing its data. Widening this file is a reviewed change.",
-  "add": ["uninstall", "clear"]
+  "comment": "What an unattended session may run beyond a supervised one (docs/MODES.md): nothing yet. The difference at that level is agent-policy's, which runs the supervised commands without asking. Widening this file is a reviewed change.",
+  "add": []
 }

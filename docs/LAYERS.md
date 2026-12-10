@@ -908,7 +908,7 @@ socket and a short list of commands.
 | `adb screencap PKG OUT.png`, `adb ui PKG` (while PKG is in front) | yes | yes | yes |
 | `adb input PKG tap X Y` (or `swipe`, `text`, `keyevent`), while PKG is in front | | yes | yes |
 | `adb stop PKG` | | yes | yes |
-| `adb uninstall PKG`, `adb clear PKG` | | | yes |
+| `adb uninstall PKG`, `adb clear PKG` | | yes | yes |
 
 The lists are `images/adb-broker/allowlist*.json`, by level as for the gh
 broker. What the broker holds in its code, whatever a list says:
@@ -955,8 +955,9 @@ taken the request, so the broker never reads a path; a screenshot comes
 back the same way and is written in the workbench, to a new `.png` file,
 never over an existing one. Every request is logged with its level, text
 typed into an app left out: `podman logs adb-broker`. agent-policy asks
-before anything that changes the device, in a hardened session, on top of
-the lists.
+before anything that changes the device, in a hardened or supervised
+session, on top of the lists: a supervised session may uninstall or clear
+the package, each time after a prompt.
 
 What the broker does not hold: **an app it installs runs on the device,
 with the device's own network.** Installing a build is running the
