@@ -153,7 +153,7 @@ assert "nor one that has ended" test "$(grep -c '^  88' "${__scratch}/err")" = 0
 check "a name is kept to one printable line" 0 err "  99 x1 [2J init"
 assert "so it names no other process" test "$(grep -c '^  1 ' "${__scratch}/err")" = 0
 check "a name with nothing printable still shows" 0 err "  66 (a name with no ASCII to print)"
-check "with only an adb server among them to stop" 0 err "Only an adb server among them keeps the adb broker from the device"
+check "naming only an adb speaker among them as the one to stop" 0 err "Only one speaking adb among them (an adb server, or a browser tab using WebUSB adb) keeps the adb broker from the device"
 rm "${proc}/4242/fd/3" "${proc}/4242/fd/9" "${proc}/88/fd/5" "${proc}/99/fd/6" "${proc}/66/fd/7"
 run "${wb}" restart-adb-broker
 check "with nothing else holding it" 0 out "workbench: adb broker restarted"

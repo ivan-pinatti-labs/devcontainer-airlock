@@ -877,9 +877,9 @@ kill-server`), or the broker starts and every command fails.
 Starting the broker names the other processes running as your own user
 that have the device's USB node open at its host path, by PID and command
 name, as a hint to the one to stop (another session's `adb` server is the
-usual one; a file browser on the device is harmless). It cannot see a
-process under another user ID, such as one in a container with a mapped
-user.
+usual one; a file browser on the device is harmless). It can miss one:
+a process whose descriptors the kernel hides from you, such as one under
+another user ID in a container with a mapped user.
 
 ```bash
 WORKBENCH_ADB_SERIAL=0123456789abcdef

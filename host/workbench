@@ -1564,7 +1564,7 @@ node_holders() {
     # Its name only, printable and on one line: arguments can carry a
     # secret, and a name could forge a line. One that has ended since is no
     # holder.
-    comm="$({ tr -cd '[:graph:] ' <"${PROC_DIR}/${pid}/comm"; } 2>/dev/null)" || continue
+    comm="$({ LC_ALL=C tr -cd '[:graph:] ' <"${PROC_DIR}/${pid}/comm"; } 2>/dev/null)" || continue
     printf '%s %s\n' "${pid}" "${comm:-(a name with no ASCII to print)}"
   done | sort -u
 }
@@ -1602,7 +1602,7 @@ start_adb_broker() {
   podman rm -f adb-broker >/dev/null 2>&1 || true
   holders="$(node_holders "${node}")"
   if [[ -n "${holders}" ]]; then
-    echo "workbench: ${node} is open in other processes too. Only an adb server among them keeps the adb broker from the device (it then lists none); another tool on the device, such as a file browser, does not. If adb in a workbench finds no device, stop that server (adb kill-server where it runs, or kill PID), then host/workbench restart-adb-broker" >&2
+    echo "workbench: ${node} is open in other processes too. Only one speaking adb among them (an adb server, or a browser tab using WebUSB adb) keeps the adb broker from the device (it then lists none); another tool on the device, such as a file browser, does not. If adb in a workbench finds no device, stop that one (adb kill-server where a server runs, close the tab, or kill PID), then host/workbench restart-adb-broker" >&2
     sed 's/^/  /' <<<"${holders}" >&2
   fi
   # keep-id maps the container's user to yours, which the device node's
