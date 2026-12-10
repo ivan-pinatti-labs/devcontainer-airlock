@@ -108,7 +108,9 @@
                                     again); an adb command running fails.
                                     At a terminal, it offers to stop an adb
                                     server holding the device first
-    host/workbench start-adb-broker start the adb broker if it is not running
+    host/workbench start-adb-broker start the adb broker if it is not running;
+                                    one running with other settings is
+                                    replaced
     host/workbench stop-adb-broker  stop the adb broker, letting go of the
                                     device until the next start (or up, or
                                     helpers)
@@ -1583,17 +1585,26 @@ can_ask() {
   [ "${WORKBENCH_ASK:-}" = 1 ] || { [ -t 0 ] && [ -t 2 ]; }
 }
 
+# The PIDs, space separated, of the node_holders lines on stdin whose name
+# is adb itself, not merely starting with it.
+adb_pids() {
+  local pids
+  pids="$(awk '{ name = $0; sub(/^[0-9]+ /, "", name); if (name == "adb") printf "%s ", $1 }')"
+  echo "${pids% }"
+}
+
 # Node $1's other holders, $2 as node_holders lists them, said; the adb
-# servers among them stopped when you say so at the prompt (Enter does). A
-# browser tab using WebUSB adb holds the device the same way but is not
-# killed for you: its process is the whole browser. With nobody to ask, it
-# is only said.
+# servers among them stopped when you say so at the prompt (Enter does; no
+# answer in a minute is no). They are listed again after the answer, and
+# only those still holding the node are stopped, so a PID reused while the
+# prompt waited is never hit. A browser tab using WebUSB adb holds the
+# device the same way but is not killed for you: its process is the whole
+# browser. With nobody to ask, it is only said.
 stop_node_holders() {
   local answer left pid pids
   echo "workbench: $1 is open in other processes too:" >&2
   sed 's/^/  /' <<<"$2" >&2
-  pids="$(awk '$2 == "adb" { print $1 }' <<<"$2" | tr '\n' ' ')"
-  pids="${pids% }"
+  pids="$(adb_pids <<<"$2")"
   if [[ -z "${pids}" ]]; then
     echo "workbench: none is an adb server. A browser tab using WebUSB adb keeps the device from the adb broker too (close it, then make adb-broker-restart); a file browser does not" >&2
     return 0
@@ -1603,7 +1614,10 @@ stop_node_holders() {
     return 0
   fi
   printf 'workbench: an adb server keeps the device from the adb broker. Stop it (kill %s)? [Y/n] ' "${pids}" >&2
-  IFS= read -r answer || answer=n
+  if ! IFS= read -r -t 60 answer; then
+    printf '\n' >&2
+    answer=n
+  fi
   case "${answer}" in
   '' | [Yy] | [Yy][Ee][Ss]) ;;
   *)
@@ -1611,22 +1625,20 @@ stop_node_holders() {
     return 0
     ;;
   esac
+  pids="$(node_holders "$1" | adb_pids)"
   for pid in ${pids}; do
     "${KILL}" "${pid}" 2>/dev/null || true
   done
   # adb lets go of the device as it exits; give it five seconds.
   for _ in $(seq 50); do
-    left=""
-    for pid in ${pids}; do
-      [[ -d "${PROC_DIR}/${pid}" ]] && left="${left} ${pid}"
-    done
+    left="$(node_holders "$1" | adb_pids)"
     [[ -z "${left}" ]] && break
     sleep 0.1
   done
   if [[ -n "${left}" ]]; then
-    echo "workbench: still running:${left}; kill -9${left}, then make adb-broker-restart" >&2
+    echo "workbench: still holding the device after five seconds: ${left}; kill -9 ${left}, then make adb-broker-restart" >&2
   else
-    echo "workbench: stopped ${pids}" >&2
+    echo "workbench: stopped ${pids:-nothing (it had gone already)}" >&2
   fi
 }
 
@@ -2017,7 +2029,9 @@ cmd_start_adb_broker() {
 # The adb broker stopped, letting go of the device until the next start
 # (make adb-broker-start, or any up or helpers while the serial is set).
 cmd_stop_adb_broker() {
-  podman rm -f -t 5 adb-broker >/dev/null 2>&1 || true
+  # rm -f of a broker that is not there succeeds, so a failure is podman's.
+  podman rm -f -t 5 adb-broker >/dev/null 2>&1 ||
+    die "could not remove the adb broker, which may still hold the device; podman rm -f adb-broker"
   running adb-broker && die "could not remove the adb broker, which still holds the device; podman rm -f adb-broker"
   echo "workbench: adb broker stopped"
 }

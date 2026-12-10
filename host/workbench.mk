@@ -66,7 +66,7 @@ workbench-help:
 		'  workbench-status            What is running.' \
 		'  workbench-build             Build every image locally.' \
 		'  workbench-pull              Or pull the published images instead.' \
-		'  adb-broker-start            Start the adb broker for WORKBENCH_ADB_SERIAL, if it is not running.' \
+		'  adb-broker-start            Start the adb broker if it is not running (one running with other settings is replaced).' \
 		'  adb-broker-restart          Restart it (after a rebuild, or plugging the device in again); offers to stop an adb server in the way.' \
 		'  adb-broker-stop             Stop it, letting go of the device until the next start.'
 	@$(foreach a,$(WORKBENCH_ACCOUNTS),printf '  %-27s %s\n' 'claude-$(a), codex-$(a)' 'The same, logged in as $(a) (-shell, and claude-$(a)-remote, -plain, -supervised, -unattended).';)

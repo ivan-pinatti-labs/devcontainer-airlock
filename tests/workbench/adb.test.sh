@@ -181,16 +181,37 @@ ln -s /dev/bus/usb/003/007 "${proc}/5150/fd/3"
 echo adb >"${proc}/5150/comm"
 printf '#!/usr/bin/env bash\necho "kill $*" >>"%s/killed"\n' "${__scratch}" >"${__scratch}/kill"
 run "${wb}" restart-adb-broker <<<"y"
-check "a server that outlives the kill is said" 0 err "workbench: still running: 5150; kill -9 5150, then make adb-broker-restart"
+check "a server that outlives the kill is said" 0 err "workbench: still holding the device after five seconds: 5150; kill -9 5150, then make adb-broker-restart"
 rm -rf "${proc}/5150" "${__scratch}/killed"
 
-# Holders with no adb server among them: nothing to stop, nothing asked.
+# One that ends while the prompt waits is not killed: its PID could be
+# another process's by then.
+mkdir -p "${proc}/6060/fd"
+ln -s /dev/bus/usb/003/007 "${proc}/6060/fd/3"
+echo adb >"${proc}/6060/comm"
+mkfifo "${__scratch}/answer"
+(
+  until grep -qF '[Y/n]' "${__scratch}/err" 2>/dev/null; do sleep 0.05; done
+  rm -rf "${proc}/6060"
+  echo
+) >"${__scratch}/answer" &
+run "${wb}" restart-adb-broker <"${__scratch}/answer"
+wait
+rm -f "${__scratch}/answer"
+check "one gone before the answer is not killed" 0 err "workbench: stopped nothing (it had gone already)"
+assert "no kill sent" test ! -e "${__scratch}/killed"
+
+# Holders with no adb server among them: nothing to stop, nothing asked. A
+# name only starting with adb is not one.
+mkdir -p "${proc}/7070/fd"
+ln -s /dev/bus/usb/003/007 "${proc}/7070/fd/3"
+echo "adb helper" >"${proc}/7070/comm"
 run "${wb}" restart-adb-broker <<<""
 check "none an adb server" 0 err "workbench: none is an adb server. A browser tab using WebUSB adb keeps the device from the adb broker too"
 assert "so no question" test "$(grep -c '\[Y/n\]' "${__scratch}/err")" = 0
 unset AIRLOCK_KILL WORKBENCH_ASK
 
-rm "${proc}/88/fd/5" "${proc}/99/fd/6" "${proc}/66/fd/7"
+rm "${proc}/88/fd/5" "${proc}/99/fd/6" "${proc}/66/fd/7" "${proc}/7070/fd/3"
 run "${wb}" restart-adb-broker
 check "with nothing else holding it" 0 out "workbench: adb broker restarted"
 assert "nothing is said" test "$(grep -c 'open in other processes' "${__scratch}/err")" = 0
@@ -210,7 +231,7 @@ check "start with no serial says none runs" 0 out "workbench: WORKBENCH_ADB_SERI
 run "${wb}" start-adb-broker
 rule 'rm -f -t 5 adb-broker' 'exit 1'
 run "${wb}" stop-adb-broker
-check "a broker that will not go is said" 1 err "workbench: could not remove the adb broker, which still holds the device; podman rm -f adb-broker"
+check "a broker that will not go is said" 1 err "workbench: could not remove the adb broker, which may still hold the device; podman rm -f adb-broker"
 unrule
 
 finish
