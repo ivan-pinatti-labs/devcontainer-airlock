@@ -165,9 +165,11 @@ existed has no socket for it, and `host/workbench helpers` says so;
 The adb broker, when the host gives it a device, works the same way, from
 `${XDG_RUNTIME_DIR}/workbench-adb/<level>`: a hardened session may install
 and look, a supervised one may also touch the screen, stop the app, uninstall it
-or clear its data, each after a prompt, and an unattended one runs the same
-commands without asking, each only for a package the broker installed
-(docs/LAYERS.md, "Android devices").
+or clear its data, and an unattended one runs the same commands, each only
+for a package the broker installed. agent-policy asks before the agent's own
+commands that change the device in a hardened or supervised session; that is
+policy on top of the lists, not part of them (docs/LAYERS.md, "Android
+devices").
 
 `supervised` replaced an earlier `assisted` level. A stopped session
 recorded as `assisted` attaches as hardened, which asks more, never less,

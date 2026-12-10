@@ -956,8 +956,13 @@ back the same way and is written in the workbench, to a new `.png` file,
 never over an existing one. Every request is logged with its level, text
 typed into an app left out: `podman logs adb-broker`. agent-policy asks
 before anything that changes the device, in a hardened or supervised
-session, on top of the lists: a supervised session may uninstall or clear
-the package, each time after a prompt.
+session, on top of the lists. That prompt is policy, not a boundary: it
+holds the agent's own commands, and anything else in the workbench that
+reaches the broker's socket (an editor extension, a script) is held only by
+the level's list and the broker's code. So at the supervised level the
+package the broker installed can be uninstalled or its data cleared without
+a prompt that way, as it can be stopped or touched, and nothing of the
+device owner's at any level.
 
 What the broker does not hold: **an app it installs runs on the device,
 with the device's own network.** Installing a build is running the
