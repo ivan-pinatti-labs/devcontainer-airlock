@@ -656,6 +656,26 @@ def test_an_update_after_the_check_is_caught_on_the_device(make, state, command)
     assert saved(state) == {}
 
 
+@pytest.mark.parametrize("command", ["clear", "uninstall"])
+def test_a_stamp_the_device_shell_cannot_read_keeps_the_record(make, state, command):
+    # dumpsys fails in the command's own shell after owned() read it fine.
+    class Unread(Runner):
+        def __call__(self, cmd, **kwargs):
+            if "exit 5" in " ".join(cmd):
+                return Done(5, f"{broker.UNREAD}\n")
+            return super().__call__(cmd, **kwargs)
+
+    d = broker.Device("TAB123", ["*.debug"], Unread(), state)
+    d.installed[PKG] = STAMP
+    d.save()
+    result = run(d, [command, PKG])
+    assert result["rc"] == 126
+    assert "could not read" in result["err"]
+    assert PKG in d.run.packages
+    assert d.installed == {PKG: STAMP}
+    assert saved(state) == {PKG: STAMP}
+
+
 ALL_PACKAGES = f"package:com.owner.mail uid:10100\npackage:{PKG} uid:10234\n"
 
 
@@ -1338,12 +1358,19 @@ def test_main_serves_on_each_folder(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("on_device", "runs"),
-    [(STAMP, True), ("2026-12-09 09:00:00", False), (None, False)],
+    ("on_device", "rc", "marker"),
+    [
+        (STAMP, 0, None),
+        ("2026-12-09 09:00:00", 4, broker.CHANGED),
+        (None, 5, broker.UNREAD),
+    ],
 )
-def test_the_device_side_check_runs_in_a_posix_shell(make, tmp_path, on_device, runs):
+def test_the_device_side_check_runs_in_a_posix_shell(
+    make, tmp_path, on_device, rc, marker
+):
     """The script as_installed sends, run by sh with dumpsys and pm stubbed:
-    the command runs only when the device's stamp is the recorded one."""
+    the command runs only when the device's stamp is the recorded one, and a
+    stamp it cannot read is told apart from one that changed."""
     d = make()
     d.as_installed(PKG, ("pm", "clear", "--user", "0", PKG))
     script = d.run.calls[-1].split(" shell ", 1)[1]
@@ -1368,10 +1395,9 @@ def test_the_device_side_check_runs_in_a_posix_shell(make, tmp_path, on_device, 
     p = subprocess.run(  # noqa: S603
         [sh, "-c", script], check=False, capture_output=True, text=True, env=env
     )
-    if runs:
-        assert p.returncode == 0
+    assert p.returncode == rc
+    if marker is None:
         assert (tmp_path / "ran").read_text() == f"pm clear --user 0 {PKG}\n"
     else:
-        assert p.returncode == 4
-        assert broker.CHANGED in p.stdout
+        assert marker in p.stdout
         assert not (tmp_path / "ran").exists()

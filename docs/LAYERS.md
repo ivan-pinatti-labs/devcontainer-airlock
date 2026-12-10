@@ -927,7 +927,10 @@ broker. What the broker holds in its code, whatever a list says:
   is refused to every command until it is installed again. `uninstall`
   and `clear` read the update time once more in the same device shell, just
   before `pm` runs, so an update landing after the broker's own check is
-  caught there and nothing is removed or cleared. The log
+  caught there and nothing is removed or cleared. That narrows the window
+  without closing it: `pm` takes only a package name, so an update finishing
+  between that read and `pm` itself is still cleared or removed. A time that
+  read cannot get refuses the command and keeps the record. The log
   is that package's uid alone, and `ui` lists only that package's views (the
   status bar and notifications are left out).
 - **The screen only while it is the package's.** `screencap`, `ui` and

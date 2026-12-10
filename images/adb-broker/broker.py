@@ -107,6 +107,7 @@ KEYS = frozenset(
 )
 NOT_IN_FRONT = "adb-broker-not-in-front"
 CHANGED = "adb-broker-changed"
+UNREAD = "adb-broker-unread"
 # An install the device took whose update time could not be read: never
 # adopted on its own, only confirmed by installing it again.
 PENDING = "pending"
@@ -245,10 +246,14 @@ class Device:
         last update time the broker recorded, read in the same device shell
         just before it. A check made by an earlier adb call would miss an
         update landing between the two; pm has no form that takes the
-        install it acts on, so this is as close as the check gets."""
+        install it acts on, so this is as close as the check gets: an update
+        landing between that read and pm still goes through. A time that
+        cannot be read (dumpsys failed, or the package is gone) refuses
+        without saying the package changed, so its record is kept."""
         check = (
             f"s=$(dumpsys package {shlex.quote(package)} 2>/dev/null | grep -m 1 lastUpdateTime= "
             "| sed -e 's/^[[:space:]]*lastUpdateTime=//' -e 's/[[:space:]]*$//'); "
+            f'[ -n "$s" ] || {{ echo {UNREAD}; exit 5; }}; '
             f'[ "$s" = {shlex.quote(self.installed[package])} ] || {{ echo {CHANGED}; exit 4; }}'
         )
         return self.adb("shell", f"{check}; {' '.join(shlex.quote(c) for c in command)}")
@@ -480,6 +485,8 @@ def act(device, policy, argv, apk=None):
             del device.installed[package]
             device.save()
             return refuse(f"{package} changed on the device since this broker installed it; it is the device owner's now")
+        if rc == 5 and UNREAD in out:
+            return refuse(f"could not read {package}'s update time on the device, so nothing was done; try again")
         if command == "uninstall" and rc == 0:
             del device.installed[package]
             device.save()
