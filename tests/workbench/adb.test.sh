@@ -171,7 +171,7 @@ assert "helpers never ask: up and a session start hold the state lock" test "$(g
 assert "nor kill" test ! -e "${__scratch}/killed"
 run "${wb}" restart-adb-broker <<<"n"
 check "a restart asks first" 0 err "workbench: an adb server keeps the device from the adb broker. Stop it (kill 4242)? [Y/n]"
-check "no leaves it" 0 err "workbench: left running, so adb in a workbench finds no device until it stops (then make adb-broker-restart (or host/workbench restart-adb-broker))"
+check "no leaves it" 0 err "workbench: left running: 4242, so adb in a workbench finds no device until it stops (then make adb-broker-restart (or host/workbench restart-adb-broker))"
 assert "nothing killed" test ! -e "${__scratch}/killed"
 check "and starts the broker anyway" 0 out "workbench: adb broker restarted"
 run "${wb}" restart-adb-broker </dev/null
@@ -206,7 +206,7 @@ answer_after() {
       sleep 0.05
     done
     eval "$1"
-    echo
+    echo "${2:-}"
   ) >"${__scratch}/answer" &
 }
 
@@ -220,16 +220,35 @@ wait
 check "one gone before the answer is not killed, and one come since is said" 0 err "workbench: an adb server still holds the device: 6161; kill 6161 (kill -9 if it stays)"
 assert "nor one the prompt did not name" test ! -e "${__scratch}/killed"
 rm -rf "${proc}/6161"
+mkdir -p "${proc}/6060/fd"
+ln -s /dev/bus/usb/003/007 "${proc}/6060/fd/3"
+echo adb >"${proc}/6060/comm"
+answer_after 'rm -rf "${proc}/6060"; mkdir -p "${proc}/6161/fd"; ln -s /dev/bus/usb/003/007 "${proc}/6161/fd/3"; echo adb >"${proc}/6161/comm"' n
+run "${wb}" restart-adb-broker <"${__scratch}/answer"
+wait
+check "a no names the one holding it now too" 0 err "workbench: left running: 6161, so adb in a workbench finds no device"
+rm -rf "${proc}/6161"
+mkdir -p "${proc}/6060/fd"
+ln -s /dev/bus/usb/003/007 "${proc}/6060/fd/3"
+echo adb >"${proc}/6060/comm"
+answer_after 'rm -rf "${proc}/6060"' n
+run "${wb}" restart-adb-broker <"${__scratch}/answer"
+wait
+check "and says when none holds it any more" 0 err "workbench: no adb server holds the device now"
 
 # The tablet plugged in again while the prompt waits: the broker gets its
 # new node.
 mkdir -p "${proc}/6262/fd"
 ln -s /dev/bus/usb/003/007 "${proc}/6262/fd/3"
 echo adb >"${proc}/6262/comm"
-answer_after 'rm -rf "${proc}/6262"; echo 008 >"${usb}/3-1/devnum"'
+answer_after 'rm -rf "${proc}/6262"; echo 008 >"${usb}/3-1/devnum"; mkdir -p "${proc}/6464/fd"; ln -s /dev/bus/usb/003/008 "${proc}/6464/fd/3"; echo adb >"${proc}/6464/comm"'
 run "${wb}" restart-adb-broker <"${__scratch}/answer"
 wait
 check "plugged in again while asked, it starts on the new node" 0 calls "--device /dev/bus/usb/003/008"
+check "naming who holds the new node" 0 err "workbench: /dev/bus/usb/003/008 is open in other processes too"
+check "as a hint, not asked about" 0 err "stop it (adb kill-server where it runs, or kill 6464)"
+assert "and not killed" test ! -e "${__scratch}/killed"
+rm -rf "${proc}/6464"
 echo 007 >"${usb}/3-1/devnum"
 answer_after 'rm -rf "${usb}/3-1" "${proc}/6363"'
 mkdir -p "${proc}/6363/fd"
@@ -245,14 +264,38 @@ echo 007 >"${usb}/3-1/devnum"
 rm -rf "${proc}/6363" "${__scratch}/answer"
 
 # Holders with no adb server among them: nothing to stop, nothing asked. A
-# name only starting with adb is not one.
-mkdir -p "${proc}/7070/fd"
+# name only starting with adb is not one, nor one that only shows as adb
+# once its control bytes are filtered out.
+mkdir -p "${proc}/7070/fd" "${proc}/8080/fd"
 ln -s /dev/bus/usb/003/007 "${proc}/7070/fd/3"
 echo "adb helper" >"${proc}/7070/comm"
+ln -s /dev/bus/usb/003/007 "${proc}/8080/fd/3"
+printf 'a\001db\n' >"${proc}/8080/comm"
 run "${wb}" restart-adb-broker <<<""
 check "none an adb server" 0 err "workbench: none is an adb server. A browser tab using WebUSB adb keeps the device from the adb broker too"
+check "though one shows as adb" 0 err "  8080 adb"
 assert "so no question" test "$(grep -c '\[Y/n\]' "${__scratch}/err")" = 0
+rm -rf "${proc}/8080"
+
+# No answer within the time is no.
+mkdir -p "${proc}/9090/fd"
+ln -s /dev/bus/usb/003/007 "${proc}/9090/fd/3"
+echo adb >"${proc}/9090/comm"
+rm -f "${__scratch}/answer"
+mkfifo "${__scratch}/answer"
+sleep 4 >"${__scratch}/answer" &
+AIRLOCK_ASK_SECONDS=1 run "${wb}" restart-adb-broker <"${__scratch}/answer"
+check "no answer in time is no" 0 err "workbench: left running: 9090"
+assert "nothing killed on a timeout" test ! -e "${__scratch}/killed"
+wait
+rm -f "${__scratch}/answer"
 unset AIRLOCK_KILL WORKBENCH_ASK
+
+# At a real terminal, with no override, it asks.
+printf 'n\n' | script -qec "bash ${wb} restart-adb-broker" /dev/null >"${__scratch}/tty" 2>&1 || true
+assert "a terminal is asked" grep -qF 'Stop it (kill 9090)? [Y/n]' "${__scratch}/tty"
+assert "and its no is taken" grep -qF 'workbench: left running: 9090' "${__scratch}/tty"
+rm -rf "${proc}/9090"
 
 rm "${proc}/88/fd/5" "${proc}/99/fd/6" "${proc}/66/fd/7" "${proc}/7070/fd/3"
 run "${wb}" restart-adb-broker

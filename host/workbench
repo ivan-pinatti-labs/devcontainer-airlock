@@ -469,6 +469,8 @@ PROC_DIR="${AIRLOCK_PROC_DIR:-/proc}"
 KILL="${AIRLOCK_KILL:-kill}"
 # Set by the adb start and restart commands alone, never from outside.
 ADB_ASK=""
+# How long the adb prompt waits for an answer; the tests shorten it.
+ASK_SECONDS="${AIRLOCK_ASK_SECONDS:-60}"
 # Where `pull` takes prebuilt images from.
 REGISTRY="${WORKBENCH_REGISTRY:-ghcr.io/ivan-pinatti-labs}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1594,12 +1596,16 @@ can_ask() {
   [ "${WORKBENCH_ASK:-}" = 1 ] || { [ -t 0 ] && [ -t 2 ]; }
 }
 
-# The PIDs, space separated, of the node_holders lines on stdin whose name
-# is adb itself, not merely starting with it.
+# The PIDs, space separated, of the node_holders lines on stdin whose
+# process is named adb itself, read raw: the name node_holders shows is
+# filtered, so a name with control bytes in it could show as adb.
 adb_pids() {
-  local pids
-  pids="$(awk '{ name = $0; sub(/^[0-9]+ /, "", name); if (name == "adb") printf "%s ", $1 }')"
-  echo "${pids% }"
+  local comm line pids=""
+  while read -r line; do
+    comm="$(cat "${PROC_DIR}/${line%% *}/comm" 2>/dev/null)" || continue
+    [[ "${comm}" == adb ]] && pids="${pids:+${pids} }${line%% *}"
+  done
+  echo "${pids}"
 }
 
 # Node $1's other holders, $2 as node_holders lists them, said; the adb
@@ -1623,14 +1629,20 @@ stop_node_holders() {
     return 0
   fi
   printf 'workbench: an adb server keeps the device from the adb broker. Stop it (kill %s)? [Y/n] ' "${asked}" >&2
-  if ! IFS= read -r -t 60 answer; then
+  if ! IFS= read -r -t "${ASK_SECONDS}" answer; then
     printf '\n' >&2
     answer=n
   fi
   case "${answer}" in
   '' | [Yy] | [Yy][Ee][Ss]) ;;
   *)
-    echo "workbench: left running, so adb in a workbench finds no device until it stops (then ${ADB_RESTART})" >&2
+    # Whatever holds it now, one started while asked included.
+    left="$(node_holders "$1" | adb_pids)"
+    if [[ -n "${left}" ]]; then
+      echo "workbench: left running: ${left}, so adb in a workbench finds no device until it stops (then ${ADB_RESTART})" >&2
+    else
+      echo "workbench: no adb server holds the device now" >&2
+    fi
     return 0
     ;;
   esac
@@ -1662,7 +1674,7 @@ stop_node_holders() {
 }
 
 start_adb_broker() {
-  local holders level mounts=() node want
+  local asked_node holders level mounts=() node want
   for level in ${LEVELS}; do
     mkdir -p "$(adb_dir "${level}")"
     chmod 700 "$(adb_dir "${level}")"
@@ -1695,9 +1707,15 @@ start_adb_broker() {
   holders="$(node_holders "${node}")"
   if [[ -n "${holders}" ]]; then
     stop_node_holders "${node}" "${holders}"
-    # Plugged in again while the prompt waited, it has another node now.
+    # Plugged in again while the prompt waited, it has another node now:
+    # its holders are said, and none is stopped, as none was asked about.
+    asked_node="${node}"
     node="$(adb_node "${ADB_SERIAL}")" ||
       die "no USB device with serial ${ADB_SERIAL} is connected any more, so no adb broker; plug it in, then ${ADB_RESTART}"
+    if [[ "${node}" != "${asked_node}" ]]; then
+      holders="$(node_holders "${node}")"
+      [[ -z "${holders}" ]] || ADB_ASK="" stop_node_holders "${node}" "${holders}"
+    fi
   fi
   # keep-id maps the container's user to yours, which the device node's
   # access list lets in; keep-groups keeps your groups too, for a host that
