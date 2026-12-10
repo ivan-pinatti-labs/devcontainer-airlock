@@ -874,6 +874,9 @@ device. It is off unless the host names one device, by its serial (`cat
 the package names it may install, as patterns. Only one adb server can hold
 a device: if you ran `adb` on the host, stop its server first (`adb
 kill-server`), or the broker starts and every command fails.
+Starting the broker names every other process of yours that has the
+device's USB node open, with its command line, so the one to stop is
+plain (another session's `adb` server is the usual one).
 
 ```bash
 WORKBENCH_ADB_SERIAL=0123456789abcdef

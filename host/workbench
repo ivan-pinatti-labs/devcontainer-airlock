@@ -453,8 +453,10 @@ GH_OWNERS="${WORKBENCH_GH_OWNERS:-}"
 ADB_SERIAL="${WORKBENCH_ADB_SERIAL:-}"
 ADB_PACKAGES="${WORKBENCH_ADB_PACKAGES:-}"
 ADB_DIR="${RUN}/workbench-adb"
-# Where the kernel lists USB devices; the tests point it elsewhere.
+# Where the kernel lists USB devices, and processes; the tests point them
+# elsewhere.
 USB_DEVICES="${AIRLOCK_USB_DEVICES:-/sys/bus/usb/devices}"
+PROC_DIR="${AIRLOCK_PROC_DIR:-/proc}"
 # Where `pull` takes prebuilt images from.
 REGISTRY="${WORKBENCH_REGISTRY:-ghcr.io/ivan-pinatti-labs}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -1548,8 +1550,23 @@ adb_node() {
   return 1
 }
 
+# Your other processes holding the device node $1 open, one "PID COMMAND"
+# line each. An adb server among them (one run on the host, or by another
+# session) has claimed the device's adb interface, and the broker's adb
+# then cannot: it lists no device and says nothing about why.
+node_holders() {
+  local fd pid
+  # Other users' fd folders are unreadable, and a process can end mid
+  # walk; find then exits nonzero, which says nothing about yours.
+  { find "${PROC_DIR}"/[0-9]*/fd -maxdepth 1 -lname "$1" 2>/dev/null || true; } | while read -r fd; do
+    pid="${fd#"${PROC_DIR}"/}"
+    pid="${pid%%/*}"
+    printf '%s %s\n' "${pid}" "$(tr '\0' ' ' <"${PROC_DIR}/${pid}/cmdline" 2>/dev/null)"
+  done | sort -u
+}
+
 start_adb_broker() {
-  local level mounts=() node want
+  local holders level mounts=() node want
   for level in ${LEVELS}; do
     mkdir -p "$(adb_dir "${level}")"
     chmod 700 "$(adb_dir "${level}")"
@@ -1579,6 +1596,11 @@ start_adb_broker() {
   node="$(adb_node "${ADB_SERIAL}")" ||
     die "no USB device with serial ${ADB_SERIAL} is connected, so no adb broker; plug it in with USB debugging on, then host/workbench restart-adb-broker"
   podman rm -f adb-broker >/dev/null 2>&1 || true
+  holders="$(node_holders "${node}")"
+  if [[ -n "${holders}" ]]; then
+    echo "workbench: ${node} is open in other processes too; an adb server among them keeps the adb broker from the device (it then lists none): stop it (adb kill-server where it runs, or kill PID), then host/workbench restart-adb-broker" >&2
+    sed 's/^/  /' <<<"${holders}" >&2
+  fi
   # keep-id maps the container's user to yours, which the device node's
   # access list lets in; keep-groups keeps your groups too, for a host that
   # grants USB through one (plugdev). No network: adb reaches the device
