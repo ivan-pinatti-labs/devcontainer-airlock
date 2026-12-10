@@ -961,8 +961,9 @@ holds the agent's own commands, and anything else in the workbench that
 reaches the broker's socket (an editor extension, a script) is held only by
 the level's list and the broker's code. So at the supervised level the
 package the broker installed can be uninstalled or its data cleared without
-a prompt that way, as it can be stopped or touched, and nothing of the
-device owner's at any level.
+a prompt that way, as it can be stopped or touched. No other package is
+reached at any level, but the data in that package goes with it, including
+anything someone entered in the app on the device by hand.
 
 What the broker does not hold: **an app it installs runs on the device,
 with the device's own network.** Installing a build is running the
