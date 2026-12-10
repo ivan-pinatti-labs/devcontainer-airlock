@@ -908,7 +908,7 @@ socket and a short list of commands.
 | `adb screencap PKG OUT.png`, `adb ui PKG` (while PKG is in front) | yes | yes | yes |
 | `adb input PKG tap X Y` (or `swipe`, `text`, `keyevent`), while PKG is in front | | yes | yes |
 | `adb stop PKG` | | yes | yes |
-| `adb uninstall PKG`, `adb clear PKG` | | | yes |
+| `adb uninstall PKG`, `adb clear PKG` | | yes | yes |
 
 The lists are `images/adb-broker/allowlist*.json`, by level as for the gh
 broker. What the broker holds in its code, whatever a list says:
@@ -924,7 +924,15 @@ broker. What the broker holds in its code, whatever a list says:
   them and another device starts with none), and one updated or
   installed since by anything else is dropped as the device owner's. An
   install whose time could not be read (the device dropped off just after)
-  is refused to every command until it is installed again. The log
+  is refused to every command until it is installed again. `uninstall`
+  and `clear` read the update time once more in the same device shell, just
+  before `pm` runs, so an update landing after the broker's own check is
+  caught there and nothing is removed or cleared, as long as it shows a new
+  time: the time is kept to the second, so an update that leaves the same
+  time is not seen (issue #385). That narrows the window without closing
+  it: `pm` takes only a package name, so an update finishing between that
+  read and `pm` itself is still cleared or removed. A time that
+  read cannot get refuses the command and keeps the record. The log
   is that package's uid alone, and `ui` lists only that package's views (the
   status bar and notifications are left out).
 - **The screen only while it is the package's.** `screencap`, `ui` and
@@ -955,8 +963,15 @@ taken the request, so the broker never reads a path; a screenshot comes
 back the same way and is written in the workbench, to a new `.png` file,
 never over an existing one. Every request is logged with its level, text
 typed into an app left out: `podman logs adb-broker`. agent-policy asks
-before anything that changes the device, in a hardened session, on top of
-the lists.
+before anything that changes the device, in a hardened or supervised
+session, on top of the lists. That prompt is policy, not a boundary: it
+holds the agent's own commands, and anything else in the workbench that
+reaches the broker's socket (an editor extension, a script) is held only by
+the level's list and the broker's code. So at the supervised level the
+package the broker installed can be uninstalled or its data cleared without
+a prompt that way, as it can be stopped or touched. No other package is
+reached at any level, but the data in that package goes with it, including
+anything someone entered in the app on the device by hand.
 
 What the broker does not hold: **an app it installs runs on the device,
 with the device's own network.** Installing a build is running the

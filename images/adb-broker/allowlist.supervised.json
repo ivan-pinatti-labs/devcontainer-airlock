@@ -1,4 +1,4 @@
 {
-  "comment": "What a supervised session may run beyond a hardened one (docs/MODES.md): touching the screen while the package is in front, and stopping it. Widening this file is a reviewed change.",
-  "add": ["input", "stop"]
+  "comment": "What a supervised session may run beyond a hardened one (docs/MODES.md): touching the screen while the package is in front, stopping it, and removing it or clearing its data. agent-policy asks before the agent's own commands of these; that is policy, and this list is what holds anything else that reaches the socket. Widening this file is a reviewed change.",
+  "add": ["input", "stop", "uninstall", "clear"]
 }
