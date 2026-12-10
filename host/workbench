@@ -1598,12 +1598,18 @@ can_ask() {
 
 # The PIDs, space separated, of the node_holders lines on stdin whose
 # process is named adb itself, read raw: the name node_holders shows is
-# filtered, so a name with control bytes in it could show as adb.
+# filtered, so a name with control bytes in it could show as adb. The x
+# keeps the newlines command substitution would strip, so the file has to be
+# adb and the one newline the kernel adds, byte for byte. One that cannot be
+# read (its process has ended) leaves the x alone, which is no adb.
 adb_pids() {
   local comm line pids=""
   while read -r line; do
-    comm="$(cat "${PROC_DIR}/${line%% *}/comm" 2>/dev/null)" || continue
-    [[ "${comm}" == adb ]] && pids="${pids:+${pids} }${line%% *}"
+    comm="$(
+      cat "${PROC_DIR}/${line%% *}/comm" 2>/dev/null
+      echo x
+    )"
+    [[ "${comm}" == $'adb\nx' ]] && pids="${pids:+${pids} }${line%% *}"
   done
   echo "${pids}"
 }

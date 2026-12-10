@@ -249,6 +249,18 @@ check "naming who holds the new node" 0 err "workbench: /dev/bus/usb/003/008 is 
 check "as a hint, not asked about" 0 err "stop it (adb kill-server where it runs, or kill 6464)"
 assert "and not killed" test ! -e "${__scratch}/killed"
 rm -rf "${proc}/6464"
+# Plugged in again with nobody on the new node: nothing more to say.
+echo 007 >"${usb}/3-1/devnum"
+mkdir -p "${proc}/6565/fd"
+ln -s /dev/bus/usb/003/007 "${proc}/6565/fd/3"
+echo adb >"${proc}/6565/comm"
+answer_after 'rm -rf "${proc}/6565"; echo 008 >"${usb}/3-1/devnum"'
+run "${wb}" restart-adb-broker <"${__scratch}/answer"
+wait
+check "plugged in again with no holder, it starts on the new node" 0 calls "--device /dev/bus/usb/003/008"
+assert "saying nothing of it" test "$(grep -c '003/008 is open' "${__scratch}/err")" = 0
+assert "asking once only" test "$(grep -c '\[Y/n\]' "${__scratch}/err")" = 1
+assert "and killing nothing" test ! -e "${__scratch}/killed"
 echo 007 >"${usb}/3-1/devnum"
 answer_after 'rm -rf "${usb}/3-1" "${proc}/6363"'
 mkdir -p "${proc}/6363/fd"
@@ -265,17 +277,20 @@ rm -rf "${proc}/6363" "${__scratch}/answer"
 
 # Holders with no adb server among them: nothing to stop, nothing asked. A
 # name only starting with adb is not one, nor one that only shows as adb
-# once its control bytes are filtered out.
-mkdir -p "${proc}/7070/fd" "${proc}/8080/fd"
+# once its control bytes are filtered out, or its newlines.
+mkdir -p "${proc}/7070/fd" "${proc}/8080/fd" "${proc}/8181/fd"
 ln -s /dev/bus/usb/003/007 "${proc}/7070/fd/3"
 echo "adb helper" >"${proc}/7070/comm"
 ln -s /dev/bus/usb/003/007 "${proc}/8080/fd/3"
 printf 'a\001db\n' >"${proc}/8080/comm"
+ln -s /dev/bus/usb/003/007 "${proc}/8181/fd/3"
+printf 'adb\n\n' >"${proc}/8181/comm"
 run "${wb}" restart-adb-broker <<<""
 check "none an adb server" 0 err "workbench: none is an adb server. A browser tab using WebUSB adb keeps the device from the adb broker too"
 check "though one shows as adb" 0 err "  8080 adb"
+check "and one more ends in a newline" 0 err "  8181 adb"
 assert "so no question" test "$(grep -c '\[Y/n\]' "${__scratch}/err")" = 0
-rm -rf "${proc}/8080"
+rm -rf "${proc}/8080" "${proc}/8181"
 
 # No answer within the time is no.
 mkdir -p "${proc}/9090/fd"
