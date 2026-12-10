@@ -1336,7 +1336,8 @@ start_mirror() {
     # remote host (then connects through the proxy by name anyway). Waited
     # out, that is 5 seconds a repository at every start and settings change
     # (measured: a cold start 164 seconds, 23 with these options). timeout:0
-    # makes the lookup fail at once, with the same result.
+    # makes the lookup fail at once, with the same result: measured in the
+    # image, whose C library is musl (glibc would wait at least a second).
     podman run -d --name mirror-nexus --network "${MIRROR_NET}:ip=${nexus}" \
       --dns-option timeout:0 --dns-option attempts:1 \
       --cap-drop=all --security-opt no-new-privileges \
