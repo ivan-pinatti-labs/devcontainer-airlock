@@ -17,7 +17,7 @@
 #
 # checkmake reads only the first physical line of a .PHONY declaration, so
 # this one stays on one line.
-.PHONY: claude codex sessions prune claude-shell codex-shell claude-remote claude-plain claude-supervised claude-unattended unlock scrub scrub-check scrub-list scrub-rotated scrub-show workbench-help workbench-up workbench-down workbench-status workbench-build workbench-pull
+.PHONY: claude codex sessions prune claude-shell codex-shell claude-remote claude-plain claude-supervised claude-unattended unlock scrub scrub-check scrub-list scrub-rotated scrub-show workbench-help workbench-up workbench-down workbench-status workbench-build workbench-pull adb-broker-start adb-broker-restart adb-broker-stop
 
 WORKBENCH := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/workbench
 VOICE ?= 1
@@ -65,7 +65,10 @@ workbench-help:
 		'  workbench-down              Stop them; the shared services too when nothing else uses them.' \
 		'  workbench-status            What is running.' \
 		'  workbench-build             Build every image locally.' \
-		'  workbench-pull              Or pull the published images instead.'
+		'  workbench-pull              Or pull the published images instead.' \
+		'  adb-broker-start            Start the adb broker for WORKBENCH_ADB_SERIAL, if it is not running.' \
+		'  adb-broker-restart          Restart it (after a rebuild, or plugging the device in again); offers to stop an adb server in the way.' \
+		'  adb-broker-stop             Stop it, letting go of the device until the next start.'
 	@$(foreach a,$(WORKBENCH_ACCOUNTS),printf '  %-27s %s\n' 'claude-$(a), codex-$(a)' 'The same, logged in as $(a) (-shell, and claude-$(a)-remote, -plain, -supervised, -unattended).';)
 
 # One more set of targets per account in WORKBENCH_ACCOUNTS (claude-personal,
@@ -170,6 +173,16 @@ workbench-build:
 
 workbench-pull:
 	@$(WORKBENCH) pull
+
+# The adb broker (docs/LAYERS.md, Android devices).
+adb-broker-start:
+	@$(WORKBENCH) start-adb-broker
+
+adb-broker-restart:
+	@$(WORKBENCH) restart-adb-broker
+
+adb-broker-stop:
+	@$(WORKBENCH) stop-adb-broker
 
 # Sessions (docs/SESSIONS.md): each `make claude` or `make codex` is one,
 # with a random name. These act on one by name, and Tab lists the names.

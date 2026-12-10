@@ -40,7 +40,7 @@ declare -A how=(
   ["devcontainer-ssh-agent"]="host/workbench restart-ssh-agent, then unlock again (it forgets the key)"
   ["mirror-gate"]="host/workbench restart-mirror (an install running then fails)"
   ["review-broker"]="host/workbench restart-review-broker (a review running then fails)"
-  ["adb-broker"]="host/workbench restart-adb-broker (an adb command running then fails)"
+  ["adb-broker"]="make adb-broker-restart (an adb command running then fails)"
 )
 services="egress-proxy gh-broker devcontainer-ssh-agent mirror-gate review-broker adb-broker"
 
