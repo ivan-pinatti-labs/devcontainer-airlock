@@ -106,6 +106,7 @@ KEYS = frozenset(
     )
 )
 NOT_IN_FRONT = "adb-broker-not-in-front"
+CHANGED = "adb-broker-changed"
 # An install the device took whose update time could not be read: never
 # adopted on its own, only confirmed by installing it again.
 PENDING = "pending"
@@ -237,6 +238,20 @@ class Device:
             # passes for this one's when the command writes nothing.
             script = f"rm -f {shlex.quote(then)}; {script}; {front(f'rm -f {shlex.quote(then)}; ')}"
         return self.adb("shell", script)
+
+
+    def as_installed(self, package, command):
+        """`command` run on the device only while `package` still has the
+        last update time the broker recorded, read in the same device shell
+        just before it. A check made by an earlier adb call would miss an
+        update landing between the two; pm has no form that takes the
+        install it acts on, so this is as close as the check gets."""
+        check = (
+            f"s=$(dumpsys package {shlex.quote(package)} 2>/dev/null | grep -m 1 lastUpdateTime= "
+            "| sed -e 's/^[[:space:]]*lastUpdateTime=//' -e 's/[[:space:]]*$//'); "
+            f'[ "$s" = {shlex.quote(self.installed[package])} ] || {{ echo {CHANGED}; exit 4; }}'
+        )
+        return self.adb("shell", f"{check}; {' '.join(shlex.quote(c) for c in command)}")
 
 
 class DeviceError(Exception):
@@ -459,11 +474,13 @@ def act(device, policy, argv, apk=None):
         return reply(*device.shell("monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"))
     if command == "stop":
         return reply(*device.shell("am", "force-stop", package))
-    if command == "clear":
-        return reply(*device.shell("pm", "clear", "--user", "0", package))
-    if command == "uninstall":
-        rc, out, err = device.shell("pm", "uninstall", "--user", "0", package)
-        if rc == 0:
+    if command in ("clear", "uninstall"):
+        rc, out, err = device.as_installed(package, ("pm", command, "--user", "0", package))
+        if rc == 4 and CHANGED in out:
+            del device.installed[package]
+            device.save()
+            return refuse(f"{package} changed on the device since this broker installed it; it is the device owner's now")
+        if command == "uninstall" and rc == 0:
             del device.installed[package]
             device.save()
         return reply(rc, out, err)

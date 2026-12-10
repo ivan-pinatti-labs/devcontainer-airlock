@@ -924,7 +924,10 @@ broker. What the broker holds in its code, whatever a list says:
   them and another device starts with none), and one updated or
   installed since by anything else is dropped as the device owner's. An
   install whose time could not be read (the device dropped off just after)
-  is refused to every command until it is installed again. The log
+  is refused to every command until it is installed again. `uninstall`
+  and `clear` read the update time once more in the same device shell, just
+  before `pm` runs, so an update landing after the broker's own check is
+  caught there and nothing is removed or cleared. The log
   is that package's uid alone, and `ui` lists only that package's views (the
   status bar and notifications are left out).
 - **The screen only while it is the package's.** `screencap`, `ui` and

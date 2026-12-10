@@ -12,6 +12,8 @@ import base64
 import json
 import os
 import re
+import shlex
+import shutil
 import socket
 import subprocess
 import threading
@@ -59,6 +61,16 @@ class Runner:
                 )
                 self.installing = m.group(1) if m else self.installing
                 return answer
+        checked = re.search(r'\[ "\$s" = (.+?) \] \|\| \{ echo ', line)
+        if checked:
+            # as_installed's check, which the device shell runs: the
+            # package's update time against the one the broker recorded.
+            name = line.rsplit(" ", 1)[-1]
+            if self.packages.get(name) != shlex.split(checked.group(1))[0]:
+                return Done(4, f"{broker.CHANGED}\n")
+            if " uninstall " in line:
+                del self.packages[name]
+            return Done(0, "Success\n")
         if "dumpsys package" in line:
             name = line.rsplit(" ", 1)[-1]
             if name in self.packages:
@@ -596,17 +608,52 @@ def test_stop_clear_and_uninstall(make, state):
     run(d, ["stop", PKG])
     run(d, ["clear", PKG])
     assert d.run.ran(f"shell am force-stop {PKG}")
-    assert d.run.ran(f"shell pm clear --user 0 {PKG}")
+    assert d.run.calls[-1].endswith(f"exit 4; }}; pm clear --user 0 {PKG}")
     run(d, ["uninstall", PKG])
-    assert d.run.ran(f"adb -s TAB123 shell pm uninstall --user 0 {PKG}")
+    assert d.run.calls[-1].endswith(f"exit 4; }}; pm uninstall --user 0 {PKG}")
+    assert PKG not in d.run.packages
     assert d.installed == {}
     assert saved(state) == {}
 
 
 def test_a_failed_uninstall_keeps_the_package_in_reach(make):
-    d = make({"uninstall": Done(1, "", "Failure\n")})
+    d = make({"pm uninstall": Done(1, "", "Failure\n")})
     run(d, ["uninstall", PKG])
     assert PKG in d.installed
+
+
+@pytest.mark.parametrize("command", ["clear", "uninstall"])
+def test_clear_and_uninstall_check_the_install_in_the_same_device_shell(make, command):
+    d = make()
+    run(d, [command, PKG])
+    script = d.run.calls[-1]
+    assert script.startswith(
+        f"adb -s TAB123 shell s=$(dumpsys package {PKG} 2>/dev/null"
+    )
+    assert (
+        f"[ \"$s\" = '{STAMP}' ] || {{ echo {broker.CHANGED}; exit 4; }}; pm {command}"
+        in script
+    )
+
+
+@pytest.mark.parametrize("command", ["clear", "uninstall"])
+def test_an_update_after_the_check_is_caught_on_the_device(make, state, command):
+    # owned() reads the recorded stamp, then the device's changes before
+    # the command's own shell reads it again.
+    class Updated(Runner):
+        def __call__(self, cmd, **kwargs):
+            if "exit 4" in " ".join(cmd):
+                self.packages[PKG] = "2026-12-09 09:00:00"
+            return super().__call__(cmd, **kwargs)
+
+    d = broker.Device("TAB123", ["*.debug"], Updated(), state)
+    d.installed[PKG] = STAMP
+    result = run(d, [command, PKG])
+    assert result["rc"] == 126
+    assert "changed on the device" in result["err"]
+    assert PKG in d.run.packages
+    assert d.installed == {}
+    assert saved(state) == {}
 
 
 ALL_PACKAGES = f"package:com.owner.mail uid:10100\npackage:{PKG} uid:10234\n"
@@ -1288,3 +1335,43 @@ def test_main_serves_on_each_folder(tmp_path, monkeypatch):
             threading.Event().wait(0.01)
     c.close()
     assert served.wait(5)
+
+
+@pytest.mark.parametrize(
+    ("on_device", "runs"),
+    [(STAMP, True), ("2026-12-09 09:00:00", False), (None, False)],
+)
+def test_the_device_side_check_runs_in_a_posix_shell(make, tmp_path, on_device, runs):
+    """The script as_installed sends, run by sh with dumpsys and pm stubbed:
+    the command runs only when the device's stamp is the recorded one."""
+    d = make()
+    d.as_installed(PKG, ("pm", "clear", "--user", "0", PKG))
+    script = d.run.calls[-1].split(" shell ", 1)[1]
+    dump = "Packages:\n"
+    if on_device is not None:
+        dump += (
+            f"  Package [{PKG}] (1a2b3c):\n    versionCode=1\n"
+            f"    lastUpdateTime={on_device}  \n    firstInstallTime=2026-12-01 08:00:00\n"
+        )
+    (tmp_path / "dump.txt").write_text(dump)
+    for name, body in (
+        ("dumpsys", f'cat "{tmp_path}/dump.txt"'),
+        ("pm", f'echo "pm $*" > "{tmp_path}/ran"; echo Success'),
+    ):
+        stub = tmp_path / name
+        stub.write_text(f"#!/bin/sh\n{body}\n")
+        stub.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    sh = shutil.which("sh")
+    assert sh is not None
+    # The broker's own script, run by the shell it is written for.
+    p = subprocess.run(  # noqa: S603
+        [sh, "-c", script], check=False, capture_output=True, text=True, env=env
+    )
+    if runs:
+        assert p.returncode == 0
+        assert (tmp_path / "ran").read_text() == f"pm clear --user 0 {PKG}\n"
+    else:
+        assert p.returncode == 4
+        assert broker.CHANGED in p.stdout
+        assert not (tmp_path / "ran").exists()
