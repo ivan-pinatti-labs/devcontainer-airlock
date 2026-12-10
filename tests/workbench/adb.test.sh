@@ -122,4 +122,42 @@ refute "starting none on the old one" "podman run -d --name adb-broker"
 run "${wb}" helpers-down
 check "helpers-down removes it with the others" 0 calls "review-broker adb-broker"
 
+# Another adb server holding the tablet: the broker still starts, and the
+# restart says which process keeps the device from it.
+proc="${__scratch}/proc"
+mkdir -p "${proc}/4242/fd" "${proc}/77/fd" "${proc}/88/fd" "${proc}/99/fd"
+ln -s /dev/bus/usb/003/007 "${proc}/4242/fd/3"
+ln -s /dev/bus/usb/003/007 "${proc}/4242/fd/9"
+echo adb >"${proc}/4242/comm"
+printf 'adb\0--token=SECRET\0server\0' >"${proc}/4242/cmdline"
+ln -s /dev/bus/usb/003/001 "${proc}/77/fd/4"
+echo something-else >"${proc}/77/comm"
+# 88 ended after the walk found it: no name left.
+ln -s /dev/bus/usb/003/007 "${proc}/88/fd/5"
+# 99 names itself to look like two holders.
+ln -s /dev/bus/usb/003/007 "${proc}/99/fd/6"
+printf 'x\n1 \033[2J init\n' >"${proc}/99/comm"
+# 66 has a name in another script, which leaves no ASCII.
+mkdir -p "${proc}/66/fd"
+ln -s /dev/bus/usb/003/007 "${proc}/66/fd/7"
+printf '\xe6\x8e\xa2\xe6\xb8\xac\n' >"${proc}/66/comm"
+export AIRLOCK_PROC_DIR="${proc}"
+run "${wb}" restart-adb-broker
+check "a device held elsewhere still starts the broker" 0 out "workbench: adb broker restarted"
+check "and says another process has it open" 0 err "workbench: /dev/bus/usb/003/007 is open in other processes too"
+check "naming it" 0 err "  4242 adb"
+assert "once, though it holds the node twice" test "$(grep -c '^  4242 ' "${__scratch}/err")" = 1
+assert "by name, never its arguments" test "$(grep -c SECRET "${__scratch}/err")" = 0
+assert "and not a process holding another device" test "$(grep -c something-else "${__scratch}/err")" = 0
+assert "nor one that has ended" test "$(grep -c '^  88' "${__scratch}/err")" = 0
+check "a name is kept to one printable line" 0 err "  99 x1 [2J init"
+assert "so it names no other process" test "$(grep -c '^  1 ' "${__scratch}/err")" = 0
+check "a name with nothing printable still shows" 0 err "  66 (a name with no ASCII to print)"
+check "naming only an adb speaker among them as the one to stop" 0 err "Only one speaking adb among them (an adb server, or a browser tab using WebUSB adb) keeps the adb broker from the device"
+rm "${proc}/4242/fd/3" "${proc}/4242/fd/9" "${proc}/88/fd/5" "${proc}/99/fd/6" "${proc}/66/fd/7"
+run "${wb}" restart-adb-broker
+check "with nothing else holding it" 0 out "workbench: adb broker restarted"
+assert "nothing is said" test "$(grep -c 'open in other processes' "${__scratch}/err")" = 0
+unset AIRLOCK_PROC_DIR
+
 finish
