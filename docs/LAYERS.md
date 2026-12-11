@@ -87,8 +87,11 @@ broker never lets contents write be used for anything but `gh pr ready` and
 enqueueing a merge: it refuses every `gh api` call that is not a GET,
 except a reply to a review comment and the GraphQL `resolveReviewThread`
 mutation, and `gh pr merge --admin`, which would skip the queue. `gh pr
-close` is allowed and `--delete-branch` on it is refused: a closed pull
-request reopens, a deleted branch does not come back from here. Actions
+close` is allowed and `--delete-branch` on it is refused: a person can
+reopen a closed pull request on GitHub (`gh pr reopen` is not on the
+allowlist), while a deleted branch is gone from GitHub until someone
+pushes it again.
+Actions
 write reaches only `gh run rerun`: `gh workflow run` and `gh run cancel`
 are not on the allowlist, and the api takes no other write. Code still
 reaches GitHub only by `git push` over ssh, and `main` only through the
