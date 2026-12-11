@@ -146,16 +146,23 @@ check "mounted as the agent's" 0 calls "-v ${HOME}/.local/share/workbench/claude
 check "it runs that agent's image" 0 calls "--entrypoint catatonit localhost/airlock-workbench-claude:dev -- workbench-init"
 check "it knows its account and its status line color" 0 calls \
   "-e AIRLOCK_ACCOUNT=claude-personal -e AIRLOCK_STATUS_COLOR=208 --hostname"
-for bad in cyan claude=purple claude=bright- claude=256 claude=010 'claude=1;31'; do
+# A file named like a good pair, which a glob in the setting must not reach.
+touch "${app}/claude=cyan"
+for bad in cyan claude=purple claude=bright- claude=256 claude=010 'claude=1;31' 'claude=[cm]*' claud=cyan; do
   reset_podman
   touch "${PODMAN_STATE}/secret/gh-devcontainer"
-  WORKBENCH_STATUS_COLORS="claude-personal=red ${bad}" WORKBENCH_AGENTS=claude run "${wb}" up
+  WORKBENCH_STATUS_COLORS="claude-personal=red ${bad}" WORKBENCH_ACCOUNTS=personal run "${wb}" up
   case "${bad}" in
+  claud=*) check "'${bad}' names no workbench" 1 err "workbench: WORKBENCH_STATUS_COLORS: there is no claud workbench (accounts: personal)" ;;
   *=*) check "'${bad}' is not a color" 1 err "workbench: WORKBENCH_STATUS_COLORS: '${bad#*=}' is not a color" ;;
-  *) check "'${bad}' is not a pair" 1 err "workbench: WORKBENCH_STATUS_COLORS: '${bad}' is not <workbench>=<color>" ;;
+  *) check "'${bad}' is not a pair" 1 err "workbench: WORKBENCH_STATUS_COLORS: '${bad}' is not <agent>=<color>" ;;
   esac
-  refute "and no workbench of '${bad}' starts" "--entrypoint catatonit"
+  refute "and nothing starts for '${bad}'" "podman run"
 done
+rm "${app}/claude=cyan"
+WORKBENCH_STATUS_COLORS="claude-personal=red" run "${wb}" up
+check "an account not in WORKBENCH_ACCOUNTS names no workbench" 1 err \
+  "workbench: WORKBENCH_STATUS_COLORS: there is no claude-personal workbench (accounts: none, see WORKBENCH_ACCOUNTS)"
 unset WORKBENCH_TAG WORKBENCH_TZ WORKBENCH_MIRROR_HEAP WORKBENCH_MIRROR_MIN_AGE
 
 # Every subnet taken.

@@ -212,13 +212,14 @@
                           takes it (America/Toronto, say). Default: local,
                           the host one; L2 stays on UTC
     WORKBENCH_STATUS_COLORS
-                          the color of each workbench's Claude Code status
-                          line, as <workbench>=<color> pairs, space
-                          separated (say, claude=cyan claude-personal=magenta):
-                          black, red, green, yellow, blue, magenta, cyan or
-                          white, bright- one of them, or 0 to 255 from the
-                          256 color palette. It takes effect when the
-                          workbench starts. Default: none, plain
+                          the color of each account's Claude Code status
+                          line, as <agent>=<color> pairs, space separated
+                          and unquoted (say, claude=cyan
+                          claude-personal=magenta): black, red, green,
+                          yellow, blue, magenta, cyan or white, bright- one
+                          of them, or 0 to 255 from the 256 color palette.
+                          It takes effect when the workbench starts.
+                          Default: none, plain
     WORKBENCH_MIRROR      0 to run without the package mirror (docs/LAYERS.md,
                           Package mirror), through which installs and image
                           pulls in L2 and the engine go. Default: 1, on
@@ -1925,20 +1926,24 @@ voice_opts() {
   printf '%s\n' --label workbench.voice=ready -v "${dir}:/run/workbench-voice:ro,Z"
 }
 
-# The status line color WORKBENCH_STATUS_COLORS gives the workbench $1, or
-# nothing. A pair that is not <name>=<color>, or a color the status line
-# does not know, stops the start rather than leave the line plain unnoticed.
+# The status line color WORKBENCH_STATUS_COLORS gives the agent and account
+# $1, or nothing. With no $1, only checks every pair: one that is not
+# <agent>=<color>, names no workbench there can be, or gives a color the
+# status line does not know stops `up` and a session start before anything
+# starts, rather than leave a line plain unnoticed. Split without globbing.
 status_color() {
-  local pair color found=""
-  for pair in ${WORKBENCH_STATUS_COLORS:-}; do
-    [[ "${pair}" == ?*=?* ]] || die "WORKBENCH_STATUS_COLORS: '${pair}' is not <workbench>=<color>"
-    color="${pair#*=}"
+  local pairs=() pair name color found=""
+  read -ra pairs <<<"${WORKBENCH_STATUS_COLORS:-}"
+  for pair in "${pairs[@]}"; do
+    [[ "${pair}" == ?*=?* ]] || die "WORKBENCH_STATUS_COLORS: '${pair}' is not <agent>=<color>"
+    name="${pair%%=*}" color="${pair#*=}"
+    valid_agent "${name}" || die "WORKBENCH_STATUS_COLORS: there is no ${name} workbench (accounts: ${ACCOUNTS:-none, see WORKBENCH_ACCOUNTS})"
     [[ "${color}" =~ ^((bright-)?(black|red|green|yellow|blue|magenta|cyan|white)|0|[1-9][0-9]{0,2})$ ]] &&
       { [[ "${color}" != [0-9]* ]] || [ "${color}" -le 255 ]; } ||
       die "WORKBENCH_STATUS_COLORS: '${color}' is not a color; use black, red, green, yellow, blue, magenta, cyan, white, bright-<one of them> or 0 to 255"
-    [ "${pair%%=*}" != "$1" ] || found="${color}"
+    [ "${name}" != "${1:-}" ] || found="${color}"
   done
-  printf '%s\n' "${found}"
+  [ -z "${1:-}" ] || printf '%s\n' "${found}"
 }
 
 # The workbench of one agent. It mounts that agent's state folder and not the
@@ -1995,6 +2000,7 @@ cmd_up() {
   # inside command substitutions, where a bad entry would only end that inner shell.
   profiles "${ws}" >/dev/null || exit 1
   egress_sets "${ws}" >/dev/null || exit 1
+  status_color
   case "${ws}/" in
   "${ROOT}"/*) ;;
   *) die "${ws} is not under WORKBENCH_ROOT (${ROOT}); the gh broker could not see it" ;;
@@ -2832,6 +2838,7 @@ session_up() {
   local ws="$1" agent="$2"
   profiles "${ws}" >/dev/null || exit 1
   egress_sets "${ws}" >/dev/null || exit 1
+  status_color
   # No secret scan here: one at every session end covers what changed, and
   # one at the start only held the session up.
   lock_state
