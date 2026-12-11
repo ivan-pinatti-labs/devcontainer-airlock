@@ -828,6 +828,24 @@ def test_a_backend_with_no_host_at_its_address_is_waited_for_too(
     assert len(conns) == 2
 
 
+def test_with_no_readiness_check_a_backend_gone_is_a_502_at_once(mg, monkeypatch):
+    class Conn:
+        def __init__(self, host, port, timeout):
+            pass
+
+        def request(self, method, path, body=None, headers=None):
+            raise ConnectionRefusedError("refused")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("http.client.HTTPConnection", Conn)
+    monkeypatch.delitem(mg.CONF, "ready")
+    r = ask(mg, "GET", "/apk/alpine/v3.22/main/x86_64/APKINDEX.tar.gz")
+    assert r.status == 502
+    assert mg.READY.is_set()
+
+
 def test_a_backend_gone_for_good_is_a_503(mg, monkeypatch):
     class Conn:
         def __init__(self, host, port, timeout):

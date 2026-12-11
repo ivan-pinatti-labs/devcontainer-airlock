@@ -160,9 +160,12 @@ mv "${PODMAN_STATE}/sets.all" "${PODMAN_STATE}/sets"
 
 # An image whose sets cannot be listed stops the mirror, as before.
 gone egress-proxy
+rm -rf "${HOME}/.local/share/workbench/egress-sets"
+image localhost/airlock-egress-proxy:local sha256:proxy
 rule '*egress-refresh --list' 'exit 1'
 run "${wb}" restart-mirror
 check "a proxy image that cannot list its sets" 1 err "workbench: could not list the egress sets in localhost/airlock-egress-proxy:local"
+assert "keeps no list for it" test -z "$(ls "${HOME}/.local/share/workbench/egress-sets")"
 unrule
 
 finish

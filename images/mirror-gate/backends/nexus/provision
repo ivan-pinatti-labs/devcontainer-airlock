@@ -39,6 +39,7 @@ import urllib.request
 URL = os.environ.get("NEXUS_URL", "http://mirror-nexus:8081").rstrip("/")
 INITIAL = pathlib.Path(os.environ.get("NEXUS_INITIAL_PASSWORD_FILE", "/nexus-data/admin.password"))
 KEPT = pathlib.Path(os.environ.get("NEXUS_PASSWORD_FILE", "/var/lib/mirror-admin/password"))
+PENDING = KEPT.with_name(KEPT.name + ".next")
 
 
 def log(msg):
@@ -81,19 +82,37 @@ def works(password):
         return False
 
 
+def keep(path, password):
+    """Write `password` to `path` whole and readable by its owner only."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    part.unlink(missing_ok=True)
+    part.touch(mode=0o600)
+    part.write_text(password)
+    part.replace(path)
+
+
 def admin_password():
-    """The kept password when it works; else the first start's, replaced."""
-    if KEPT.exists() and works(KEPT.read_text().strip()):
-        return KEPT.read_text().strip()
+    """The kept password when it works; else the first start's, replaced.
+
+    The replacement is recorded (PENDING) before Nexus is asked to take it,
+    so a run killed in between (a session's end can stop it) leaves it on
+    disk, and the next run finds it works and keeps it.
+    """
+    for path in (KEPT, PENDING):
+        if path.exists() and works(path.read_text().strip()):
+            if path == PENDING:
+                PENDING.replace(KEPT)
+                log("admin password from an interrupted run kept")
+            return KEPT.read_text().strip()
     if not INITIAL.exists():
         log(f"no working admin password: neither {KEPT} nor {INITIAL}")
         sys.exit(1)
     first = INITIAL.read_text().strip()
     new = secrets.token_urlsafe(32)
+    keep(PENDING, new)
     call("PUT", "/service/rest/v1/security/users/admin/change-password", new, first, raw=True)
-    KEPT.parent.mkdir(parents=True, exist_ok=True)
-    KEPT.write_text(new)
-    KEPT.chmod(0o600)
+    PENDING.replace(KEPT)
     log("admin password replaced; kept for the next run only")
     return new
 

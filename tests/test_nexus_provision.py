@@ -21,6 +21,7 @@ SCRIPT = "images/mirror-gate/backends/nexus/provision"
 def prov(tmp_path, monkeypatch):
     module = load(SCRIPT, "nexus_provision")
     monkeypatch.setattr(module, "KEPT", tmp_path / "kept" / "password")
+    monkeypatch.setattr(module, "PENDING", tmp_path / "kept" / "password.next")
     monkeypatch.setattr(module, "INITIAL", tmp_path / "admin.password")
     monkeypatch.setattr(module.time, "sleep", lambda _: None)
     return module
@@ -130,7 +131,16 @@ def test_admin_password_replaces_the_first_one(prov, monkeypatch, capsys):
     monkeypatch.setattr(prov, "works", lambda pw: False)
     monkeypatch.setattr(prov.secrets, "token_urlsafe", lambda n: "new-password")
     calls = []
-    monkeypatch.setattr(prov, "call", lambda *a, **k: calls.append((a, k)) or (204, ""))
+    pending = []
+    monkeypatch.setattr(
+        prov,
+        "call",
+        lambda *a, **k: (
+            calls.append((a, k))
+            or pending.append(prov.PENDING.read_text())
+            or (204, "")
+        ),
+    )
     assert prov.admin_password() == "new-password"
     assert calls == [
         (
@@ -143,9 +153,37 @@ def test_admin_password_replaces_the_first_one(prov, monkeypatch, capsys):
             {"raw": True},
         )
     ]
+    # Recorded before Nexus was asked to take it, then kept.
+    assert pending == ["new-password"]
+    assert not prov.PENDING.exists()
     assert prov.KEPT.read_text() == "new-password"
     assert prov.KEPT.stat().st_mode & 0o777 == 0o600
     assert "admin password replaced" in capsys.readouterr().err
+
+
+def test_admin_password_of_an_interrupted_run_is_kept(prov, monkeypatch, capsys):
+    prov.KEPT.parent.mkdir()
+    prov.KEPT.write_text("stale")
+    prov.PENDING.write_text("taken")
+    monkeypatch.setattr(prov, "works", lambda pw: pw == "taken")
+    monkeypatch.setattr(prov, "call", lambda *a, **k: pytest.fail("no change"))
+    assert prov.admin_password() == "taken"
+    assert prov.KEPT.read_text() == "taken"
+    assert not prov.PENDING.exists()
+    assert "from an interrupted run kept" in capsys.readouterr().err
+
+
+def test_admin_password_of_an_interrupted_run_never_taken_is_replaced(
+    prov, monkeypatch
+):
+    prov.INITIAL.write_text("first")
+    prov.KEPT.parent.mkdir()
+    prov.PENDING.write_text("never taken")
+    monkeypatch.setattr(prov, "works", lambda pw: False)
+    monkeypatch.setattr(prov.secrets, "token_urlsafe", lambda n: "new-password")
+    monkeypatch.setattr(prov, "call", lambda *a, **k: (204, ""))
+    assert prov.admin_password() == "new-password"
+    assert prov.KEPT.read_text() == "new-password"
 
 
 def test_admin_password_without_any(prov, capsys):
