@@ -135,7 +135,7 @@ export WORKBENCH_TAG=dev WORKBENCH_TZ=America/Toronto WORKBENCH_MIRROR_HEAP=2048
 reset_podman
 touch "${PODMAN_STATE}/secret/gh-devcontainer"
 printf '10.203.1.0/24' >"${PODMAN_STATE}/net/workbench-net-busy"
-WORKBENCH_AGENTS="claude-personal" WORKBENCH_ACCOUNTS=personal run "${wb}" up
+WORKBENCH_STATUS_COLORS="claude=cyan claude-personal=208" WORKBENCH_AGENTS="claude-personal" WORKBENCH_ACCOUNTS=personal run "${wb}" up
 check "the tag names every image" 0 calls "localhost/airlock-l2-engine:dev"
 check "a subnet in use is skipped" 0 calls "podman network create --internal --disable-dns --subnet 10.203.2.0/24 workbench-net-app"
 check "the heap is set" 0 calls "-Xms2048m -Xmx2048m -XX:MaxDirectMemorySize=2048m"
@@ -144,6 +144,40 @@ check "an account's workbench has a login of its own" 0 calls \
   "--label workbench.agent=claude-personal --label workbench.session= --tz=America/Toronto"
 check "mounted as the agent's" 0 calls "-v ${HOME}/.local/share/workbench/claude-personal:/home/dev/.claude:Z"
 check "it runs that agent's image" 0 calls "--entrypoint catatonit localhost/airlock-workbench-claude:dev -- workbench-init"
+check "it knows its account and its status line color" 0 calls \
+  "-e AIRLOCK_ACCOUNT=claude-personal -e AIRLOCK_STATUS_COLOR=208 --hostname"
+# A file named like a good pair, which a glob in the setting must not reach.
+touch "${app}/claude=cyan"
+for bad in cyan claude=purple claude=bright- claude=256 claude=010 'claude=1;31' 'claude=[cm]*' claud=cyan claude-=cyan claude-a/b=cyan; do
+  reset_podman
+  touch "${PODMAN_STATE}/secret/gh-devcontainer"
+  WORKBENCH_STATUS_COLORS="claude-personal=red ${bad}" WORKBENCH_ACCOUNTS=personal run "${wb}" up
+  case "${bad}" in
+  claud=* | claude-=* | claude-a/b=*)
+    check "'${bad}' names no agent" 1 err \
+      "workbench: WORKBENCH_STATUS_COLORS: '${bad%%=*}' is not an agent; use claude, codex or one of them with -<account>"
+    ;;
+  *=*) check "'${bad}' is not a color" 1 err "workbench: WORKBENCH_STATUS_COLORS: '${bad#*=}' is not a color" ;;
+  *) check "'${bad}' is not a pair" 1 err "workbench: WORKBENCH_STATUS_COLORS: '${bad}' is not <agent>=<color>" ;;
+  esac
+  refute "and nothing starts for '${bad}'" "podman run"
+done
+rm "${app}/claude=cyan"
+WORKBENCH_STATUS_COLORS=$'claude=cyan\nclaude-personal=purple' WORKBENCH_ACCOUNTS=personal run "${wb}" up
+check "a pair on a line of its own is checked too" 1 err "workbench: WORKBENCH_STATUS_COLORS: 'purple' is not a color"
+reset_podman
+touch "${PODMAN_STATE}/secret/gh-devcontainer"
+WORKBENCH_STATUS_COLORS=$'claude-personal=red\r\nclaude=cyan\r\ncodex-home-2.b=blue\r\n' WORKBENCH_AGENTS=claude run "${wb}" up
+check "a color kept for an account not in WORKBENCH_ACCOUNTS stops nothing, an account may hold - and ., and line ends may be CRLF" 0 calls \
+  "-e AIRLOCK_ACCOUNT=claude -e AIRLOCK_STATUS_COLOR=cyan --hostname"
+reset_podman
+touch "${PODMAN_STATE}/secret/gh-devcontainer"
+mkdir -p "${HOME}/.config/workbench"
+assert "no config file of the test's own is overwritten" test ! -e "${HOME}/.config/workbench/config"
+printf 'WORKBENCH_STATUS_COLORS=claude=bright-green codex=33\n' >"${HOME}/.config/workbench/config"
+WORKBENCH_AGENTS=claude run "${wb}" up
+check "read from the config file too" 0 calls "-e AIRLOCK_ACCOUNT=claude -e AIRLOCK_STATUS_COLOR=bright-green --hostname"
+rm "${HOME}/.config/workbench/config"
 unset WORKBENCH_TAG WORKBENCH_TZ WORKBENCH_MIRROR_HEAP WORKBENCH_MIRROR_MIN_AGE
 
 # Every subnet taken.

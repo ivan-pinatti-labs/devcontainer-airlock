@@ -24,7 +24,8 @@ for alt in sys.argv[1].split(\" // \"):
 " "$2"'
 # shellcheck disable=SC2016
 stub git '[ -n "${BRANCH:-}" ] || exit 128; echo "${BRANCH}"'
-unset AIRLOCK_WORKBENCH AIRLOCK_HOST_HOME BRANCH
+unset AIRLOCK_WORKBENCH AIRLOCK_HOST_HOME BRANCH AIRLOCK_KEY_DIR \
+  AIRLOCK_ACCOUNT AGENT_POLICY_MODE AIRLOCK_SESSION AIRLOCK_STATUS_COLOR
 
 # line JSON: the status line for that input.
 line() {
@@ -77,5 +78,36 @@ rm "${AIRLOCK_KEY_DIR}/key-expires"
 mkfifo "${AIRLOCK_KEY_DIR}/key-expires"
 line '{}'
 assert "a FIFO there is not read" grep -qx "workbench-claude-s-brave-otter" "${__scratch}/out"
+assert "and with nothing about the session, one line" test "$(wc -l <"${__scratch}/out")" -eq 1
+
+# The second line: the account, the level and the session.
+export AIRLOCK_ACCOUNT=claude-personal AGENT_POLICY_MODE=supervised AIRLOCK_SESSION=brave-otter
+line '{}'
+assert "the account, the level and the session on a line of their own" \
+  diff <(printf '%s\n' "workbench-claude-s-brave-otter" "claude-personal | supervised | session brave-otter") "${__scratch}/out"
+AIRLOCK_SESSION='' line '{}'
+assert "a workspace's own workbench has no session" grep -qx "claude-personal | supervised" "${__scratch}/out"
+AIRLOCK_ACCOUNT='' AGENT_POLICY_MODE='' line '{}'
+assert "only what is known" grep -qx "session brave-otter" "${__scratch}/out"
+
+# The color: both lines in it, a name, bright- one, or a palette number.
+esc=$'\033'
+first=workbench-claude-s-brave-otter
+AIRLOCK_STATUS_COLOR=magenta line '{}'
+assert "a named color, on both lines" diff <(printf '%s\n' \
+  "${esc}[35m${first}${esc}[0m" \
+  "${esc}[35m${AIRLOCK_ACCOUNT} | supervised | session brave-otter${esc}[0m") "${__scratch}/out"
+AIRLOCK_STATUS_COLOR=black line '{}'
+assert "the first name" grep -q "^${esc}\[30m${first}" "${__scratch}/out"
+AIRLOCK_STATUS_COLOR=bright-white line '{}'
+assert "a bright one" grep -q "^${esc}\[97m${first}" "${__scratch}/out"
+AIRLOCK_STATUS_COLOR=208 line '{}'
+assert "a palette number" grep -q "^${esc}\[38;5;208m${first}" "${__scratch}/out"
+AIRLOCK_STATUS_COLOR=0 line '{}'
+assert "palette zero" grep -q "^${esc}\[38;5;0m${first}" "${__scratch}/out"
+for bad in 256 007 "1;31" "31m${esc}[5" bright- Red purple; do
+  AIRLOCK_STATUS_COLOR="${bad}" line '{}'
+  assert "'${bad}' leaves the lines plain" sh -c '! grep -q "$(printf "\033")" "$1"' _ "${__scratch}/out"
+done
 
 finish

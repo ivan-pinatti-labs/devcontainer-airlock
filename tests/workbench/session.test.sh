@@ -49,6 +49,8 @@ check "the clone read only, its own folder in it read write" 0 calls \
   "-v ${app}:${app}:ro,Z -v ${app}/.claude/worktrees/${s}:${app}/.claude/worktrees/${s}:Z"
 assert "that folder is made" test -d "${app}/.claude/worktrees/${s}"
 check "told which session it is" 0 calls "-e AIRLOCK_SESSION=${s} -e AIRLOCK_WORKBENCH=workbench-claude-s-${s}"
+check "the default account, and no color unless one is set" 0 calls \
+  "-e AIRLOCK_ACCOUNT=claude -e AIRLOCK_STATUS_COLOR= --hostname"
 check "the gh broker's hardened socket" 0 calls \
   "-v ${XDG_RUNTIME_DIR}/workbench/gh:/run/gh-broker -v"
 refute "not the supervised one" "workbench-gh/supervised:/run/gh-broker -v"
@@ -71,6 +73,14 @@ run "${wb}" session attach --bogus
 check "an unknown option is refused" 1 err "workbench: session attach: unknown option --bogus"
 run "${wb}" session attach no-such
 check "a session that does not exist" 1 err "workbench: no session no-such (host/workbench session list)"
+WORKBENCH_STATUS_COLORS=claude=pink run "${wb}" session attach "${s}"
+check "a color the status line does not know stops a session coming up" 1 err \
+  "workbench: WORKBENCH_STATUS_COLORS: 'pink' is not a color"
+refute "before its containers start" "podman run"
+ls "${sessions}" >"${__scratch}/before"
+WORKBENCH_STATUS_COLORS=claude=pink run "${wb}" session start claude
+check "nor a session start" 1 err "workbench: WORKBENCH_STATUS_COLORS: 'pink' is not a color"
+assert "which leaves no record" diff "${__scratch}/before" <(ls "${sessions}")
 run "${wb}" session attach "${s}"
 check "attach brings a stopped session back" 0 calls "podman run -d --name workbench-claude-s-${s}"
 check "and resumes its conversation" 0 calls "workbench-claude-s-${s} claude --resume ${id}"

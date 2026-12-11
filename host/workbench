@@ -211,6 +211,15 @@
     WORKBENCH_TZ          the time zone of the workbenches, as podman --tz
                           takes it (America/Toronto, say). Default: local,
                           the host one; L2 stays on UTC
+    WORKBENCH_STATUS_COLORS
+                          the color of each account's Claude Code status
+                          line, as <agent>=<color> pairs, space separated
+                          (say, claude=cyan claude-personal=magenta; no
+                          quotes in the config file): black, red, green,
+                          yellow, blue, magenta, cyan or white, bright- one
+                          of them, or 0 to 255 from the 256 color palette.
+                          It takes effect when the workbench starts.
+                          Default: none, plain
     WORKBENCH_MIRROR      0 to run without the package mirror (docs/LAYERS.md,
                           Package mirror), through which installs and image
                           pulls in L2 and the engine go. Default: 1, on
@@ -300,7 +309,7 @@ load_config() {
   while IFS='=' read -r key value || [ -n "${key}" ]; do
     case "${key}" in
     '' | '#'*) continue ;;
-    WORKBENCH_ROOT | WORKBENCH_TAG | WORKBENCH_TZ | WORKBENCH_VOICE | WORKBENCH_AGENTS | WORKBENCH_ACCOUNTS | WORKBENCH_HISTORY | WORKBENCH_GH_OWNERS | WORKBENCH_GH_SECRET | WORKBENCH_GH_SECRETS | WORKBENCH_SSH_KEY | WORKBENCH_ADB_SERIAL | WORKBENCH_ADB_PACKAGES | WORKBENCH_REGISTRY | WORKBENCH_MIRROR | WORKBENCH_MIRROR_MIN_AGE | WORKBENCH_MIRROR_HEAP | WORKBENCH_DNS | WORKBENCH_SCRUB | WORKBENCH_SCRUB_HOMES | WORKBENCH_SCRUB_SECRETS | WORKBENCH_SCRUB_QUIET) ;;
+    WORKBENCH_ROOT | WORKBENCH_TAG | WORKBENCH_TZ | WORKBENCH_VOICE | WORKBENCH_STATUS_COLORS | WORKBENCH_AGENTS | WORKBENCH_ACCOUNTS | WORKBENCH_HISTORY | WORKBENCH_GH_OWNERS | WORKBENCH_GH_SECRET | WORKBENCH_GH_SECRETS | WORKBENCH_SSH_KEY | WORKBENCH_ADB_SERIAL | WORKBENCH_ADB_PACKAGES | WORKBENCH_REGISTRY | WORKBENCH_MIRROR | WORKBENCH_MIRROR_MIN_AGE | WORKBENCH_MIRROR_HEAP | WORKBENCH_DNS | WORKBENCH_SCRUB | WORKBENCH_SCRUB_HOMES | WORKBENCH_SCRUB_SECRETS | WORKBENCH_SCRUB_QUIET) ;;
     *) die "unknown setting '${key}' in ${CONFIG}" ;;
     esac
     # Set in the environment, even to nothing, wins over the file.
@@ -1917,13 +1926,39 @@ voice_opts() {
   printf '%s\n' --label workbench.voice=ready -v "${dir}:/run/workbench-voice:ro,Z"
 }
 
+# The status line color WORKBENCH_STATUS_COLORS gives the agent and account
+# $1, or nothing. With no $1, only checks every pair: one that is not
+# <agent>=<color>, names no agent, or gives a color the status line does not
+# know stops `up` and a session start before anything starts, rather than
+# leave a line plain unnoticed. Split on spaces, tabs and line ends (a
+# carriage return too), without globbing.
+status_color() {
+  local pairs=() pair name color found=""
+  IFS=$' \t\n\r' read -ra pairs -d '' <<<"${WORKBENCH_STATUS_COLORS:-}" || true
+  for pair in "${pairs[@]}"; do
+    [[ "${pair}" == ?*=?* ]] || die "WORKBENCH_STATUS_COLORS: '${pair}' is not <agent>=<color>"
+    name="${pair%%=*}" color="${pair#*=}"
+    # An agent, or an agent and any account, so a color kept for an account
+    # left out of WORKBENCH_ACCOUNTS for now stops nothing.
+    case " ${KNOWN_AGENTS} " in *" ${name%%-*} "*) ;; *) name="" ;; esac
+    [[ "${name}" =~ ^[a-z]+(-[A-Za-z0-9][A-Za-z0-9_.-]*)?$ ]] ||
+      die "WORKBENCH_STATUS_COLORS: '${pair%%=*}' is not an agent; use ${KNOWN_AGENTS// /, } or one of them with -<account>"
+    [[ "${color}" =~ ^((bright-)?(black|red|green|yellow|blue|magenta|cyan|white)|0|[1-9][0-9]{0,2})$ ]] &&
+      { [[ "${color}" != [0-9]* ]] || [ "${color}" -le 255 ]; } ||
+      die "WORKBENCH_STATUS_COLORS: '${color}' is not a color; use black, red, green, yellow, blue, magenta, cyan, white, bright-<one of them> or 0 to 255"
+    [ "${name}" != "${1:-}" ] || found="${color}"
+  done
+  [ -z "${1:-}" ] || printf '%s\n' "${found}"
+}
+
 # The workbench of one agent. It mounts that agent's state folder and not the
 # other's.
 start_workbench() {
-  local ws="$1" agent="$2" name gitdir=() history=() hist voice=() level=()
+  local ws="$1" agent="$2" name gitdir=() history=() hist voice=() level=() color
   name="$(wb_name "${ws}" "${agent}")"
   check_owner "${name}" "$(ws_label)" "${ws}"
   running "${name}" && return
+  color="$(status_color "${agent}")" || exit 1
   mkdir -p "${DATA}/${agent}" "${KEY_DIR}"
   set_proxy_env "${ws}"
   mapfile -t gitdir < <(ws_mounts "${ws}")
@@ -1950,7 +1985,7 @@ start_workbench() {
     "${gitdir[@]}" \
     -v "${DATA}/${agent}:/home/dev/.$(agent_of "${agent}"):Z" "${history[@]}" \
     -e AIRLOCK_SESSION="${SESSION:-}" -e AIRLOCK_WORKBENCH="${name}" -e AIRLOCK_HOST_HOME="${HOME}" \
-    -e AIRLOCK_WORKSPACE="${ws}" \
+    -e AIRLOCK_WORKSPACE="${ws}" -e AIRLOCK_ACCOUNT="${agent}" -e AIRLOCK_STATUS_COLOR="${color}" \
     --hostname "${name:0:63}" \
     -v "$(gh_dir "${S_LEVEL:-hardened}"):/run/gh-broker" \
     -v "$(adb_dir "${S_LEVEL:-hardened}"):/run/adb-broker:ro" \
@@ -1970,6 +2005,7 @@ cmd_up() {
   # inside command substitutions, where a bad entry would only end that inner shell.
   profiles "${ws}" >/dev/null || exit 1
   egress_sets "${ws}" >/dev/null || exit 1
+  status_color
   case "${ws}/" in
   "${ROOT}"/*) ;;
   *) die "${ws} is not under WORKBENCH_ROOT (${ROOT}); the gh broker could not see it" ;;
@@ -2807,6 +2843,7 @@ session_up() {
   local ws="$1" agent="$2"
   profiles "${ws}" >/dev/null || exit 1
   egress_sets "${ws}" >/dev/null || exit 1
+  status_color
   # No secret scan here: one at every session end covers what changed, and
   # one at the start only held the session up.
   lock_state
@@ -3085,6 +3122,8 @@ cmd_session_start() {
   # history is not mounted in this workspace's workbench.
   [ -z "${resume}" ] || conversation_exists "${ws}" "${agent}" "${resume}" ||
     die "no conversation ${resume} in the history of ${ws}; resume it from the folder it was started in"
+  # And before the record, so a bad color leaves no session behind.
+  status_color
   SESSION="$(session_new_name)"
   d="$(session_dir "${SESSION}")"
   mkdir -p "${d}"
