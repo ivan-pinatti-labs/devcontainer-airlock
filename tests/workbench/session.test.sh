@@ -77,6 +77,10 @@ WORKBENCH_STATUS_COLORS=claude=pink run "${wb}" session attach "${s}"
 check "a color the status line does not know stops a session coming up" 1 err \
   "workbench: WORKBENCH_STATUS_COLORS: 'pink' is not a color"
 refute "before its containers start" "podman run"
+ls "${sessions}" >"${__scratch}/before"
+WORKBENCH_STATUS_COLORS=claude=pink run "${wb}" session start claude
+check "nor a session start" 1 err "workbench: WORKBENCH_STATUS_COLORS: 'pink' is not a color"
+assert "which leaves no record" diff "${__scratch}/before" <(ls "${sessions}")
 run "${wb}" session attach "${s}"
 check "attach brings a stopped session back" 0 calls "podman run -d --name workbench-claude-s-${s}"
 check "and resumes its conversation" 0 calls "workbench-claude-s-${s} claude --resume ${id}"

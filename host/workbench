@@ -1930,10 +1930,11 @@ voice_opts() {
 # $1, or nothing. With no $1, only checks every pair: one that is not
 # <agent>=<color>, names no workbench there can be, or gives a color the
 # status line does not know stops `up` and a session start before anything
-# starts, rather than leave a line plain unnoticed. Split without globbing.
+# starts, rather than leave a line plain unnoticed. Split on any white space,
+# new lines included, without globbing.
 status_color() {
   local pairs=() pair name color found=""
-  read -ra pairs <<<"${WORKBENCH_STATUS_COLORS:-}"
+  read -ra pairs -d '' <<<"${WORKBENCH_STATUS_COLORS:-}" || true
   for pair in "${pairs[@]}"; do
     [[ "${pair}" == ?*=?* ]] || die "WORKBENCH_STATUS_COLORS: '${pair}' is not <agent>=<color>"
     name="${pair%%=*}" color="${pair#*=}"
@@ -3117,6 +3118,8 @@ cmd_session_start() {
   # history is not mounted in this workspace's workbench.
   [ -z "${resume}" ] || conversation_exists "${ws}" "${agent}" "${resume}" ||
     die "no conversation ${resume} in the history of ${ws}; resume it from the folder it was started in"
+  # And before the record, so a bad color leaves no session behind.
+  status_color
   SESSION="$(session_new_name)"
   d="$(session_dir "${SESSION}")"
   mkdir -p "${d}"

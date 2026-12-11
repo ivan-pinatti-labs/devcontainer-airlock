@@ -160,6 +160,8 @@ for bad in cyan claude=purple claude=bright- claude=256 claude=010 'claude=1;31'
   refute "and nothing starts for '${bad}'" "podman run"
 done
 rm "${app}/claude=cyan"
+WORKBENCH_STATUS_COLORS=$'claude=cyan\nclaude-personal=purple' WORKBENCH_ACCOUNTS=personal run "${wb}" up
+check "a pair on a line of its own is checked too" 1 err "workbench: WORKBENCH_STATUS_COLORS: 'purple' is not a color"
 WORKBENCH_STATUS_COLORS="claude-personal=red" run "${wb}" up
 check "an account not in WORKBENCH_ACCOUNTS names no workbench" 1 err \
   "workbench: WORKBENCH_STATUS_COLORS: there is no claude-personal workbench (accounts: none, see WORKBENCH_ACCOUNTS)"
