@@ -135,7 +135,7 @@ export WORKBENCH_TAG=dev WORKBENCH_TZ=America/Toronto WORKBENCH_MIRROR_HEAP=2048
 reset_podman
 touch "${PODMAN_STATE}/secret/gh-devcontainer"
 printf '10.203.1.0/24' >"${PODMAN_STATE}/net/workbench-net-busy"
-WORKBENCH_AGENTS="claude-personal" WORKBENCH_ACCOUNTS=personal run "${wb}" up
+WORKBENCH_STATUS_COLORS="claude=cyan claude-personal=208" WORKBENCH_AGENTS="claude-personal" WORKBENCH_ACCOUNTS=personal run "${wb}" up
 check "the tag names every image" 0 calls "localhost/airlock-l2-engine:dev"
 check "a subnet in use is skipped" 0 calls "podman network create --internal --disable-dns --subnet 10.203.2.0/24 workbench-net-app"
 check "the heap is set" 0 calls "-Xms2048m -Xmx2048m -XX:MaxDirectMemorySize=2048m"
@@ -144,6 +144,18 @@ check "an account's workbench has a login of its own" 0 calls \
   "--label workbench.agent=claude-personal --label workbench.session= --tz=America/Toronto"
 check "mounted as the agent's" 0 calls "-v ${HOME}/.local/share/workbench/claude-personal:/home/dev/.claude:Z"
 check "it runs that agent's image" 0 calls "--entrypoint catatonit localhost/airlock-workbench-claude:dev -- workbench-init"
+check "it knows its account and its status line color" 0 calls \
+  "-e AIRLOCK_ACCOUNT=claude-personal -e AIRLOCK_STATUS_COLOR=208 --hostname"
+for bad in cyan claude=purple claude=bright- claude=256 claude=010 'claude=1;31'; do
+  reset_podman
+  touch "${PODMAN_STATE}/secret/gh-devcontainer"
+  WORKBENCH_STATUS_COLORS="claude-personal=red ${bad}" WORKBENCH_AGENTS=claude run "${wb}" up
+  case "${bad}" in
+  *=*) check "'${bad}' is not a color" 1 err "workbench: WORKBENCH_STATUS_COLORS: '${bad#*=}' is not a color" ;;
+  *) check "'${bad}' is not a pair" 1 err "workbench: WORKBENCH_STATUS_COLORS: '${bad}' is not <workbench>=<color>" ;;
+  esac
+  refute "and no workbench of '${bad}' starts" "--entrypoint catatonit"
+done
 unset WORKBENCH_TAG WORKBENCH_TZ WORKBENCH_MIRROR_HEAP WORKBENCH_MIRROR_MIN_AGE
 
 # Every subnet taken.

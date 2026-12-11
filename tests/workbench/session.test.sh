@@ -49,6 +49,8 @@ check "the clone read only, its own folder in it read write" 0 calls \
   "-v ${app}:${app}:ro,Z -v ${app}/.claude/worktrees/${s}:${app}/.claude/worktrees/${s}:Z"
 assert "that folder is made" test -d "${app}/.claude/worktrees/${s}"
 check "told which session it is" 0 calls "-e AIRLOCK_SESSION=${s} -e AIRLOCK_WORKBENCH=workbench-claude-s-${s}"
+check "the default account, and no color unless one is set" 0 calls \
+  "-e AIRLOCK_ACCOUNT=claude -e AIRLOCK_STATUS_COLOR= --hostname"
 check "the gh broker's hardened socket" 0 calls \
   "-v ${XDG_RUNTIME_DIR}/workbench/gh:/run/gh-broker -v"
 refute "not the supervised one" "workbench-gh/supervised:/run/gh-broker -v"

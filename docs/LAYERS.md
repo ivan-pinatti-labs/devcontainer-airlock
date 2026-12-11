@@ -207,7 +207,9 @@ accounts in `WORKBENCH_ACCOUNTS` (`host/workbench help`): with
 codex-personal` (and their `-shell` targets) start workbenches of their own,
 `workbench-claude-personal-<folder>`, from the same images, with their own
 login folder under `~/.local/share/workbench/`. Each logs in once. `make
-claude` stays the default account.
+claude` stays the default account. The status line names the account, and
+`WORKBENCH_STATUS_COLORS` can color it per account (The coding agents,
+below).
 
 Each workbench keeps its own Claude Code configuration and login: the
 host's `~/.claude/settings.json` carries hooks that run on the host, which a
@@ -558,7 +560,13 @@ files they cannot edit (root owned, read only):
   (`AIRLOCK_WORKBENCH`, the container name), then the folder (`~` for
   your home folder on the host, `...` for `.claude/worktrees`), its branch in a
   repository, the model and its effort, so one terminal can be told from
-  another. It takes the place of a status line of your own. The
+  another. A second line names the account (`claude`, or
+  `claude-personal` with `WORKBENCH_ACCOUNTS=personal`), the agent-policy
+  level (`AGENT_POLICY_MODE`) and the session. `WORKBENCH_STATUS_COLORS`
+  (`host/workbench help`) gives each account a color of its own for both
+  lines, `claude=cyan claude-personal=magenta` say, so a glance tells
+  whose subscription a terminal spends. It takes the place of a status
+  line of your own. The
   container's host name is the same name, so a shell prompt in it,
   Codex's included, shows it too.
 - `/etc/codex/requirements.toml`: Codex keeps its own sandbox (measured
