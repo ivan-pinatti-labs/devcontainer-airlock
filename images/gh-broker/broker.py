@@ -15,9 +15,9 @@ anything not in /etc/gh-broker/allowlist.json, any repository or owner
 outside the allowed owners (-R, --owner, a URL, a search qualifier), flags
 that read a file (a release's assets and a workflow input read from @path
 too), an argument grouping short flags (`-dF`, see grouped below), `pr
-merge --admin`, `pr close --delete-branch`, and every `gh api` write except replying to a
-review comment and the GraphQL mutations the allowlist names (resolving a
-review thread). The exception: the read only commands under public_reads,
+merge --admin`, `pr close --delete-branch`, and every `gh api` write
+except replying to a review comment and the GraphQL mutations the
+allowlist names (resolving a review thread). The exception: the read only commands under public_reads,
 and `gh api` GETs under repos/, may name a repository outside the owners
 when GitHub says it is public.
 
@@ -1077,7 +1077,8 @@ QUERY_OWNER_VAR = re.compile(r"\bowner\s*:\s*\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 # Where a command reads a flag differently: `gh label create -d` is a
-# description, free text, and so is `gh pr close -c`, a comment; `gh pr merge -m` is --merge, which takes no value.
+# description, free text, and so is `gh pr close -c`, a comment; `gh pr
+# merge -m` is --merge, which takes no value.
 TEXT_FLAGS_ADDED = {
     "label create": ("--description", "-d"),
     "label edit": ("--description", "-d"),
