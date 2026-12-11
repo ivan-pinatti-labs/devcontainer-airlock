@@ -580,10 +580,10 @@ def merge_ok(argv):
 
 
 def close_ok(argv):
-    # A person can reopen a closed pull request on GitHub (pr reopen is not
-    # on the allowlist); deleting its branch (-d, --delete-branch, in any
-    # spelling pflag takes) is not undone that way. A comment
-    # that reads like the flag is text, as pflag reads it.
+    # Closing is allowed; deleting the pull request's branch (-d,
+    # --delete-branch, in any spelling pflag takes) is a contents write,
+    # which the token is held to ready and enqueue only. A comment value
+    # is text, as pflag reads it, once grouped has let it through.
     if argv[:2] != ["pr", "close"]:
         return True
     text = free_text(argv)
