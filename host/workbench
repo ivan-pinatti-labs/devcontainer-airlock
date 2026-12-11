@@ -1316,6 +1316,9 @@ proxy_register() {
     rm -f "${f}.prev"
     return 0
   fi
+  # Whatever happens next may reload the proxy with other rules: the copy
+  # is no longer known to be what it runs until the reload succeeds.
+  rm -f "${APPLIED_DIR}/${slug}.conf"
   if ! (start_proxy) || ! proxy_connect "${net}" "$(net_proxy_ip "${net}")" ||
     ! out="$(podman exec "${PROXY}" egress-reload 2>&1)"; then
     [ -z "${out}" ] || printf '%s\n' "${out}" >&2

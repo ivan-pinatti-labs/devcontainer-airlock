@@ -90,6 +90,11 @@ sed -i 's/^sets=.*/sets=python/' "${run_dir}/egress-applied/app.conf"
 run "${wb}" up
 check "one the proxy never reloaded is reloaded" 0 calls "podman exec egress-proxy egress-reload"
 assert "whose copy then matches" cmp -s "${run_dir}/egress/app.conf" "${run_dir}/egress-applied/app.conf"
+rule 'exec egress-proxy egress-reload' 'exit 1'
+sed -i 's/^sets=.*/sets=python/' "${run_dir}/egress-applied/app.conf"
+run "${wb}" up
+unrule
+assert "a reload that fails leaves no copy to trust" test ! -e "${run_dir}/egress-applied/app.conf"
 # cspell:words trunc
 rule 'ps -a --no-trunc *' 'exit 1'
 rule 'network ls --format *Subnets*' 'exit 1'

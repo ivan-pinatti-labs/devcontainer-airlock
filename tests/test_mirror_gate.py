@@ -732,6 +732,49 @@ def test_the_watcher_sets_ready_once_and_says_so(mg, monkeypatch, capsys):
     assert capsys.readouterr().out == "mirror-gate: backend ready\n"
 
 
+def test_the_watcher_holds_requests_again_while_provisioning_runs_again(
+    mg, monkeypatch, tmp_path, capsys
+):
+    ready = tmp_path / "provisioned"
+    monkeypatch.setattr(mg, "READY_FILE", str(ready))
+    monkeypatch.setattr(mg, "backend_ready", lambda: False)
+    mg.READY.set()
+    rounds = []
+
+    def sleep(seconds):
+        rounds.append(mg.READY.is_set())
+        if len(rounds) == 1:
+            ready.write_text("provisioned\n")
+        else:
+            raise StopIteration
+
+    monkeypatch.setattr(mg.time, "sleep", sleep)
+    with pytest.raises(StopIteration):
+        mg.watch_backend()
+    assert rounds == [False, False]
+    assert (
+        capsys.readouterr().out
+        == "mirror-gate: the backend is being provisioned again\n"
+    )
+
+
+def test_the_watcher_leaves_ready_alone_while_the_file_is_there(
+    mg, monkeypatch, tmp_path
+):
+    ready = tmp_path / "provisioned"
+    ready.write_text("provisioned\n")
+    monkeypatch.setattr(mg, "READY_FILE", str(ready))
+    mg.READY.set()
+
+    def sleep(seconds):
+        raise StopIteration
+
+    monkeypatch.setattr(mg.time, "sleep", sleep)
+    with pytest.raises(StopIteration):
+        mg.watch_backend()
+    assert mg.READY.is_set()
+
+
 def test_a_request_waits_for_the_backend_and_goes_through(mg, backend, monkeypatch):
     mg.READY.clear()
     waited = []

@@ -127,9 +127,14 @@ def watch_backend(interval=0.5):
         log("mirror-gate: the routes name no readiness check, so the backend is taken as ready")
         return
     while True:
-        if not READY.is_set() and backend_ready():
-            READY.set()
-            log("mirror-gate: backend ready")
+        if not READY.is_set():
+            if backend_ready():
+                READY.set()
+                log("mirror-gate: backend ready")
+        elif READY_FILE and not os.path.exists(READY_FILE):
+            # A new provisioning started (its file goes first): wait for it.
+            READY.clear()
+            log("mirror-gate: the backend is being provisioned again")
         time.sleep(interval)
 
 
