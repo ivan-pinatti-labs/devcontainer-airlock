@@ -3,9 +3,15 @@
 #
 # Claude Code status line (managed settings): the workbench this session
 # runs in, so a glance tells one terminal from another. Prints, from
-# AIRLOCK_WORKBENCH and the JSON Claude Code passes on stdin:
+# AIRLOCK_WORKBENCH and the JSON Claude Code passes on stdin, then from
+# AIRLOCK_ACCOUNT, AGENT_POLICY_MODE and AIRLOCK_SESSION:
 #
-#   workbench-claude-s-brave-otter | ~/src/pdf-sign-linux/.../brave-otter (feat/x) | Opus, high effort | ssh key 11h
+#   workbench-claude-personal-s-brave-otter | ~/src/pdf-sign-linux/.../brave-otter (feat/x) | Opus, high effort | ssh key 11h
+#   claude-personal | supervised | session brave-otter
+#
+# Both lines in AIRLOCK_STATUS_COLOR when it names a color (host/workbench
+# sets it from WORKBENCH_STATUS_COLORS), so one account's terminals stand
+# apart from another's.
 #
 # It never fails the status line: anything missing is left out.
 set -u
@@ -48,6 +54,36 @@ if [[ "${expires}" =~ ^[0-9]{1,15}$ ]]; then
   fi
 fi
 
-out="${parts[0]}"
-for p in "${parts[@]:1}"; do out+=" | ${p}"; done
-printf '%s\n' "${out}"
+# The account, the agent-policy level and the session, each when known.
+about=()
+[ -z "${AIRLOCK_ACCOUNT:-}" ] || about+=("${AIRLOCK_ACCOUNT}")
+[ -z "${AGENT_POLICY_MODE:-}" ] || about+=("${AGENT_POLICY_MODE}")
+[ -z "${AIRLOCK_SESSION:-}" ] || about+=("session ${AIRLOCK_SESSION}")
+
+# The color as an SGR code: one of the eight names, bright- one of them, or
+# a number of the 256 color palette. Anything else leaves the lines plain,
+# so no other escape reaches the terminal.
+names=(black red green yellow blue magenta cyan white)
+color="${AIRLOCK_STATUS_COLOR:-}"
+sgr=""
+for i in "${!names[@]}"; do
+  [ "${color}" != "${names[i]}" ] || sgr="$((30 + i))"
+  [ "${color}" != "bright-${names[i]}" ] || sgr="$((90 + i))"
+done
+if [[ "${color}" =~ ^(0|[1-9][0-9]{0,2})$ ]] && [ "${color}" -le 255 ]; then
+  sgr="38;5;${color}"
+fi
+
+# show PART...: one line, its parts joined, in the color if there is one.
+show() {
+  local out="$1" p
+  shift
+  for p in "$@"; do out+=" | ${p}"; done
+  if [ -n "${sgr}" ]; then
+    printf '\033[%sm%s\033[0m\n' "${sgr}" "${out}"
+  else
+    printf '%s\n' "${out}"
+  fi
+}
+show "${parts[@]}"
+[ "${#about[@]}" -eq 0 ] || show "${about[@]}"
