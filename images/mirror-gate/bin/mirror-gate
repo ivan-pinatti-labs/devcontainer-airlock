@@ -167,25 +167,28 @@ class Gate(http.server.BaseHTTPRequestHandler):
     def backend(self, path, method=None, headers=None, body=None):
         if not READY.wait(BACKEND_WAIT):
             raise BackendStarting
-        conn = http.client.HTTPConnection(BACKEND.hostname, BACKEND.port or 80, timeout=300)
         h = {k: v for k, v in self.headers.items() if k.lower() not in HOP | {"host", "accept-encoding"}}
         h.update(headers or {})
-        try:
-            conn.request(method or self.command, path, body=body, headers=h)
-        except OSError:
-            # The backend went away (restarted under the gate: refused, or
-            # no host at its address yet): wait for it again rather than
-            # failing every request until it is back. With no readiness
-            # check nothing would see it back, so that is the 502 below.
-            conn.close()
-            if "ready" not in CONF:
-                raise
-            READY.clear()
-            if not READY.wait(BACKEND_WAIT):
-                raise BackendStarting from None
+        retried = False
+        while True:
             conn = http.client.HTTPConnection(BACKEND.hostname, BACKEND.port or 80, timeout=300)
-            conn.request(method or self.command, path, body=body, headers=h)
-        return conn, conn.getresponse()
+            try:
+                conn.request(method or self.command, path, body=body, headers=h)
+            except OSError:
+                # The backend went away (restarted under the gate: refused,
+                # or no host at its address yet): wait for it again rather
+                # than failing every request until it is back. With no
+                # readiness check nothing would see it back, so that is the
+                # 502 below, as is a second failure.
+                conn.close()
+                if "ready" not in CONF or retried:
+                    raise
+                retried = True
+                READY.clear()
+                if not READY.wait(BACKEND_WAIT):
+                    raise BackendStarting from None
+                continue
+            return conn, conn.getresponse()
 
     def rewrite(self, text, route_prefix, target):
         """Backend addresses in an answer, as the client reaches them."""

@@ -917,6 +917,26 @@ def test_a_backend_gone_for_good_is_a_503(mg, monkeypatch):
     assert r.status == 503
 
 
+def test_a_backend_back_but_still_refusing_is_a_502(mg, monkeypatch):
+    conns = []
+
+    class Conn:
+        def __init__(self, host, port, timeout):
+            conns.append(self)
+
+        def request(self, method, path, body=None, headers=None):
+            raise ConnectionRefusedError("refused")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("http.client.HTTPConnection", Conn)
+    monkeypatch.setattr(mg.READY, "wait", lambda timeout: True)
+    r = ask(mg, "GET", "/apk/alpine/v3.22/main/x86_64/APKINDEX.tar.gz")
+    assert r.status == 502
+    assert len(conns) == 2
+
+
 def test_status_says_whether_the_backend_is_ready(mg):
     assert json.loads(ask(mg, "GET", "/_status").body)["backend_ready"] is True
     mg.READY.clear()
