@@ -1319,16 +1319,16 @@ L2 run, engine  ──>  gate (.254 on every workspace network)  ──>  backen
 | provisioning | a one shot run of the gate image each time the backend starts | the mirror network |
 
 A session does not wait for the backend, which takes about twenty seconds to
-boot. The gate starts at once and holds each request until the backend
-lists every repository its routes name (`ready` in the routes file), for
-`BACKEND_WAIT_SECONDS` at most (default 300), then answers 503 with
-`Retry-After`. The provisioning runs in the background meanwhile
+boot. The gate starts at once and holds each request until the backend lists
+every repository its routes name (`ready` in the routes file) and this
+start's provisioning has succeeded (a file it writes in the `mirror-ready`
+volume), for `BACKEND_WAIT_SECONDS` at most (default 300), then answers 503
+with `Retry-After`. The provisioning runs in the background meanwhile
 (`podman logs mirror-provision`). So an install right at the start of a
 session waits for the backend (a client whose own timeout is shorter, such
 as pip's 15 seconds, gives up and retries); one a few seconds later does
-not. A provisioning that failed runs again at the next start, which says
-so. The
-backend fails its DNS lookups at once (`timeout:0`): the mirror network
+not. A provisioning that failed runs again at the next start, which says so.
+The backend fails its DNS lookups at once (`timeout:0`): the mirror network
 has no resolver, and each lookup used to wait out five seconds.
 
 ### What clients see

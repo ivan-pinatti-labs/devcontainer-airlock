@@ -25,6 +25,8 @@ Environment:
   OSV_REFRESH_SECONDS   how often the OSV feeds sync (21600)
   HTTPS_PROXY           the egress proxy, for OSV and the checksum database
   BACKEND_WAIT_SECONDS  how long a request waits for a backend still starting
+  MIRROR_READY_FILE     a file the backend's provisioning writes once it
+                        succeeded; while set and missing, not ready
                         or being provisioned before it is answered 503 (300)
 """
 # cspell:words sumdb
@@ -60,6 +62,7 @@ SUMDB = {"sum.golang.org"}
 # use answers 200, which needs the backend up and its repositories made.
 READY = threading.Event()
 BACKEND_WAIT = float(os.environ.get("BACKEND_WAIT_SECONDS", "300") or 300)
+READY_FILE = os.environ.get("MIRROR_READY_FILE", "")
 
 
 class BackendStarting(Exception):
@@ -92,8 +95,12 @@ def backend_ready():
     API, which answers an anonymous request only once provisioning has run,
     so a backend still booting, or never provisioned, is not ready. A
     repository's own root says nothing: apt ones answer 404 there and docker
-    and yum ones 400, ready or not.
+    and yum ones 400, ready or not. On a backend provisioned before, every
+    repository is listed at once, settings the current provisioning has yet
+    to bring up to date included, so its file (READY_FILE) counts too.
     """
+    if READY_FILE and not os.path.exists(READY_FILE):
+        return False
     conn = http.client.HTTPConnection(BACKEND.hostname, BACKEND.port or 80, timeout=5)
     try:
         conn.request("GET", CONF["ready"], headers={"Accept": "application/json"})

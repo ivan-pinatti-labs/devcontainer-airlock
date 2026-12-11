@@ -703,6 +703,16 @@ def test_a_backend_not_up_or_not_provisioned_is_not_ready(mg, backend, answer):
     assert backend.closed == 1
 
 
+def test_not_ready_until_the_provisioning_says_so(mg, backend, monkeypatch, tmp_path):
+    ready = tmp_path / "provisioned"
+    monkeypatch.setattr(mg, "READY_FILE", str(ready))
+    backend.table[REPOS] = listing(*every_repository(mg))
+    assert not mg.backend_ready()
+    assert backend.requests == []
+    ready.write_text("provisioned\n")
+    assert mg.backend_ready()
+
+
 def test_the_watcher_sets_ready_once_and_says_so(mg, monkeypatch, capsys):
     mg.READY.clear()
     answers = iter([False, True])

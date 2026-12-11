@@ -198,8 +198,16 @@ def stopped(_sig, _frame):
 
 
 def run(argv):
+    """main(), stoppable, and said to the gate (MIRROR_READY_FILE) once it
+    succeeded: the file goes at the start, so the gate waits for this run."""
     signal.signal(signal.SIGTERM, stopped)
-    return main(argv)
+    ready = os.environ.get("MIRROR_READY_FILE")
+    if ready:
+        pathlib.Path(ready).unlink(missing_ok=True)
+    status = main(argv)
+    if ready and not status:
+        pathlib.Path(ready).write_text("provisioned\n")
+    return status
 
 
 if __name__ == "__main__":

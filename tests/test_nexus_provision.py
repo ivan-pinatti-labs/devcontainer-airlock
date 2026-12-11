@@ -353,6 +353,21 @@ def test_main_folds_a_body_over_many_lines(prov, monkeypatch, tmp_path, capsys):
     assert capsys.readouterr().err == f"provision: 500 from http://nexus/x: {folded}\n"
 
 
+@pytest.mark.parametrize(("status", "kept"), [(0, True), (1, False)])
+def test_run_tells_the_gate_once_provisioned(prov, monkeypatch, tmp_path, status, kept):
+    ready = tmp_path / "provisioned"
+    ready.write_text("from an earlier run\n")
+    monkeypatch.setenv("MIRROR_READY_FILE", str(ready))
+    monkeypatch.setattr(prov.signal, "signal", lambda sig, handler: None)
+    seen = []
+    monkeypatch.setattr(
+        prov, "main", lambda argv: seen.append(ready.exists()) or status
+    )
+    assert prov.run([]) == status
+    assert seen == [False]  # gone while this run works
+    assert ready.exists() is kept
+
+
 def test_run_sets_the_stop_handler_then_provisions(prov, monkeypatch):
     """In the background as its container's first process, it would ignore a
     stop and hold the last session's end for podman's whole timeout."""

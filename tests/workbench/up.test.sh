@@ -53,9 +53,9 @@ check "the backend runs at .10, with the default heap" 0 calls \
   "podman run -d --name mirror-nexus --network workbench-net-airlock-mirror:ip=10.203.2.10 --dns-option timeout:0 --dns-option attempts:1 --cap-drop=all --security-opt no-new-privileges -v mirror-nexus-data:/nexus-data -e INSTALL4J_ADD_VM_PARAMS=-Xms1024m -Xmx1024m -XX:MaxDirectMemorySize=1024m"
 check "and is provisioned, in the background" 0 calls "podman run -d --name mirror-provision"
 check "through the proxy" 0 calls \
-  "podman run -d --name mirror-provision --network workbench-net-airlock-mirror --add-host mirror-nexus:10.203.2.10 --cap-drop=all --security-opt no-new-privileges -v mirror-nexus-data:/nexus-data:ro -v mirror-admin:/var/lib/mirror-admin:U -e NEXUS_URL=http://mirror-nexus:8081 -e UPSTREAM_PROXY=10.203.2.2:8888 localhost/airlock-mirror-gate:local"
+  "podman run -d --name mirror-provision --network workbench-net-airlock-mirror --add-host mirror-nexus:10.203.2.10 --cap-drop=all --security-opt no-new-privileges -v mirror-nexus-data:/nexus-data:ro -v mirror-admin:/var/lib/mirror-admin:U -v mirror-ready:/var/lib/mirror-ready:U -e MIRROR_READY_FILE=/var/lib/mirror-ready/provisioned -e NEXUS_URL=http://mirror-nexus:8081 -e UPSTREAM_PROXY=10.203.2.2:8888 localhost/airlock-mirror-gate:local"
 check "the gate runs at .254" 0 calls \
-  "podman run -d --name mirror-gate --network workbench-net-airlock-mirror:ip=10.203.2.254 --add-host mirror-nexus:10.203.2.10 --cap-drop=all --security-opt no-new-privileges --read-only --tmpfs /tmp -v mirror-osv:/var/lib/mirror-gate/osv:U -e HTTPS_PROXY=http://10.203.2.2:8888 -e https_proxy=http://10.203.2.2:8888 -e MIN_AGE_DAYS=0 localhost/airlock-mirror-gate:local"
+  "podman run -d --name mirror-gate --network workbench-net-airlock-mirror:ip=10.203.2.254 --add-host mirror-nexus:10.203.2.10 --cap-drop=all --security-opt no-new-privileges --read-only --tmpfs /tmp -v mirror-osv:/var/lib/mirror-gate/osv:U -v mirror-ready:/var/lib/mirror-ready:ro -e MIRROR_READY_FILE=/var/lib/mirror-ready/provisioned -e HTTPS_PROXY=http://10.203.2.2:8888 -e https_proxy=http://10.203.2.2:8888 -e MIN_AGE_DAYS=0 localhost/airlock-mirror-gate:local"
 check "and joins the workspace at .254" 0 calls "podman network connect --ip 10.203.1.254 workbench-net-app mirror-gate"
 assert "the workspace is the mirror's" grep -qx "${ws}" "${run_dir}/mirror/app.ws"
 
