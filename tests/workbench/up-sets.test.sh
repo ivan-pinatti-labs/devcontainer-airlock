@@ -170,6 +170,14 @@ touch "${PODMAN_STATE}/secret/gh-devcontainer"
 WORKBENCH_STATUS_COLORS=$'claude-personal=red\r\nclaude=cyan\r\ncodex-home-2.b=blue\r\n' WORKBENCH_AGENTS=claude run "${wb}" up
 check "a color kept for an account not in WORKBENCH_ACCOUNTS stops nothing, an account may hold - and ., and line ends may be CRLF" 0 calls \
   "-e AIRLOCK_ACCOUNT=claude -e AIRLOCK_STATUS_COLOR=cyan --hostname"
+reset_podman
+touch "${PODMAN_STATE}/secret/gh-devcontainer"
+mkdir -p "${HOME}/.config/workbench"
+assert "no config file of the test's own is overwritten" test ! -e "${HOME}/.config/workbench/config"
+printf 'WORKBENCH_STATUS_COLORS=claude=bright-green codex=33\n' >"${HOME}/.config/workbench/config"
+WORKBENCH_AGENTS=claude run "${wb}" up
+check "read from the config file too" 0 calls "-e AIRLOCK_ACCOUNT=claude -e AIRLOCK_STATUS_COLOR=bright-green --hostname"
+rm "${HOME}/.config/workbench/config"
 unset WORKBENCH_TAG WORKBENCH_TZ WORKBENCH_MIRROR_HEAP WORKBENCH_MIRROR_MIN_AGE
 
 # Every subnet taken.
