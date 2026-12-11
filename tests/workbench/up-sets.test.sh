@@ -167,8 +167,8 @@ WORKBENCH_STATUS_COLORS=$'claude=cyan\nclaude-personal=purple' WORKBENCH_ACCOUNT
 check "a pair on a line of its own is checked too" 1 err "workbench: WORKBENCH_STATUS_COLORS: 'purple' is not a color"
 reset_podman
 touch "${PODMAN_STATE}/secret/gh-devcontainer"
-WORKBENCH_STATUS_COLORS=$'claude-personal=red\r\nclaude=cyan\r\n' WORKBENCH_AGENTS=claude run "${wb}" up
-check "a color kept for an account not in WORKBENCH_ACCOUNTS stops nothing, and line ends may be CRLF" 0 calls \
+WORKBENCH_STATUS_COLORS=$'claude-personal=red\r\nclaude=cyan\r\ncodex-home-2.b=blue\r\n' WORKBENCH_AGENTS=claude run "${wb}" up
+check "a color kept for an account not in WORKBENCH_ACCOUNTS stops nothing, an account may hold - and ., and line ends may be CRLF" 0 calls \
   "-e AIRLOCK_ACCOUNT=claude -e AIRLOCK_STATUS_COLOR=cyan --hostname"
 unset WORKBENCH_TAG WORKBENCH_TZ WORKBENCH_MIRROR_HEAP WORKBENCH_MIRROR_MIN_AGE
 

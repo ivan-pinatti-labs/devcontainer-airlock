@@ -1941,7 +1941,7 @@ status_color() {
     # An agent, or an agent and any account, so a color kept for an account
     # left out of WORKBENCH_ACCOUNTS for now stops nothing.
     case " ${KNOWN_AGENTS} " in *" ${name%%-*} "*) ;; *) name="" ;; esac
-    [[ "${name}" =~ ^[a-z]+(-[A-Za-z0-9_]+)?$ ]] ||
+    [[ "${name}" =~ ^[a-z]+(-[A-Za-z0-9][A-Za-z0-9_.-]*)?$ ]] ||
       die "WORKBENCH_STATUS_COLORS: '${pair%%=*}' is not an agent; use ${KNOWN_AGENTS// /, } or one of them with -<account>"
     [[ "${color}" =~ ^((bright-)?(black|red|green|yellow|blue|magenta|cyan|white)|0|[1-9][0-9]{0,2})$ ]] &&
       { [[ "${color}" != [0-9]* ]] || [ "${color}" -le 255 ]; } ||

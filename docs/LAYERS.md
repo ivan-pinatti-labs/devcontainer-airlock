@@ -207,9 +207,9 @@ accounts in `WORKBENCH_ACCOUNTS` (`host/workbench help`): with
 codex-personal` (and their `-shell` targets) start workbenches of their own,
 `workbench-claude-personal-<folder>`, from the same images, with their own
 login folder under `~/.local/share/workbench/`. Each logs in once. `make
-claude` stays the default account. The status line names the account, and
-`WORKBENCH_STATUS_COLORS` can color it per account (The coding agents,
-below).
+claude` stays the default account. Claude Code's status line names the
+account, and `WORKBENCH_STATUS_COLORS` can color it per account (The
+coding agents, below); Codex has no such line.
 
 Each workbench keeps its own Claude Code configuration and login: the
 host's `~/.claude/settings.json` carries hooks that run on the host, which a

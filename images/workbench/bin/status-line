@@ -6,7 +6,7 @@
 # AIRLOCK_WORKBENCH and the JSON Claude Code passes on stdin, then from
 # AIRLOCK_ACCOUNT, AGENT_POLICY_MODE and AIRLOCK_SESSION:
 #
-#   workbench-claude-s-brave-otter | ~/src/pdf-sign-linux/.../brave-otter (feat/x) | Opus, high effort | ssh key 11h
+#   workbench-claude-personal-s-brave-otter | ~/src/pdf-sign-linux/.../brave-otter (feat/x) | Opus, high effort | ssh key 11h
 #   claude-personal | supervised | session brave-otter
 #
 # Both lines in AIRLOCK_STATUS_COLOR when it names a color (host/workbench
