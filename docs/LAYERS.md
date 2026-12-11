@@ -1341,11 +1341,11 @@ more if the backend goes away under it), and a request that makes two calls
 each, then answers 503 with `Retry-After`. The provisioning runs in the
 background meanwhile (`podman logs mirror-provision`). So an install right
 at the start of a session waits for the backend (a client whose own timeout
-is shorter, such as pip's 15 seconds, gives up and retries); one a few
-seconds later does not. A provisioning that failed runs again at the next
-start, which says so. The backend fails its DNS lookups at once
-(`timeout:0`): the mirror network has no resolver, and each lookup used to
-wait out five seconds.
+is shorter, such as pip's 15 seconds, gives up and retries); one made once
+the backend is ready does not wait at all. A provisioning that failed runs
+again at the next start, which says so. The backend fails its DNS lookups at
+once (`timeout:0`): the mirror network has no resolver, and each lookup used
+to wait out five seconds.
 
 ### What clients see
 
