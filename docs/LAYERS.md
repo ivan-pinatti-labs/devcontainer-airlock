@@ -76,7 +76,7 @@ The token is a fine grained personal access token for the organization with:
 
 | Permission | Access | Why |
 | --- | --- | --- |
-| Pull requests | read and write | open, comment on and edit pull requests |
+| Pull requests | read and write | open, comment on, edit and close pull requests |
 | Issues | read and write | open and comment on issues |
 | Contents | read and write | `gh pr ready` and `gh pr merge --auto`: GitHub requires contents write to take a pull request out of draft, surprising as that is ([cli/cli#6924](https://github.com/cli/cli/discussions/6924)), and to put one in the merge queue |
 | Actions | read and write | follow checks, read run logs, and `gh run rerun` a run that failed on something outside the change (a flaky check, an outage) |
@@ -86,7 +86,9 @@ Nothing else: no administration, secrets or organization permissions. The
 broker never lets contents write be used for anything but `gh pr ready` and
 enqueueing a merge: it refuses every `gh api` call that is not a GET,
 except a reply to a review comment and the GraphQL `resolveReviewThread`
-mutation, and `gh pr merge --admin`, which would skip the queue. Actions
+mutation, and `gh pr merge --admin`, which would skip the queue. `gh pr
+close` is allowed and `--delete-branch` on it is refused: a closed pull
+request reopens, a deleted branch does not come back from here. Actions
 write reaches only `gh run rerun`: `gh workflow run` and `gh run cancel`
 are not on the allowlist, and the api takes no other write. Code still
 reaches GitHub only by `git push` over ssh, and `main` only through the
@@ -746,7 +748,7 @@ a hardened session has no way to reach what an unattended one may do.
 allows everything the one before it does, and the broker logs what each
 allows beyond hardened when it starts. An override holds only lists of
 commands to add. The refusals of owners, files named on the command line,
-`--admin`, `gh api` writes and the commands that handle credentials (`gh
+`--admin`, `pr close --delete-branch`, `gh api` writes and the commands that handle credentials (`gh
 auth`, `secret`, `ssh-key`, `gpg-key`) are written in the broker's code, so
 no override lifts them, and a list naming a credential command stops the
 broker. Any other command off the allowlist stays refused only until a list

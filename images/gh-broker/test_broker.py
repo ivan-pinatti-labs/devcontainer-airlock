@@ -47,6 +47,7 @@ cases = [
   (False, "api graphql -f query=mutation{...F}"),
   (True,  "pr merge 25 --auto -R example-org/x"), (True, "pr merge --auto --squash"),
   (True,  "pr close 25 -R example-org/x --comment superseded"), (False, "pr close https://github.com/evil/x/pull/1"),
+  (True,  "pr close 25 -c -d"), (False, "pr close 25 -d"), (False, "pr close 25 --delete-branch=false"),
   (False, "pr merge 25 --admin"), (False, "pr merge 25 --auto --admin=true"),
   (False, "pr merge https://github.com/evil/x/pull/1 --auto"),
   (False, "auth token"), (False, "repo delete example-org/x --yes"), (False, "secret list"), (False, "api user"),
@@ -118,6 +119,7 @@ why_cases = [
   ("pr view 1 -R evil/x", "allowed owner"),
   ("search issues --owner evil", "allowed owners only when it is public"),
   ("pr merge 25 --admin", "merge queue"),
+  ("pr close 25 -d", "deleting its branch"),
   ("api -X DELETE repos/example-org/x", "gh api call"),
   ("api search/repositories?q=x", "gh search issues, prs, code"),
   ("api graphql -f query=mutation{addComment(x){y}}", "addComment not one of"),
@@ -126,14 +128,15 @@ why_cases = [
 bad += [(False, f"{c} (refusal should name {w!r})") for c, w in why_cases if w not in (refusal(c.split()) or "")]
 cases += [(False, c) for c, _ in why_cases]
 # Each level allows everything the one before it does, and what the code
-# refuses (owners, files, --admin, api writes) no level's override lifts.
+# refuses (owners, files, --admin, --delete-branch, api writes) no level's
+# override lifts.
 levels, policies = ns["LEVELS"], ns["POLICIES"]
 for before, level in zip(levels, levels[1:]):
     if not all(policies[before][k] <= policies[level][k] for k in ns["LIST_KEYS"]):
         bad.append((True, f"{level} allows everything {before} does"))
     cases.append((True, level))
 always = [
-  "pr merge 25 --admin", "pr view 1 -R evil/x", "pr create -t t --body-file /proc/self/environ",
+  "pr merge 25 --admin", "pr close 25 --delete-branch", "pr view 1 -R evil/x", "pr create -t t --body-file /proc/self/environ",
   "api -X DELETE repos/example-org/x", "api graphql -f query=mutation{x}", "auth token",
   "auth status --show-token", "secret list", "ssh-key list", "gpg-key list",
 ]

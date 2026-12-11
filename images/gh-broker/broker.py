@@ -15,7 +15,7 @@ anything not in /etc/gh-broker/allowlist.json, any repository or owner
 outside the allowed owners (-R, --owner, a URL, a search qualifier), flags
 that read a file (a release's assets and a workflow input read from @path
 too), an argument grouping short flags (`-dF`, see grouped below), `pr
-merge --admin`, and every `gh api` write except replying to a
+merge --admin`, `pr close --delete-branch`, and every `gh api` write except replying to a
 review comment and the GraphQL mutations the allowlist names (resolving a
 review thread). The exception: the read only commands under public_reads,
 and `gh api` GETs under repos/, may name a repository outside the owners
@@ -32,7 +32,8 @@ its own level's folder, so the level a request is held to is the socket it
 came in on, never anything the request says. allowlist.json is the hardened
 list; allowlist.<level>.json adds to the level before it, so each level
 allows everything the one before it does. The refusals written in the code
-below (owners, files, --admin, api writes) hold at every level.
+below (owners, files, --admin, --delete-branch, api writes) hold at every
+level.
 """
 import json
 import os
@@ -578,6 +579,19 @@ def merge_ok(argv):
     return not any(a == "--admin" or a.startswith("--admin=") for a in argv)
 
 
+def close_ok(argv):
+    # Closing a pull request is undone by reopening it; deleting its branch
+    # (-d, --delete-branch, in any spelling pflag takes) is not. A comment
+    # that reads like the flag is text, as pflag reads it.
+    if argv[:2] != ["pr", "close"]:
+        return True
+    text = free_text(argv)
+    return not any(
+        i not in text and (a == "-d" or a.startswith(("-d=", "--delete-branch")))
+        for i, a in enumerate(argv)
+    )
+
+
 # `gh pr review` is only ever an approval of a dependency bot's pull request,
 # at whichever level lists it, and the broker sends it itself (bot_approval)
 # rather than running gh. The bots whose pull requests it approves:
@@ -1033,6 +1047,9 @@ def refusal(argv, level="hardened"):
                 " workbench gh does for a --body-file path")
     if not merge_ok(argv):
         return "--admin merges around the merge queue"
+    if not close_ok(argv):
+        return ("closing a pull request is allowed, deleting its branch is not:"
+                " drop -d/--delete-branch")
     if not workflow_ok(argv):
         return ("an input read from a file (-F key=@path) would be read here, beside"
                 " the token; give its value (-f key=value)")
@@ -1060,8 +1077,12 @@ QUERY_OWNER_VAR = re.compile(r"\bowner\s*:\s*\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 # Where a command reads a flag differently: `gh label create -d` is a
-# description, free text; `gh pr merge -m` is --merge, which takes no value.
-TEXT_FLAGS_ADDED = {"label create": ("--description", "-d"), "label edit": ("--description", "-d")}
+# description, free text, and so is `gh pr close -c`, a comment; `gh pr merge -m` is --merge, which takes no value.
+TEXT_FLAGS_ADDED = {
+    "label create": ("--description", "-d"),
+    "label edit": ("--description", "-d"),
+    "pr close": ("--comment", "-c"),
+}
 TEXT_FLAGS_REMOVED = {"pr merge": ("-m",)}
 
 

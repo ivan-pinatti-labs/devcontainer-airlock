@@ -154,6 +154,15 @@ CASES = [
     (True, "pr merge --auto --squash"),
     (False, "pr merge 25 --admin"),
     (False, "pr merge 25 --auto --admin=true"),
+    (True, "pr close 25 -R example-org/x --comment superseded"),
+    (True, "pr close 25 -R example-org/x -c -d"),
+    (True, "pr close 25 -R example-org/x --comment=--delete-branch"),
+    (False, "pr close 25 -R example-org/x -d"),
+    (False, "pr close 25 -R example-org/x --delete-branch"),
+    (False, "pr close 25 -R example-org/x --delete-branch=true"),
+    (False, "pr close 25 -R example-org/x -d=true"),
+    (False, "pr close 25 -R example-org/x -cd"),
+    (False, "pr close https://github.com/evil/x/pull/1"),
     (False, "pr merge https://github.com/evil/x/pull/1 --auto"),
     (False, "auth token"),
     (False, "repo delete example-org/x --yes"),
@@ -430,6 +439,7 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         ),
         ("search code x repo:upstream/hidden", "only when it is public"),
         ("pr merge 25 --admin", "merge queue"),
+        ("pr close 25 -d", "deleting its branch"),
         ("api -X DELETE repos/example-org/x", "gh api call"),
         ("pr create -t t -dF -", "-dF is a short flag followed by more characters"),
         # The gh api refusals that read as a broker bug say what to do
@@ -883,6 +893,7 @@ def test_an_override_outside_its_form_stops_the_broker(monkeypatch, override, wh
 # What the code refuses, no level's list can lift.
 ALWAYS_REFUSED = [
     "pr merge 25 --admin",
+    "pr close 25 --delete-branch",
     "pr view 1 -R evil/x",
     "pr create -t t --body-file /proc/self/environ",
     "api -X DELETE repos/example-org/x",
