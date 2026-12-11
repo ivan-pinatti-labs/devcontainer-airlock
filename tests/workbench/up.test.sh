@@ -85,10 +85,11 @@ check "a second up finds everything running" 0 out "workbench: up for ${ws}"
 refute "and starts nothing" "podman run -d"
 refute "nor connects anything again" "podman network connect"
 refute "nor reloads a registration that did not change" "podman exec egress-proxy egress-reload"
-sed -i 's/^sets=.*/sets=python/' "${run_dir}/egress/app.conf"
+# As if an earlier up wrote the registration and stopped before the reload.
+sed -i 's/^sets=.*/sets=python/' "${run_dir}/egress-applied/app.conf"
 run "${wb}" up
-check "one that did is reloaded" 0 calls "podman exec egress-proxy egress-reload"
-assert "back to the workspace's sets" grep -qx "sets=python,node" "${run_dir}/egress/app.conf"
+check "one the proxy never reloaded is reloaded" 0 calls "podman exec egress-proxy egress-reload"
+assert "whose copy then matches" cmp -s "${run_dir}/egress/app.conf" "${run_dir}/egress-applied/app.conf"
 # cspell:words trunc
 rule 'ps -a --no-trunc *' 'exit 1'
 rule 'network ls --format *Subnets*' 'exit 1'

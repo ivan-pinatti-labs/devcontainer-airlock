@@ -439,6 +439,9 @@ GH_DIR="${RUN}/workbench/gh"
 GH_LEVELS="${RUN}/workbench-gh"
 # The workspaces the egress proxy serves, one file each, which it reads.
 EGRESS_DIR="${RUN}/workbench/egress"
+# A copy of each registration as the proxy last reloaded it, outside the
+# folder it reads, so one written but never reloaded is never taken as live.
+APPLIED_DIR="${RUN}/workbench/egress-applied"
 MIRROR_DIR="${RUN}/workbench/mirror"
 SSH_DIR="${RUN}/devcontainer-ssh"
 # When the ssh key goes (unlock_key), in a folder of its own that the
@@ -1307,9 +1310,9 @@ proxy_register() {
   # The reload's own report (squid parsing its configuration) is shown only
   # when it fails; otherwise it would fill the terminal on every start.
   local out=""
-  # Unchanged, on a proxy already running and on the network: its rules are
-  # already loaded, and a reload would only cost time.
-  if [ -f "${f}.prev" ] && cmp -s "${f}" "${f}.prev" && running "${PROXY}" && proxy_on "${net}"; then
+  # As the proxy last reloaded it, and that proxy still running and on the
+  # network: its rules are loaded, and a reload would only cost time.
+  if cmp -s "${f}" "${APPLIED_DIR}/${slug}.conf" && running "${PROXY}" && proxy_on "${net}"; then
     rm -f "${f}.prev"
     return 0
   fi
@@ -1326,6 +1329,8 @@ proxy_register() {
     die "the egress proxy could not take ${ws} (sets: ${sets}); its previous rules, if any, are back, and the other workspaces keep theirs"
   fi
   rm -f "${f}.prev"
+  mkdir -p "${APPLIED_DIR}"
+  cp "${f}" "${APPLIED_DIR}/${slug}.conf"
 }
 
 # The proxy on network $1 at address $2, unless it is there already.
@@ -1377,7 +1382,7 @@ check_sets() {
 # Take a workspace off the proxy: its rules first, then the network.
 proxy_leave() {
   local ws="$1"
-  rm -f "${EGRESS_DIR}/$(unit "${ws}").conf"
+  rm -f "${EGRESS_DIR}/$(unit "${ws}").conf" "${APPLIED_DIR}/$(unit "${ws}").conf"
   running "${PROXY}" || return 0
   podman exec "${PROXY}" egress-reload >/dev/null 2>&1 || true
   podman network disconnect -f "$(net_name "${ws}")" "${PROXY}" >/dev/null 2>&1 || true
@@ -2737,6 +2742,7 @@ stop_shared() {
   podman rm -f -t 5 mirror-provision mirror-gate mirror-nexus gh-broker review-broker adb-broker devcontainer-ssh-agent >/dev/null 2>&1 || true
   podman rm -f -t 5 "${PROXY}" >/dev/null 2>&1 || true
   rm -f "${EGRESS_DIR}/airlock-mirror.conf" "${EGRESS_DIR}/airlock-review.conf"
+  rm -rf "${APPLIED_DIR}"
   podman network rm "${MIRROR_NET}" "${REVIEW_NET}" >/dev/null 2>&1 || true
 }
 
