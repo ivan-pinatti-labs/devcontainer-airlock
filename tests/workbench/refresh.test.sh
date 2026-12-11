@@ -81,7 +81,11 @@ check "saying the ssh-agent forgot the key" 0 err \
   "workbench: the ssh-agent holds no key now; host/workbench unlock (make unlock) before a git push"
 assert "right after saying it restarted" test "$(grep -A1 'restarted devcontainer-ssh-agent' "${__scratch}/err" | tail -n 1)" = \
   "workbench: the ssh-agent holds no key now; host/workbench unlock (make unlock) before a git push"
-check "the gate on the networks registered with it, after provisioning" 0 err "workbench: provisioning the package mirror"
+check "the mirror provisioned again" 0 calls "podman run -d --name mirror-provision"
+check "the gate on the networks registered with it" 0 calls "podman run -d --name mirror-gate --network workbench-net-airlock-mirror:ip="
+assert "after the provisioning started" test \
+  "$(grep -n -m1 'podman run -d --name mirror-provision' "${STUB_LOG}" | cut -d: -f1)" -lt \
+  "$(grep -n -m1 'podman run -d --name mirror-gate' "${STUB_LOG}" | cut -d: -f1)"
 refute "the mirror's backend, pinned by digest, is kept" "podman run -d --name mirror-nexus"
 assert "the proxy before the gate, which goes out through it" \
   test "$(grep -n 'restarted' "${__scratch}/err" | head -n 1 | cut -d: -f3-)" = " restarted egress-proxy on the new localhost/airlock-egress-proxy:local"

@@ -15,8 +15,7 @@ finding says "rotate it".
 
 | When | What it looks at | What it changes |
 | --- | --- | --- |
-| A session ends (`make claude` exiting, `make stop-<name>`) | files new or changed since the last scan, with that session's conversation counted as ended | redacts what no session holds, reports the rest |
-| `make scrub` | every file | the same |
+| `make scrub` | every file | redacts what no session holds, reports the rest |
 | `make scrub-check` | every file | nothing: a dry run, see below |
 | `make scrub-list` | the ledger | nothing: the secrets still to rotate, see below |
 | `make scrub-show ID=<n>` | the files that secret was found in | nothing: the text around its placeholder, see below |
@@ -29,20 +28,16 @@ cannot be redacted in others has two: what was redacted is said once the
 files are replaced, after the rest (and a file that changed meanwhile is
 said to still hold it, with its number).
 `make scrub` and `make scrub-check` then list every secret found before and
-not rotated yet; a session end only counts them (and the secrets
-waiting for a running session or that cannot be redacted), and says each
-secret it redacted just then, which for the few files changed since the
-last scan is usually none or a handful. After rotating,
+not rotated yet. After rotating,
 `make scrub-rotated ID=<n>` takes a secret off the list; `ID="3 5 8"` takes
 several, `ID=all` every one (for false positives, or after rotating them
 all). The GitHub token, the ssh key and the values of the files in
 `WORKBENCH_SCRUB_SECRETS` are taken off on their own, once the value the
 host holds changes.
 
-The first scan reads all the history there is, which can take minutes, so a
-session end does not run it: until `make scrub` (or
-`make scrub-check`, which keeps nothing, so it does not count) has run once,
-it only says so. Run `make scrub-check` first to see what the first
+The scan reads all the history there is, which can take minutes, so it runs
+only when asked for: never at a session's start or end, which it once held
+up for minutes. Run `make scrub-check` first to see what the first
 `make scrub` would change.
 
 ### One folder at a time
@@ -69,8 +64,7 @@ against what each conversation recorded:
   at them.
 
 The secrets still to rotate it lists are those found in the files it
-looked at. The index keeps what it knew of every other file, so the next
-session end goes on as before. A workbench's own folder records the
+looked at. A workbench's own folder records the
 paths inside the workbench, so give the folder as the workbench saw it to
 reach those.
 
@@ -143,12 +137,8 @@ It also lists the secrets already in the ledger and not rotated. The
 values themselves are never printed, only their rule and last four
 characters.
 
-There is no scan at session start: it held every session up (half a
-minute with a long history), and the end of each session already covers
-what changed. A scan at session end never fails the session's exit: if it
-fails, it says so and the stop goes on. `WORKBENCH_SCRUB=0` turns it off;
-`make scrub` still works. Only one scan runs at a time; one started while
-another runs is skipped (`make scrub` waits instead).
+Only one scan runs at a time; `make scrub` started while another runs
+waits for it.
 
 ## Where it looks
 
@@ -171,7 +161,8 @@ credentials on purpose, or nothing an agent printed.
 ## What counts as live
 
 A file a session may still write is read and reported, never written. It is
-redacted by the first scan after its session ends.
+redacted by the first `make scrub` after its session ends and, in a host
+folder, after `WORKBENCH_SCRUB_QUIET` minutes without a write (below).
 
 - A file any process holds open.
 - In a workbench's own folder: everything, while a workbench of that agent
@@ -185,8 +176,7 @@ redacted by the first scan after its session ends.
   in a `WORKBENCH_HISTORY` folder that a workspace workbench mounts, while
   that workbench runs.
 - In a host folder, a file written in the last `WORKBENCH_SCRUB_QUIET`
-  minutes (default 10), unless it belongs to the conversation that just
-  ended. That covers a host session the rules above cannot see, such as a
+  minutes (default 10). That covers a host session the rules above cannot see, such as a
   Codex run on the host.
 
 ## Detection
@@ -303,8 +293,7 @@ under a key made there once (mode 0600), the rule, its last four
 characters, when it was first and last seen, the files it was found in, and
 whether it is open or rotated. The same secret found again adds to its
 entry; found in a new file after it was marked rotated, it is open again.
-The folder also holds the size and time of every file already scanned, so a
-session end only looks at what changed.
+The folder also holds the size and time of every file already scanned.
 
 ## How it is isolated
 
@@ -325,7 +314,6 @@ other setting (`host/workbench help`):
 
 | Setting | Default | What |
 | --- | --- | --- |
-| `WORKBENCH_SCRUB` | `1` | `0`: no scan at session end |
 | `WORKBENCH_SCRUB_HOMES` | none | more `<agent>=<folder>` pairs to look in |
 | `WORKBENCH_SCRUB_SECRETS` | none | files of KEY=value lines whose values are secrets |
 | `WORKBENCH_SCRUB_QUIET` | `10` | minutes a host file must go unwritten to count as ended |

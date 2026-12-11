@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime
 import email.message
+import http.client
 import io
 import json
 import sys
@@ -53,6 +54,9 @@ def mg(monkeypatch):
         feeds[eco]._add(f"MAL-{name}", json.dumps({"affected": [affected]}))
         feeds[eco]._index()
     monkeypatch.setattr(osvdb, "FEEDS", feeds)
+    # The request tests are about a backend that is up; the readiness tests
+    # below clear this themselves.
+    module.READY.set()
     return module
 
 
@@ -333,7 +337,7 @@ def test_relay_head_with_length(mg, backend):
 
 
 def test_backend_error_is_a_502(mg, backend, capsys):
-    backend.table = {"/repository/apt-ubuntu/a": ConnectionRefusedError("refused")}
+    backend.table = {"/repository/apt-ubuntu/a": OSError("refused")}
     r = ask(mg, "GET", "/apt/ubuntu/a")
     assert r.status == 502
     assert b"backend error: refused" in r.body
@@ -341,7 +345,7 @@ def test_backend_error_is_a_502(mg, backend, capsys):
 
 
 def test_backend_error_with_the_client_gone(mg, backend):
-    backend.table = {"/repository/apt-ubuntu/a": ConnectionRefusedError("refused")}
+    backend.table = {"/repository/apt-ubuntu/a": OSError("refused")}
 
     class Gone(io.BytesIO):
         def write(self, data):
@@ -640,7 +644,8 @@ def test_main(mg, monkeypatch):
     monkeypatch.setenv("MIRROR_PORT", "9000")
     mg.main()
     assert started[0] == (osvdb.refresh_forever, (60,))
-    assert [args[0] for _, args in started[1:]] == [5000, 5001]
+    assert started[1] == (mg.watch_backend, ())
+    assert [args[0] for _, args in started[2:]] == [5000, 5001]
     assert served == [9000]
     with pytest.raises(SystemExit) as e:
         handlers[mg.signal.SIGTERM]()
@@ -654,3 +659,330 @@ def test_min_age_from_the_environment(monkeypatch):
     monkeypatch.setenv("MIN_AGE_DAYS", "3")
     assert load("images/mirror-gate/bin/mirror-gate", "mirror_gate_aged").MIN_AGE == 3.0
     assert urllib.parse.urlsplit(BACKEND).port == 8081
+
+
+# -- the backend still starting ---------------------------------------------
+
+REPOS = "/service/rest/v1/repositories"
+
+
+def listing(*names):
+    return Resp(200, json.dumps([{"name": n} for n in names]).encode())
+
+
+def every_repository(mg):
+    return sorted(mg.backend_names())
+
+
+def test_the_backend_is_ready_once_it_lists_every_repository_routed(mg, backend):
+    names = every_repository(mg)
+    assert {"npm", "pypi", "docker-hub", "ghcr", "apt-ubuntu"} <= set(names)
+    backend.table[REPOS] = listing(*names, "an-extra-one")
+    assert mg.backend_ready()
+    assert backend.requests[-1][:2] == ("GET", REPOS)
+    assert backend.closed == 1
+
+
+def test_one_repository_missing_is_not_ready(mg, backend):
+    backend.table[REPOS] = listing(*every_repository(mg)[1:])
+    assert not mg.backend_ready()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        Resp(401),  # not provisioned yet: no anonymous access
+        Resp(503),
+        Resp(200, b"booting"),
+        Resp(200, b'{"not": "a list"}'),
+        ConnectionRefusedError(),  # not listening yet
+    ],
+)
+def test_a_backend_not_up_or_not_provisioned_is_not_ready(mg, backend, answer):
+    backend.table[REPOS] = answer
+    assert not mg.backend_ready()
+    assert backend.closed == 1
+
+
+def test_not_ready_until_the_provisioning_says_so(mg, backend, monkeypatch, tmp_path):
+    ready = tmp_path / "provisioned"
+    monkeypatch.setattr(mg, "READY_FILE", str(ready))
+    backend.table[REPOS] = listing(*every_repository(mg))
+    assert not mg.backend_ready()
+    assert backend.requests == []
+    ready.write_text("provisioned\n")
+    assert mg.backend_ready()
+
+
+def test_the_watcher_sets_ready_once_and_says_so(mg, monkeypatch, capsys):
+    mg.READY.clear()
+    answers = iter([False, True])
+    monkeypatch.setattr(mg, "backend_ready", lambda: next(answers))
+    sleeps = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) == 3:
+            raise StopIteration
+
+    monkeypatch.setattr(mg.time, "sleep", sleep)
+    with pytest.raises(StopIteration):
+        mg.watch_backend(0.1)
+    assert mg.READY.is_set()
+    assert sleeps == [0.1, 0.1, 0.1]  # the third round asked nothing
+    assert capsys.readouterr().out == "mirror-gate: backend ready\n"
+
+
+def test_the_watcher_holds_requests_again_while_provisioning_runs_again(
+    mg, monkeypatch, tmp_path, capsys
+):
+    ready = tmp_path / "provisioned"
+    monkeypatch.setattr(mg, "READY_FILE", str(ready))
+    monkeypatch.setattr(mg, "backend_ready", lambda: False)
+    mg.READY.set()
+    rounds = []
+
+    def sleep(seconds):
+        rounds.append(mg.READY.is_set())
+        if len(rounds) == 1:
+            ready.write_text("provisioned\n")
+        else:
+            raise StopIteration
+
+    monkeypatch.setattr(mg.time, "sleep", sleep)
+    with pytest.raises(StopIteration):
+        mg.watch_backend()
+    assert rounds == [False, False]
+    assert (
+        capsys.readouterr().out
+        == "mirror-gate: the backend is being provisioned again\n"
+    )
+
+
+def test_the_watcher_leaves_ready_alone_while_the_file_is_there(
+    mg, monkeypatch, tmp_path
+):
+    ready = tmp_path / "provisioned"
+    ready.write_text("provisioned\n")
+    monkeypatch.setattr(mg, "READY_FILE", str(ready))
+    mg.READY.set()
+
+    def sleep(seconds):
+        raise StopIteration
+
+    monkeypatch.setattr(mg.time, "sleep", sleep)
+    with pytest.raises(StopIteration):
+        mg.watch_backend()
+    assert mg.READY.is_set()
+
+
+def test_a_request_waits_for_the_backend_and_goes_through(mg, backend, monkeypatch):
+    mg.READY.clear()
+    waited = []
+
+    def wait(timeout):
+        waited.append(timeout)
+        mg.READY.set()
+        return True
+
+    monkeypatch.setattr(mg.READY, "wait", wait)
+    backend.table["/repository/pypi/simple/six/"] = Resp(200, b"<html></html>")
+    r = ask(mg, "GET", "/pypi/simple/six/")
+    assert r.status == 200
+    assert waited == [mg.BACKEND_WAIT]
+
+
+def test_a_backend_never_ready_is_a_503_to_retry(mg, backend, monkeypatch, capsys):
+    mg.READY.clear()
+    monkeypatch.setattr(mg.READY, "wait", lambda timeout: False)
+    r = ask(mg, "GET", "/pypi/simple/six/")
+    assert r.status == 503
+    assert r.headers["retry-after"] == "10"
+    assert r.body == (
+        b"mirror-gate: the backend is not ready: still starting, or its provisioning failed (podman logs mirror-provision)\n"
+    )
+    assert backend.requests == []
+    assert "WAITED /pypi/simple/six/" in capsys.readouterr().out
+
+
+def test_a_backend_gone_away_is_waited_for_again(mg, monkeypatch):
+    conns = []
+
+    class Conn:
+        def __init__(self, host, port, timeout):
+            conns.append(self)
+            self.closed = False
+
+        def request(self, method, path, body=None, headers=None):
+            if len(conns) == 1:
+                raise ConnectionRefusedError
+
+        def getresponse(self):
+            return Resp(200, b"ok")
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr("http.client.HTTPConnection", Conn)
+    cleared = []
+    real_clear = mg.READY.clear
+    monkeypatch.setattr(mg.READY, "clear", lambda: (cleared.append(1), real_clear()))
+    monkeypatch.setattr(mg.READY, "wait", lambda timeout: True)
+    r = ask(mg, "GET", "/apk/alpine/v3.22/main/x86_64/APKINDEX.tar.gz")
+    assert r.status == 200
+    assert cleared == [1]
+    assert len(conns) == 2 and conns[0].closed
+
+
+def test_a_backend_never_ready_with_the_client_gone(mg, monkeypatch):
+    monkeypatch.setattr(mg.READY, "wait", lambda timeout: False)
+
+    class Gone(io.BytesIO):
+        def write(self, data):
+            raise BrokenPipeError
+
+    r = ask(mg, "GET", "/pypi/simple/six/", wfile=Gone())
+    assert (r.status, r.body) == (None, b"")
+
+
+def test_routes_with_no_readiness_check_are_ready_at_once(mg, monkeypatch, capsys):
+    mg.READY.clear()
+    monkeypatch.delitem(mg.CONF, "ready")
+    monkeypatch.setattr(mg, "backend_ready", lambda: pytest.fail("nothing to ask"))
+    mg.watch_backend()
+    assert mg.READY.is_set()
+    assert "taken as ready" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "error", [ConnectionRefusedError, OSError(113, "No route to host"), TimeoutError]
+)
+def test_a_backend_with_no_host_at_its_address_is_waited_for_too(
+    mg, monkeypatch, error
+):
+    conns = []
+
+    class Conn:
+        def __init__(self, host, port, timeout):
+            conns.append(self)
+
+        def request(self, method, path, body=None, headers=None):
+            if len(conns) == 1:
+                raise error
+
+        def getresponse(self):
+            return Resp(200, b"ok")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("http.client.HTTPConnection", Conn)
+    monkeypatch.setattr(mg.READY, "wait", lambda timeout: True)
+    assert ask(mg, "GET", "/apk/alpine/v3.22/main/x86_64/APKINDEX.tar.gz").status == 200
+    assert len(conns) == 2
+
+
+def test_with_no_readiness_check_a_backend_gone_is_a_502_at_once(mg, monkeypatch):
+    class Conn:
+        def __init__(self, host, port, timeout):
+            pass
+
+        def request(self, method, path, body=None, headers=None):
+            raise ConnectionRefusedError("refused")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("http.client.HTTPConnection", Conn)
+    monkeypatch.delitem(mg.CONF, "ready")
+    r = ask(mg, "GET", "/apk/alpine/v3.22/main/x86_64/APKINDEX.tar.gz")
+    assert r.status == 502
+    assert mg.READY.is_set()
+
+
+def test_a_backend_gone_for_good_is_a_503(mg, monkeypatch):
+    class Conn:
+        def __init__(self, host, port, timeout):
+            pass
+
+        def request(self, method, path, body=None, headers=None):
+            raise ConnectionRefusedError
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("http.client.HTTPConnection", Conn)
+    waits = iter([True, False])
+    monkeypatch.setattr(mg.READY, "wait", lambda timeout: next(waits))
+    r = ask(mg, "GET", "/apk/alpine/v3.22/main/x86_64/APKINDEX.tar.gz")
+    assert r.status == 503
+
+
+def test_a_backend_back_but_still_refusing_is_a_502(mg, monkeypatch):
+    conns = []
+
+    class Conn:
+        def __init__(self, host, port, timeout):
+            conns.append(self)
+
+        def request(self, method, path, body=None, headers=None):
+            raise ConnectionRefusedError("refused")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("http.client.HTTPConnection", Conn)
+    monkeypatch.setattr(mg.READY, "wait", lambda timeout: True)
+    r = ask(mg, "GET", "/apk/alpine/v3.22/main/x86_64/APKINDEX.tar.gz")
+    assert r.status == 502
+    assert len(conns) == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "tries"),
+    [
+        (http.client.RemoteDisconnected("closed"), 200, 2),  # went away: waited for
+        (TimeoutError("slow"), 502, 1),  # slow: not
+    ],
+)
+def test_a_connection_lost_before_the_answer(mg, monkeypatch, error, status, tries):
+    conns = []
+
+    class Conn:
+        def __init__(self, host, port, timeout):
+            conns.append(self)
+            self.closed = False
+
+        def request(self, method, path, body=None, headers=None):
+            pass
+
+        def getresponse(self):
+            if len(conns) == 1:
+                raise error
+            return Resp(200, b"ok")
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr("http.client.HTTPConnection", Conn)
+    monkeypatch.setattr(mg.READY, "wait", lambda timeout: True)
+    r = ask(mg, "GET", "/apk/alpine/v3.22/main/x86_64/APKINDEX.tar.gz")
+    assert r.status == status
+    assert len(conns) == tries
+    assert conns[0].closed
+
+
+def test_status_says_whether_the_backend_is_ready(mg):
+    assert json.loads(ask(mg, "GET", "/_status").body)["backend_ready"] is True
+    mg.READY.clear()
+    assert json.loads(ask(mg, "GET", "/_status").body)["backend_ready"] is False
+
+
+def test_backend_wait_from_the_environment(monkeypatch):
+    monkeypatch.setenv(
+        "MIRROR_ROUTES_DIR", str(REPO_ROOT / "images/mirror-gate/routes")
+    )
+    monkeypatch.setenv("BACKEND_WAIT_SECONDS", "7")
+    assert (
+        load("images/mirror-gate/bin/mirror-gate", "mirror_gate_wait").BACKEND_WAIT == 7
+    )

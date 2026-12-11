@@ -21,6 +21,7 @@ SCRIPT = "images/mirror-gate/backends/nexus/provision"
 def prov(tmp_path, monkeypatch):
     module = load(SCRIPT, "nexus_provision")
     monkeypatch.setattr(module, "KEPT", tmp_path / "kept" / "password")
+    monkeypatch.setattr(module, "PENDING", tmp_path / "kept" / "password.next")
     monkeypatch.setattr(module, "INITIAL", tmp_path / "admin.password")
     monkeypatch.setattr(module.time, "sleep", lambda _: None)
     return module
@@ -130,7 +131,16 @@ def test_admin_password_replaces_the_first_one(prov, monkeypatch, capsys):
     monkeypatch.setattr(prov, "works", lambda pw: False)
     monkeypatch.setattr(prov.secrets, "token_urlsafe", lambda n: "new-password")
     calls = []
-    monkeypatch.setattr(prov, "call", lambda *a, **k: calls.append((a, k)) or (204, ""))
+    pending = []
+    monkeypatch.setattr(
+        prov,
+        "call",
+        lambda *a, **k: (
+            calls.append((a, k))
+            or pending.append(prov.PENDING.read_text())
+            or (204, "")
+        ),
+    )
     assert prov.admin_password() == "new-password"
     assert calls == [
         (
@@ -143,9 +153,37 @@ def test_admin_password_replaces_the_first_one(prov, monkeypatch, capsys):
             {"raw": True},
         )
     ]
+    # Recorded before Nexus was asked to take it, then kept.
+    assert pending == ["new-password"]
+    assert not prov.PENDING.exists()
     assert prov.KEPT.read_text() == "new-password"
     assert prov.KEPT.stat().st_mode & 0o777 == 0o600
     assert "admin password replaced" in capsys.readouterr().err
+
+
+def test_admin_password_of_an_interrupted_run_is_kept(prov, monkeypatch, capsys):
+    prov.KEPT.parent.mkdir()
+    prov.KEPT.write_text("stale")
+    prov.PENDING.write_text("taken")
+    monkeypatch.setattr(prov, "works", lambda pw: pw == "taken")
+    monkeypatch.setattr(prov, "call", lambda *a, **k: pytest.fail("no change"))
+    assert prov.admin_password() == "taken"
+    assert prov.KEPT.read_text() == "taken"
+    assert not prov.PENDING.exists()
+    assert "from an interrupted run kept" in capsys.readouterr().err
+
+
+def test_admin_password_of_an_interrupted_run_never_taken_is_replaced(
+    prov, monkeypatch
+):
+    prov.INITIAL.write_text("first")
+    prov.KEPT.parent.mkdir()
+    prov.PENDING.write_text("never taken")
+    monkeypatch.setattr(prov, "works", lambda pw: False)
+    monkeypatch.setattr(prov.secrets, "token_urlsafe", lambda n: "new-password")
+    monkeypatch.setattr(prov, "call", lambda *a, **k: (204, ""))
+    assert prov.admin_password() == "new-password"
+    assert prov.KEPT.read_text() == "new-password"
 
 
 def test_admin_password_without_any(prov, capsys):
@@ -313,3 +351,49 @@ def test_main_folds_a_body_over_many_lines(prov, monkeypatch, tmp_path, capsys):
     assert prov.main([wanted(tmp_path)]) == 1
     folded = "<html> <body>down</body> </html>"
     assert capsys.readouterr().err == f"provision: 500 from http://nexus/x: {folded}\n"
+
+
+@pytest.mark.parametrize(("status", "kept"), [(0, True), (1, False)])
+def test_run_tells_the_gate_once_provisioned(prov, monkeypatch, tmp_path, status, kept):
+    ready = tmp_path / "provisioned"
+    ready.write_text("from an earlier run\n")
+    monkeypatch.setenv("MIRROR_READY_FILE", str(ready))
+    monkeypatch.setattr(prov.signal, "signal", lambda sig, handler: None)
+    seen = []
+    monkeypatch.setattr(
+        prov, "main", lambda argv: seen.append(ready.exists()) or status
+    )
+    assert prov.run([]) == status
+    assert seen == [False]  # gone while this run works
+    assert ready.exists() is kept
+
+
+def test_run_as_a_program_it_starts_through_run():
+    """The guard is left out of coverage, so this says it calls run(), which
+    sets the stop handler, and not main() directly."""
+    import ast
+
+    from conftest import REPO_ROOT
+
+    tree = ast.parse((REPO_ROOT / SCRIPT).read_text())
+    guard = [
+        n
+        for n in tree.body
+        if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test)
+    ]
+    assert [ast.unparse(n) for n in guard[0].body] == ["sys.exit(run(sys.argv[1:]))"]
+
+
+def test_run_sets_the_stop_handler_then_provisions(prov, monkeypatch):
+    """In the background as its container's first process, it would ignore a
+    stop and hold the last session's end for podman's whole timeout."""
+    calls = []
+    monkeypatch.setattr(
+        prov.signal, "signal", lambda sig, handler: calls.append((sig, handler))
+    )
+    monkeypatch.setattr(prov, "main", lambda argv: calls.append(argv) or 7)
+    assert prov.run(["r.json"]) == 7
+    assert calls == [(prov.signal.SIGTERM, prov.stopped), ["r.json"]]
+    with pytest.raises(SystemExit) as e:
+        prov.stopped(prov.signal.SIGTERM, None)
+    assert e.value.code == 143

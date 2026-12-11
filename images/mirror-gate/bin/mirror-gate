@@ -24,6 +24,10 @@ Environment:
   MIN_AGE_DAYS          hide versions younger than this (0: off)
   OSV_REFRESH_SECONDS   how often the OSV feeds sync (21600)
   HTTPS_PROXY           the egress proxy, for OSV and the checksum database
+  BACKEND_WAIT_SECONDS  how long a request waits for a backend still starting
+  MIRROR_READY_FILE     a file the backend's provisioning writes once it
+                        succeeded; while set and missing, not ready
+                        or being provisioned before it is answered 503 (300)
 """
 # cspell:words sumdb
 import datetime
@@ -35,6 +39,7 @@ import pathlib
 import signal
 import sys
 import threading
+import time
 import tomllib
 import urllib.error
 import urllib.parse
@@ -51,6 +56,17 @@ MIN_AGE = float(os.environ.get("MIN_AGE_DAYS", "0") or 0)
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
         "trailer", "transfer-encoding", "upgrade", "content-length", "content-encoding"}
 SUMDB = {"sum.golang.org"}
+# The gate starts at once, with the backend still booting (Nexus takes about
+# 20 seconds) or, the first time, still being provisioned behind it. Requests
+# wait for it instead of failing: READY is set once every path the routes
+# use answers 200, which needs the backend up and its repositories made.
+READY = threading.Event()
+BACKEND_WAIT = float(os.environ.get("BACKEND_WAIT_SECONDS", "300") or 300)
+READY_FILE = os.environ.get("MIRROR_READY_FILE", "")
+
+
+class BackendStarting(Exception):
+    """The backend did not become ready within BACKEND_WAIT."""
 
 
 def log(*a):
@@ -64,6 +80,62 @@ def climbs(path):
     past the npm filter."""
     plain = urllib.parse.unquote(path.split("?", 1)[0]).replace("\\", "/")
     return any(seg.split(";", 1)[0] in (".", "..") for seg in plain.split("/"))
+
+
+def backend_names():
+    """The backend's repositories the routes use: each target's last segment."""
+    return {t.rstrip("/").rsplit("/", 1)[-1]
+            for t in {r["target"] for r in CONF["route"]} | {r["target"] for r in CONF.get("registry", [])}}
+
+
+def backend_ready():
+    """Whether the backend lists every repository the routes use.
+
+    The routes file names the listing (`ready`): for Nexus its repositories
+    API, which answers an anonymous request only once provisioning has run,
+    so a backend still booting, or never provisioned, is not ready. A
+    repository's own root says nothing: apt ones answer 404 there and docker
+    and yum ones 400, ready or not. On a backend provisioned before, every
+    repository is listed at once, settings the current provisioning has yet
+    to bring up to date included, so its file (READY_FILE) counts too.
+    """
+    if READY_FILE and not os.path.exists(READY_FILE):
+        return False
+    conn = http.client.HTTPConnection(BACKEND.hostname, BACKEND.port or 80, timeout=5)
+    try:
+        conn.request("GET", CONF["ready"], headers={"Accept": "application/json"})
+        resp = conn.getresponse()
+        body = resp.read()
+        if resp.status != 200:
+            return False
+        listed = {r.get("name") for r in json.loads(body)}
+    except (http.client.HTTPException, OSError, ValueError, AttributeError, TypeError):
+        return False
+    finally:
+        conn.close()
+    return backend_names() <= listed
+
+
+def watch_backend(interval=0.5):
+    """Set READY once the backend is ready; again after it went away.
+
+    A routes file with no `ready` listing has nothing to wait for: ready at
+    once, as before readiness was checked.
+    """
+    if "ready" not in CONF:
+        READY.set()
+        log("mirror-gate: the routes name no readiness check, so the backend is taken as ready")
+        return
+    while True:
+        if not READY.is_set():
+            if backend_ready():
+                READY.set()
+                log("mirror-gate: backend ready")
+        elif READY_FILE and not os.path.exists(READY_FILE):
+            # A new provisioning started (its file goes first): wait for it.
+            READY.clear()
+            log("mirror-gate: the backend is being provisioned again")
+        time.sleep(interval)
 
 
 class Gate(http.server.BaseHTTPRequestHandler):
@@ -93,11 +165,35 @@ class Gate(http.server.BaseHTTPRequestHandler):
         self.reply(403, f"mirror-gate: {what} refused: {why}\n".encode())
 
     def backend(self, path, method=None, headers=None, body=None):
-        conn = http.client.HTTPConnection(BACKEND.hostname, BACKEND.port or 80, timeout=300)
+        if not READY.wait(BACKEND_WAIT):
+            raise BackendStarting
         h = {k: v for k, v in self.headers.items() if k.lower() not in HOP | {"host", "accept-encoding"}}
         h.update(headers or {})
-        conn.request(method or self.command, path, body=body, headers=h)
-        return conn, conn.getresponse()
+        retried = False
+        while True:
+            conn = http.client.HTTPConnection(BACKEND.hostname, BACKEND.port or 80, timeout=300)
+            sent = False
+            try:
+                conn.request(method or self.command, path, body=body, headers=h)
+                sent = True
+                return conn, conn.getresponse()
+            except OSError as e:
+                # The backend went away (restarted under the gate: refused,
+                # no host at its address yet, or a connection closed with no
+                # answer): wait for it again rather than failing every
+                # request until it is back. A slow answer (a timeout once
+                # sent) is not that. With no readiness check nothing would
+                # see it back, so that is the 502 below, as is a second
+                # failure.
+                conn.close()
+                if sent and not isinstance(e, ConnectionError):
+                    raise
+                if "ready" not in CONF or retried:
+                    raise
+                retried = True
+                READY.clear()
+                if not READY.wait(BACKEND_WAIT):
+                    raise BackendStarting from None
 
     def rewrite(self, text, route_prefix, target):
         """Backend addresses in an answer, as the client reaches them."""
@@ -155,6 +251,12 @@ class Gate(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             self.route()
+        except BackendStarting:
+            log(f"WAITED {self.path}: backend not ready after {BACKEND_WAIT:g}s")
+            try:
+                self.reply(503, b"mirror-gate: the backend is not ready: still starting, or its provisioning failed (podman logs mirror-provision)\n", headers=(("Retry-After", "10"),))
+            except OSError:
+                pass
         except (http.client.HTTPException, OSError, ValueError) as e:
             log(f"ERROR {self.path}: {e}")
             try:
@@ -195,6 +297,7 @@ class Gate(http.server.BaseHTTPRequestHandler):
     def status(self):
         feeds = {e: {"synced": f.synced, "entries": len(f.entries)} for e, f in osvdb.FEEDS.items()}
         self.reply(200, json.dumps({"backend": os.environ.get("MIRROR_BACKEND", "nexus"),
+                                    "backend_ready": READY.is_set(),
                                     "min_age_days": MIN_AGE, "osv": feeds}, indent=1).encode() + b"\n",
                     "application/json")
 
@@ -342,6 +445,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     threading.Thread(target=osvdb.refresh_forever,
                       args=(int(os.environ.get("OSV_REFRESH_SECONDS", "21600")),), daemon=True).start()
+    threading.Thread(target=watch_backend, args=(), daemon=True).start()
     for r in CONF.get("registry", []):
         threading.Thread(target=serve, args=(r["port"], r), daemon=True).start()
     serve(int(os.environ.get("MIRROR_PORT", "8081")))

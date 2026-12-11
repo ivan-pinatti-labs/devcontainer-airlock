@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 #
-# host/workbench scrub, and the secret scan at session end
-# (docs/SCRUB.md): the context host/workbench hands host/scrub, which homes
+# host/workbench scrub (docs/SCRUB.md): the context host/workbench hands host/scrub, which homes
 # it names, what it says is live, and which secrets it says the host holds.
 # host/scrub runs for real; its scan container is a rule that keeps what it
 # was given.
@@ -114,32 +113,18 @@ check "and is given" 1 err "--dir takes a folder that exists"
 assert "with no secret the host does not hold" test -z "$(ls "${got}/known")"
 touch "${PODMAN_STATE}/secret/gh-devcontainer" "${HOME}/.ssh/devcontainer/id_ed25519"
 
-# At a session's end, never its start.
+# Never at a session's start or end, set to or not: only when asked for.
 app="${WORKBENCH_ROOT}/app"
 clone "${app}"
 cd "${app}"
-run "${wb}" session start claude
-refute "off, no scan" "python3 -I - scan"
 export WORKBENCH_SCRUB=1
 run "${wb}" session start claude
 s="$(sed -n 's/^workbench: session \([^ ]*\) (.*/\1/p' "${__scratch}/out" | head -n 1)"
-id="$(sed -n 's/^claude_id=//p' "${sessions}/${s}/session")"
-check "on, a session end scans what changed" 0 calls "python3 -I - scan"
-assert "and its start does not, so only once" test "$(grep -c 'python3 -I - scan' "${STUB_LOG}")" = 1
-assert "the end knows its conversation ended" grep -qx "closed ${id}" "${got}/context"
-SCAN_EXIT=1 run "${wb}" session attach "${s}"
-check "a failed scan never stops a session" 0 err "workbench: the secret scan failed (above); make scrub-check shows what is left"
-check "which runs" 0 calls "workbench-claude-s-${s} claude --resume ${id}"
-mkdir "${__scratch}/ctx-tmp"
-TMPDIR="${__scratch}/ctx-tmp" WORKBENCH_SCRUB_QUIET=10m run "${wb}" session attach "${s}"
-check "nor does a setting the scan refuses" 0 err "workbench: WORKBENCH_SCRUB_QUIET is '10m'; use a whole number of minutes"
-check "the session runs all the same" 0 calls "workbench-claude-s-${s} claude --resume ${id}"
-check "and ends as it should" 0 out "workbench: session ${s} stopped; make attach-${s} resumes it"
-assert "leaving no context file behind" test -z "$(ls "${__scratch}/ctx-tmp")"
+check "a session ends" 0 out "workbench: session ${s} stopped; make attach-${s} resumes it"
+refute "with no scan" "python3 -I - scan"
 container "workbench-claude-s-${s}" running workbench.session="${s}" workbench.agent=claude
-rm -rf "${got}"
 run "${wb}" session stop "${s}"
-check "stop scans too" 0 out "workbench: session ${s} stopped"
-assert "with its conversation ended" grep -qx "closed ${id}" "${got}/context"
+check "a stop" 0 out "workbench: session ${s} stopped"
+refute "neither" "python3 -I - scan"
 
 finish

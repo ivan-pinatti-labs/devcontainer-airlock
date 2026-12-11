@@ -50,12 +50,12 @@ assert "its backend reaches only its registries through the proxy" grep -qx \
   "sets=python,node,golang,docker-hub,ghcr,ubuntu,debian,alpine,fedora,flutter,android,gradle" "${run_dir}/egress/airlock-mirror.conf"
 check "the backend image is pulled by digest" 0 calls "podman pull --quiet $(pinned "${wb}" NEXUS_IMAGE)"
 check "the backend runs at .10, with the default heap" 0 calls \
-  "podman run -d --name mirror-nexus --network workbench-net-airlock-mirror:ip=10.203.2.10 --cap-drop=all --security-opt no-new-privileges -v mirror-nexus-data:/nexus-data -e INSTALL4J_ADD_VM_PARAMS=-Xms1024m -Xmx1024m -XX:MaxDirectMemorySize=1024m"
-check "and is provisioned" 0 err "workbench: provisioning the package mirror (the first start takes about a minute)"
+  "podman run -d --name mirror-nexus --network workbench-net-airlock-mirror:ip=10.203.2.10 --dns-option timeout:0 --dns-option attempts:1 --cap-drop=all --security-opt no-new-privileges -v mirror-nexus-data:/nexus-data -e INSTALL4J_ADD_VM_PARAMS=-Xms1024m -Xmx1024m -XX:MaxDirectMemorySize=1024m"
+check "and is provisioned, in the background" 0 calls "podman run -d --name mirror-provision"
 check "through the proxy" 0 calls \
-  "podman run --rm --name mirror-provision --network workbench-net-airlock-mirror --add-host mirror-nexus:10.203.2.10 --cap-drop=all --security-opt no-new-privileges -v mirror-nexus-data:/nexus-data:ro -v mirror-admin:/var/lib/mirror-admin:U -e NEXUS_URL=http://mirror-nexus:8081 -e UPSTREAM_PROXY=10.203.2.2:8888 localhost/airlock-mirror-gate:local"
+  "podman run -d --name mirror-provision --network workbench-net-airlock-mirror --add-host mirror-nexus:10.203.2.10 --cap-drop=all --security-opt no-new-privileges -v mirror-nexus-data:/nexus-data:ro -v mirror-admin:/var/lib/mirror-admin:U -v mirror-ready:/var/lib/mirror-ready:U -e MIRROR_READY_FILE=/var/lib/mirror-ready/provisioned -e NEXUS_URL=http://mirror-nexus:8081 -e UPSTREAM_PROXY=10.203.2.2:8888 localhost/airlock-mirror-gate:local"
 check "the gate runs at .254" 0 calls \
-  "podman run -d --name mirror-gate --network workbench-net-airlock-mirror:ip=10.203.2.254 --add-host mirror-nexus:10.203.2.10 --cap-drop=all --security-opt no-new-privileges --read-only --tmpfs /tmp -v mirror-osv:/var/lib/mirror-gate/osv:U -e HTTPS_PROXY=http://10.203.2.2:8888 -e https_proxy=http://10.203.2.2:8888 -e MIN_AGE_DAYS=0 localhost/airlock-mirror-gate:local"
+  "podman run -d --name mirror-gate --network workbench-net-airlock-mirror:ip=10.203.2.254 --add-host mirror-nexus:10.203.2.10 --cap-drop=all --security-opt no-new-privileges --read-only --tmpfs /tmp -v mirror-osv:/var/lib/mirror-gate/osv:U -v mirror-ready:/var/lib/mirror-ready:ro -e MIRROR_READY_FILE=/var/lib/mirror-ready/provisioned -e HTTPS_PROXY=http://10.203.2.2:8888 -e https_proxy=http://10.203.2.2:8888 -e MIN_AGE_DAYS=0 localhost/airlock-mirror-gate:local"
 check "and joins the workspace at .254" 0 calls "podman network connect --ip 10.203.1.254 workbench-net-app mirror-gate"
 assert "the workspace is the mirror's" grep -qx "${ws}" "${run_dir}/mirror/app.ws"
 
@@ -84,7 +84,25 @@ run "${wb}" up
 check "a second up finds everything running" 0 out "workbench: up for ${ws}"
 refute "and starts nothing" "podman run -d"
 refute "nor connects anything again" "podman network connect"
-check "but registers the workspace again" 0 calls "podman exec egress-proxy egress-reload"
+refute "nor reloads a registration that did not change" "podman exec egress-proxy egress-reload"
+# As if an earlier up wrote the registration and stopped before the reload.
+sed -i 's/^sets=.*/sets=python/' "${run_dir}/egress-applied/app.conf"
+run "${wb}" up
+check "one the proxy never reloaded is reloaded" 0 calls "podman exec egress-proxy egress-reload"
+assert "whose copy then matches" cmp -s "${run_dir}/egress/app.conf" "${run_dir}/egress-applied/app.conf"
+rule 'exec egress-proxy egress-reload' 'exit 1'
+sed -i 's/^sets=.*/sets=python/' "${run_dir}/egress-applied/app.conf"
+run "${wb}" up
+unrule
+assert "a reload that fails leaves no copy to trust" test ! -e "${run_dir}/egress-applied/app.conf"
+# cspell:words trunc
+rule 'ps -a --no-trunc *' 'exit 1'
+rule 'network ls --format *Subnets*' 'exit 1'
+run "${wb}" up
+check "with no listing at all" 0 out "workbench: up for ${ws}"
+check "each container is asked about" 0 calls "podman inspect -f {{.State.Running}} egress-proxy"
+check "and each subnet" 0 calls "podman network inspect workbench-net-app --format {{range .Subnets}}{{.Subnet}}{{end}}"
+unrule
 
 # The host image changed since: it reaches the shared store, and an engine
 # that kept a copy of its own from before drops it.
@@ -148,9 +166,12 @@ mv "${PODMAN_STATE}/sets.all" "${PODMAN_STATE}/sets"
 
 # An image whose sets cannot be listed stops the mirror, as before.
 gone egress-proxy
+rm -rf "${HOME}/.local/share/workbench/egress-sets"
+image localhost/airlock-egress-proxy:local sha256:proxy
 rule '*egress-refresh --list' 'exit 1'
 run "${wb}" restart-mirror
 check "a proxy image that cannot list its sets" 1 err "workbench: could not list the egress sets in localhost/airlock-egress-proxy:local"
+assert "keeps no list for it" test -z "$(ls "${HOME}/.local/share/workbench/egress-sets")"
 unrule
 
 finish

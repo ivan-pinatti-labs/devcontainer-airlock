@@ -1,8 +1,8 @@
 #!/bin/bash
 : <<'USAGE'
   Find the secrets agents wrote into their transcripts and redact them
-  (docs/SCRUB.md). host/workbench runs it at the start and end of every
-  session, and for make scrub, scrub-check and scrub-rotated. Runs on the
+  (docs/SCRUB.md). host/workbench runs it for make scrub, scrub-check,
+  scrub-list, scrub-show and scrub-rotated, never on its own. Runs on the
   host, and does nothing there but list and copy files and call podman:
   the scan runs in a container with no network, on copies.
 
@@ -273,9 +273,9 @@ cmd_scan() {
   mkdir -p "${STATE}"
   chmod 700 "${STATE}"
   # The first scan reads all the history there is, which can take minutes:
-  # not at a session's start or end, unasked.
+  # only when asked for (--full).
   if [[ -z "${full}" ]] && [[ ! -f "${STATE}/index" ]]; then
-    echo "scrub: no secret scan has run here yet; make scrub runs the first, over all the history (it can take a while), and from then on every session end looks at what changed"
+    echo "scrub: no secret scan has run here yet; make scrub runs the first, over all the history (it can take a while)"
     return 0
   fi
   if ! lock "${wait}"; then

@@ -73,19 +73,27 @@ gone mirror-gate
 mkdir -p "${PODMAN_STATE}/start-logs"
 touch "${XDG_RUNTIME_DIR}/workbench/mirror/gone.ws"
 run "${wb}" up
-check "a gate that stopped is provisioned and started again" 0 err "workbench: provisioning the package mirror"
+check "a gate that stopped is provisioned and started again" 0 calls "podman run -d --name mirror-provision"
 refute "its backend kept" "podman run -d --name mirror-nexus"
 check "on every registered workspace's network" 0 calls \
   "podman run -d --name mirror-gate --network workbench-net-airlock-mirror:ip=10.203.2.254 --network workbench-net-app:ip=10.203.1.254 --add-host"
 assert "a workspace whose network is gone is dropped" test ! -e "${XDG_RUNTIME_DIR}/workbench/mirror/gone.ws"
 refute "it is on the network already" "podman network connect --ip 10.203.1.254"
+printf 1 >"${PODMAN_STATE}/ctr/mirror-provision/exit"
+run "${wb}" up
+check "a provisioning that failed runs again" 0 calls "podman run -d --name mirror-provision"
+check "saying so" 0 err "workbench: the package mirror's last provisioning failed (exit 1; podman logs mirror-provision), so it runs again"
+refute "the gate kept" "podman run -d --name mirror-gate"
+rm "${PODMAN_STATE}/ctr/mirror-provision/exit"
+run "${wb}" up
+refute "one that succeeded does not" "podman run -d --name mirror-provision"
 
 gone mirror-gate
 echo "gate: starting" >"${PODMAN_STATE}/start-logs/mirror-gate"
 run "${wb}" up
 check "a gate that never listens" 1 err "workbench: the package mirror's gate did not start; podman logs mirror-gate"
 check "shows its last log lines" 1 err "gate: starting"
-assert "after fifty tries" test "$(grep -c 'podman logs mirror-gate' "${STUB_LOG}")" -eq 51
+assert "after two hundred tries, ten seconds" test "$(grep -c 'podman logs mirror-gate' "${STUB_LOG}")" -eq 201
 gone mirror-gate
 touch "${PODMAN_STATE}/dies/mirror-gate"
 run "${wb}" up
@@ -97,8 +105,8 @@ nexus="$(pinned "${wb}" NEXUS_IMAGE)"
 touch "${PODMAN_STATE}/img/${nexus//[\/:@]/_}"
 rule '*mirror-provision*' 'exit 1'
 run "${wb}" up
-check "a mirror that cannot be provisioned" 1 err \
-  "workbench: the package mirror could not be provisioned; podman logs mirror-nexus"
+check "a provisioning that cannot start" 1 err \
+  "workbench: the package mirror's provisioning did not start; podman logs mirror-provision"
 refute "a backend image there is not pulled again" "podman pull"
 unrule
 
