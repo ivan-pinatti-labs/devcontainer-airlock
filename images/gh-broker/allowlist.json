@@ -17,6 +17,7 @@
     "pr diff",
     "pr ready",
     "pr merge",
+    "pr close",
     "pr edit",
     "pr status",
     "run list",
