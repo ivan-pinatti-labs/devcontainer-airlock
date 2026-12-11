@@ -368,6 +368,22 @@ def test_run_tells_the_gate_once_provisioned(prov, monkeypatch, tmp_path, status
     assert ready.exists() is kept
 
 
+def test_run_as_a_program_it_starts_through_run():
+    """The guard is left out of coverage, so this says it calls run(), which
+    sets the stop handler, and not main() directly."""
+    import ast
+
+    from conftest import REPO_ROOT
+
+    tree = ast.parse((REPO_ROOT / SCRIPT).read_text())
+    guard = [
+        n
+        for n in tree.body
+        if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test)
+    ]
+    assert [ast.unparse(n) for n in guard[0].body] == ["sys.exit(run(sys.argv[1:]))"]
+
+
 def test_run_sets_the_stop_handler_then_provisions(prov, monkeypatch):
     """In the background as its container's first process, it would ignore a
     stop and hold the last session's end for podman's whole timeout."""

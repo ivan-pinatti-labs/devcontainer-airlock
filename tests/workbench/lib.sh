@@ -346,7 +346,7 @@ case "$1" in
       exists) [ -f "${S}/net/$3" ] ;;
       ls)
         case "$*" in
-          *Subnets*) for f in "${S}"/net/*; do [ -f "${f}" ] && printf '%s %s\n' "$(basename "${f}")" "$(cat "${f}")"; done ;;
+          *Subnets*) for f in "${S}"/net/*; do [ -f "${f}" ] && printf '%s %s\n' "$(basename "${f}")" "$(cat "${f}")"; done; true ;;
           *) ls "${S}/net" ;;
         esac ;;
       inspect)

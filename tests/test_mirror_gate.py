@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime
 import email.message
+import http.client
 import io
 import json
 import sys
@@ -336,7 +337,7 @@ def test_relay_head_with_length(mg, backend):
 
 
 def test_backend_error_is_a_502(mg, backend, capsys):
-    backend.table = {"/repository/apt-ubuntu/a": ConnectionRefusedError("refused")}
+    backend.table = {"/repository/apt-ubuntu/a": OSError("refused")}
     r = ask(mg, "GET", "/apt/ubuntu/a")
     assert r.status == 502
     assert b"backend error: refused" in r.body
@@ -344,7 +345,7 @@ def test_backend_error_is_a_502(mg, backend, capsys):
 
 
 def test_backend_error_with_the_client_gone(mg, backend):
-    backend.table = {"/repository/apt-ubuntu/a": ConnectionRefusedError("refused")}
+    backend.table = {"/repository/apt-ubuntu/a": OSError("refused")}
 
     class Gone(io.BytesIO):
         def write(self, data):
@@ -935,6 +936,40 @@ def test_a_backend_back_but_still_refusing_is_a_502(mg, monkeypatch):
     r = ask(mg, "GET", "/apk/alpine/v3.22/main/x86_64/APKINDEX.tar.gz")
     assert r.status == 502
     assert len(conns) == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "tries"),
+    [
+        (http.client.RemoteDisconnected("closed"), 200, 2),  # went away: waited for
+        (TimeoutError("slow"), 502, 1),  # slow: not
+    ],
+)
+def test_a_connection_lost_before_the_answer(mg, monkeypatch, error, status, tries):
+    conns = []
+
+    class Conn:
+        def __init__(self, host, port, timeout):
+            conns.append(self)
+            self.closed = False
+
+        def request(self, method, path, body=None, headers=None):
+            pass
+
+        def getresponse(self):
+            if len(conns) == 1:
+                raise error
+            return Resp(200, b"ok")
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr("http.client.HTTPConnection", Conn)
+    monkeypatch.setattr(mg.READY, "wait", lambda timeout: True)
+    r = ask(mg, "GET", "/apk/alpine/v3.22/main/x86_64/APKINDEX.tar.gz")
+    assert r.status == status
+    assert len(conns) == tries
+    assert conns[0].closed
 
 
 def test_status_says_whether_the_backend_is_ready(mg):

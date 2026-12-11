@@ -1138,7 +1138,11 @@ not running starts it, and the `down` that leaves no workbench or L2 engine
 running on the host stops them all, so nothing runs that nothing uses. A
 stopped workbench or engine does not count: `up` replaces one rather than
 starting it again. Their
-volumes stay, so the next start is warm. Stopping the ssh-agent drops the
+volumes stay, so the next start is warm. They stop at once (the gh broker
+and the mirror's provisioning end on SIGTERM; a gh call still running
+fails, and a provisioning cut short runs again at the next start), the
+egress proxy last, since the mirror's backend goes out through it as it
+stops. Stopping the ssh-agent drops the
 unlocked key, so `host/workbench unlock` again after that. `up` and `down`
 take a lock, so a `down` cannot stop the services under an `up` starting
 another workspace.
@@ -1330,14 +1334,16 @@ A session does not wait for the backend, which takes about twenty seconds to
 boot. The gate starts at once and holds each request until the backend lists
 every repository its routes name (`ready` in the routes file) and this
 start's provisioning has succeeded (a file it writes in the `mirror-ready`
-volume), for `BACKEND_WAIT_SECONDS` at most (default 300), then answers 503
-with `Retry-After`. The provisioning runs in the background meanwhile
-(`podman logs mirror-provision`). So an install right at the start of a
-session waits for the backend (a client whose own timeout is shorter, such
-as pip's 15 seconds, gives up and retries); one a few seconds later does
-not. A provisioning that failed runs again at the next start, which says so.
-The backend fails its DNS lookups at once (`timeout:0`): the mirror network
-has no resolver, and each lookup used to wait out five seconds.
+volume), waiting up to `BACKEND_WAIT_SECONDS` (default 300) each time it
+waits (a request can wait twice: once for the start, once more if the
+backend goes away under it), then answers 503 with `Retry-After`. The
+provisioning runs in the background meanwhile (`podman logs
+mirror-provision`). So an install right at the start of a session waits for
+the backend (a client whose own timeout is shorter, such as pip's 15
+seconds, gives up and retries); one a few seconds later does not. A
+provisioning that failed runs again at the next start, which says so. The
+backend fails its DNS lookups at once (`timeout:0`): the mirror network has
+no resolver, and each lookup used to wait out five seconds.
 
 ### What clients see
 

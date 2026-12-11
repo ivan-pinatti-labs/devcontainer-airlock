@@ -161,7 +161,8 @@ credentials on purpose, or nothing an agent printed.
 ## What counts as live
 
 A file a session may still write is read and reported, never written. It is
-redacted by the first `make scrub` after its session ends.
+redacted by the first `make scrub` after its session ends and, in a host
+folder, after `WORKBENCH_SCRUB_QUIET` minutes without a write (below).
 
 - A file any process holds open.
 - In a workbench's own folder: everything, while a workbench of that agent
@@ -175,8 +176,7 @@ redacted by the first `make scrub` after its session ends.
   in a `WORKBENCH_HISTORY` folder that a workspace workbench mounts, while
   that workbench runs.
 - In a host folder, a file written in the last `WORKBENCH_SCRUB_QUIET`
-  minutes (default 10), unless it belongs to the conversation that just
-  ended. That covers a host session the rules above cannot see, such as a
+  minutes (default 10). That covers a host session the rules above cannot see, such as a
   Codex run on the host.
 
 ## Detection

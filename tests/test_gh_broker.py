@@ -788,6 +788,20 @@ def test_run_sets_the_stop_handler_then_serves(broker, monkeypatch):
     assert calls == [(broker.signal.SIGTERM, broker.on_stop), "main"]
 
 
+def test_run_as_a_program_it_starts_through_run():
+    """The guard is left out of coverage, so this says it calls run(), which
+    sets the stop handler, and not main() directly."""
+    import ast
+
+    tree = ast.parse((BROKER_DIR / "broker.py").read_text())
+    guard = [
+        n
+        for n in tree.body
+        if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test)
+    ]
+    assert [ast.unparse(n) for n in guard[0].body] == ["run()"]
+
+
 def test_main_needs_the_hardened_folder(broker, monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("GH_TOKEN", "t")
     monkeypatch.setattr(broker, "SOCK_DIR", str(tmp_path))
