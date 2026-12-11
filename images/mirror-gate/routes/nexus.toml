@@ -5,6 +5,11 @@
 
 backend = "http://mirror-nexus:8081"
 
+# What the gate asks to know the backend is ready: a JSON list of its
+# repositories, each with a "name". Nexus answers it anonymously only once
+# provisioning has run. Requests wait until every repository below is listed.
+ready = "/service/rest/v1/repositories"
+
 # Paths on the gate's main port. `filter` names the ecosystem whose
 # malicious versions are taken out (npm, PyPI, Go); none for the others.
 [[route]]

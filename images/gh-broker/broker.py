@@ -38,6 +38,7 @@ import json
 import os
 import re
 import selectors
+import signal
 import socket
 import subprocess
 import sys
@@ -1240,6 +1241,13 @@ def listen(level):
     return s
 
 
+def on_stop(_sig, _frame):
+    """A stop (podman stop, the last session ending) ends the broker at once.
+    As a container's first process it would otherwise ignore SIGTERM, and
+    every stop waited out podman's timeout (5 seconds) for the kill."""
+    sys.exit(0)
+
+
 def main():
     global DEFAULT_TOKEN, OWNER_TOKENS, BASE_ENV
     if not OWNERS or len(OWNERS) != len(_OWNER_NAMES):
@@ -1272,5 +1280,13 @@ def main():
             threading.Thread(target=serve, args=(conn, key.data), daemon=True).start()
 
 
-if __name__ == "__main__":
+def run():
+    """The script's start: the stop handler, then main(). Set here, in the
+    main thread, the only one a handler can be set from (main() also runs
+    in test threads)."""
+    signal.signal(signal.SIGTERM, on_stop)
     main()
+
+
+if __name__ == "__main__":
+    run()

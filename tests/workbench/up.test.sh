@@ -51,9 +51,9 @@ assert "its backend reaches only its registries through the proxy" grep -qx \
 check "the backend image is pulled by digest" 0 calls "podman pull --quiet $(pinned "${wb}" NEXUS_IMAGE)"
 check "the backend runs at .10, with the default heap" 0 calls \
   "podman run -d --name mirror-nexus --network workbench-net-airlock-mirror:ip=10.203.2.10 --dns-option timeout:0 --dns-option attempts:1 --cap-drop=all --security-opt no-new-privileges -v mirror-nexus-data:/nexus-data -e INSTALL4J_ADD_VM_PARAMS=-Xms1024m -Xmx1024m -XX:MaxDirectMemorySize=1024m"
-check "and is provisioned" 0 err "workbench: provisioning the package mirror (the first start takes about a minute)"
+check "and is provisioned, in the background" 0 calls "podman run -d --name mirror-provision"
 check "through the proxy" 0 calls \
-  "podman run --rm --name mirror-provision --network workbench-net-airlock-mirror --add-host mirror-nexus:10.203.2.10 --cap-drop=all --security-opt no-new-privileges -v mirror-nexus-data:/nexus-data:ro -v mirror-admin:/var/lib/mirror-admin:U -e NEXUS_URL=http://mirror-nexus:8081 -e UPSTREAM_PROXY=10.203.2.2:8888 localhost/airlock-mirror-gate:local"
+  "podman run -d --name mirror-provision --network workbench-net-airlock-mirror --add-host mirror-nexus:10.203.2.10 --cap-drop=all --security-opt no-new-privileges -v mirror-nexus-data:/nexus-data:ro -v mirror-admin:/var/lib/mirror-admin:U -e NEXUS_URL=http://mirror-nexus:8081 -e UPSTREAM_PROXY=10.203.2.2:8888 localhost/airlock-mirror-gate:local"
 check "the gate runs at .254" 0 calls \
   "podman run -d --name mirror-gate --network workbench-net-airlock-mirror:ip=10.203.2.254 --add-host mirror-nexus:10.203.2.10 --cap-drop=all --security-opt no-new-privileges --read-only --tmpfs /tmp -v mirror-osv:/var/lib/mirror-gate/osv:U -e HTTPS_PROXY=http://10.203.2.2:8888 -e https_proxy=http://10.203.2.2:8888 -e MIN_AGE_DAYS=0 localhost/airlock-mirror-gate:local"
 check "and joins the workspace at .254" 0 calls "podman network connect --ip 10.203.1.254 workbench-net-app mirror-gate"
@@ -84,7 +84,19 @@ run "${wb}" up
 check "a second up finds everything running" 0 out "workbench: up for ${ws}"
 refute "and starts nothing" "podman run -d"
 refute "nor connects anything again" "podman network connect"
-check "but registers the workspace again" 0 calls "podman exec egress-proxy egress-reload"
+refute "nor reloads a registration that did not change" "podman exec egress-proxy egress-reload"
+sed -i 's/^sets=.*/sets=python/' "${run_dir}/egress/app.conf"
+run "${wb}" up
+check "one that did is reloaded" 0 calls "podman exec egress-proxy egress-reload"
+assert "back to the workspace's sets" grep -qx "sets=python,node" "${run_dir}/egress/app.conf"
+# cspell:words trunc
+rule 'ps -a --no-trunc *' 'exit 1'
+rule 'network ls --format *Subnets*' 'exit 1'
+run "${wb}" up
+check "with no listing at all" 0 out "workbench: up for ${ws}"
+check "each container is asked about" 0 calls "podman inspect -f {{.State.Running}} egress-proxy"
+check "and each subnet" 0 calls "podman network inspect workbench-net-app --format {{range .Subnets}}{{.Subnet}}{{end}}"
+unrule
 
 # The host image changed since: it reaches the shared store, and an engine
 # that kept a copy of its own from before drops it.

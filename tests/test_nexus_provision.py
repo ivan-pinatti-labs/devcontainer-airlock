@@ -313,3 +313,18 @@ def test_main_folds_a_body_over_many_lines(prov, monkeypatch, tmp_path, capsys):
     assert prov.main([wanted(tmp_path)]) == 1
     folded = "<html> <body>down</body> </html>"
     assert capsys.readouterr().err == f"provision: 500 from http://nexus/x: {folded}\n"
+
+
+def test_run_sets_the_stop_handler_then_provisions(prov, monkeypatch):
+    """In the background as its container's first process, it would ignore a
+    stop and hold the last session's end for podman's whole timeout."""
+    calls = []
+    monkeypatch.setattr(
+        prov.signal, "signal", lambda sig, handler: calls.append((sig, handler))
+    )
+    monkeypatch.setattr(prov, "main", lambda argv: calls.append(argv) or 7)
+    assert prov.run(["r.json"]) == 7
+    assert calls == [(prov.signal.SIGTERM, prov.stopped), ["r.json"]]
+    with pytest.raises(SystemExit) as e:
+        prov.stopped(prov.signal.SIGTERM, None)
+    assert e.value.code == 143

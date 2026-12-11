@@ -61,9 +61,6 @@ unset XDG_CONFIG_HOME XDG_DATA_HOME WORKBENCH_TAG WORKBENCH_TZ WORKBENCH_VOICE \
   WORKBENCH_REVIEW_MODELS WORKBENCH_REVIEW_PER_HOUR \
   GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE TERM COLORTERM \
   XDG_STATE_HOME WORKBENCH_SCRUB_HOMES WORKBENCH_SCRUB_SECRETS WORKBENCH_SCRUB_QUIET NO_COLOR
-# No secret scan at session end (host/scrub), but where a test
-# turns it on (tests/workbench/scrub.test.sh).
-export WORKBENCH_SCRUB=0
 REAL_MKFIFO="$(command -v mkfifo)"
 export REAL_MKFIFO
 
@@ -242,7 +239,12 @@ case "$1" in
     name="$4"
     [ -d "${C}/${name}" ] || exit 125
     case "$3" in
+      *State.ExitCode*) cat "${C}/${name}/exit" 2>/dev/null || echo 0 ;;
       *State.Running*) if [ -f "${C}/${name}/running" ]; then echo true; else echo false; fi ;;
+      *State.Status*)
+        if [ -f "${C}/${name}/running" ]; then printf 'running '; else printf 'exited '; fi
+        cat "${C}/${name}/image" 2>/dev/null
+        echo ;;
       *Config.Labels*)
         l="${3#*\"}"
         cat "${C}/${name}/labels/${l%%\"*}" 2>/dev/null
@@ -269,6 +271,9 @@ case "$1" in
       esac
       case "$*" in
         *table*) printf '%s\tUp\timage\n' "${n}" ;;
+        *'{{.State}}'*)
+          if [ -f "${d}/running" ]; then st=running; else st=exited; fi
+          printf '%s %s %s\n' "${n}" "${st}" "$(cat "${d}/image" 2>/dev/null)" ;;
         *) echo "${n}" ;;
       esac
     done ;;
@@ -339,7 +344,11 @@ case "$1" in
   network)
     case "$2" in
       exists) [ -f "${S}/net/$3" ] ;;
-      ls) ls "${S}/net" ;;
+      ls)
+        case "$*" in
+          *Subnets*) for f in "${S}"/net/*; do [ -f "${f}" ] && printf '%s %s\n' "$(basename "${f}")" "$(cat "${f}")"; done ;;
+          *) ls "${S}/net" ;;
+        esac ;;
       inspect)
         for n in $(plain "${@:3}"); do
           case "$*" in

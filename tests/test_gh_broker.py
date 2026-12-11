@@ -770,6 +770,24 @@ def test_main_listens_on_each_level_mounted_and_serves_it_at_that_level(
     )
 
 
+def test_a_stop_ends_the_broker(broker):
+    """As a container's first process, SIGTERM is ignored unless handled, and
+    podman stop waited its whole timeout for the kill."""
+    with pytest.raises(SystemExit) as e:
+        broker.on_stop(broker.signal.SIGTERM, None)
+    assert e.value.code == 0
+
+
+def test_run_sets_the_stop_handler_then_serves(broker, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        broker.signal, "signal", lambda sig, handler: calls.append((sig, handler))
+    )
+    monkeypatch.setattr(broker, "main", lambda: calls.append("main"))
+    broker.run()
+    assert calls == [(broker.signal.SIGTERM, broker.on_stop), "main"]
+
+
 def test_main_needs_the_hardened_folder(broker, monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("GH_TOKEN", "t")
     monkeypatch.setattr(broker, "SOCK_DIR", str(tmp_path))

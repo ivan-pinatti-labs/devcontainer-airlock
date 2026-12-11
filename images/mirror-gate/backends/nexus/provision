@@ -30,6 +30,7 @@ import json
 import os
 import pathlib
 import secrets
+import signal
 import sys
 import time
 import urllib.error
@@ -169,5 +170,18 @@ def provision(argv):
     return 0
 
 
+def stopped(_sig, _frame):
+    """A stop ends it at once. It runs in the background, as its container's
+    first process, which ignores SIGTERM unless handled: the last session
+    ending while it still waited for the backend held the stop for podman's
+    whole timeout."""
+    sys.exit(143)
+
+
+def run(argv):
+    signal.signal(signal.SIGTERM, stopped)
+    return main(argv)
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(run(sys.argv[1:]))

@@ -261,13 +261,11 @@ with the same conversation, after a reboot too. `make prune` removes the
 stopped ones whose clones hold no uncommitted change and no commit missing
 from every remote.
 
-Every session end also runs the secret scan (docs/SCRUB.md) over
-the history that changed: a secret an agent printed is redacted once no
-session writes that file any more, from the host side, in a container with
-no network working on copies, and stays listed until it is rotated. That
-holds once the first `make scrub` has run: until then a session end only
-says the first scan is still to run, and `WORKBENCH_SCRUB=0` turns the
-session end scan off.
+`make scrub` runs the secret scan (docs/SCRUB.md) over the history: a
+secret an agent printed is redacted once no session writes that file any
+more, from the host side, in a container with no network working on copies,
+and stays listed until it is rotated. It runs only when asked for, never at
+a session's start or end.
 
 ### Several repositories at once
 
@@ -1319,6 +1317,19 @@ L2 run, engine  ──>  gate (.254 on every workspace network)  ──>  backen
 | `mirror-gate` | the only part clients reach: fixed paths per ecosystem, registry mirror ports, the malicious package filter | `.254` on each workspace network, and the mirror network |
 | `mirror-nexus` | Nexus Repository Community Edition, the first backend: proxy repositories only | the mirror network only, never a workspace network |
 | provisioning | a one shot run of the gate image each time the backend starts | the mirror network |
+
+A session does not wait for the backend, which takes about twenty seconds to
+boot. The gate starts at once and holds each request until the backend
+lists every repository its routes name (`ready` in the routes file), for
+`BACKEND_WAIT_SECONDS` at most (default 300), then answers 503 with
+`Retry-After`. The provisioning runs in the background meanwhile
+(`podman logs mirror-provision`). So an install right at the start of a
+session waits for the backend (a client whose own timeout is shorter, such
+as pip's 15 seconds, gives up and retries); one a few seconds later does
+not. A provisioning that failed runs again at the next start, which says
+so. The
+backend fails its DNS lookups at once (`timeout:0`): the mirror network
+has no resolver, and each lookup used to wait out five seconds.
 
 ### What clients see
 

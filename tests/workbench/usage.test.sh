@@ -35,6 +35,10 @@ printf 'WORKBENCH_TAG=x\nWORKBENCH_ACCOUNTS=last' >"${HOME}/.config/workbench/co
 run "${wb}" accounts
 check "a last line without a newline is read" 0 out "last"
 
+printf 'WORKBENCH_SCRUB=0\nWORKBENCH_ACCOUNTS=kept\n' >"${HOME}/.config/workbench/config"
+run "${wb}" accounts
+check "the setting no longer used is passed over" 0 out "kept"
+
 mkdir -p "${__scratch}/xdg/workbench"
 echo 'PATH=/evil' >"${__scratch}/xdg/workbench/config"
 XDG_CONFIG_HOME="${__scratch}/xdg" run "${wb}" accounts

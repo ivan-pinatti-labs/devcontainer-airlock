@@ -61,8 +61,8 @@
                                     a dry run; --entropy lists each random
                                     looking string, not just their count;
                                     --dir only the conversations that ran
-                                    in DIR or below it. Every session end
-                                    runs it over what changed
+                                    in DIR or below it. Only when asked:
+                                    never at a session's start or end
     host/workbench scrub rotated ID... | all
                                     mark those secrets rotated, or every one
     host/workbench scrub list [--all] [--files]
@@ -225,8 +225,6 @@
     WORKBENCH_REGISTRY    where `pull` takes images from, with
                           WORKBENCH_PULL_TAG (default: latest).
                           Default: ghcr.io/ivan-pinatti-labs
-    WORKBENCH_SCRUB       0 to skip the secret scan at session end;
-                          `scrub` still runs. Default: 1
     WORKBENCH_SCRUB_HOMES more folders agents keep history in, beyond
                           ~/.claude, ~/.codex, the WORKBENCH_HISTORY ones and
                           the workbenches own, as <agent>=<folder> pairs,
@@ -300,7 +298,10 @@ load_config() {
   while IFS='=' read -r key value || [ -n "${key}" ]; do
     case "${key}" in
     '' | '#'*) continue ;;
-    WORKBENCH_ROOT | WORKBENCH_TAG | WORKBENCH_TZ | WORKBENCH_VOICE | WORKBENCH_AGENTS | WORKBENCH_ACCOUNTS | WORKBENCH_HISTORY | WORKBENCH_GH_OWNERS | WORKBENCH_GH_SECRET | WORKBENCH_GH_SECRETS | WORKBENCH_SSH_KEY | WORKBENCH_ADB_SERIAL | WORKBENCH_ADB_PACKAGES | WORKBENCH_REGISTRY | WORKBENCH_MIRROR | WORKBENCH_MIRROR_MIN_AGE | WORKBENCH_MIRROR_HEAP | WORKBENCH_DNS | WORKBENCH_SCRUB | WORKBENCH_SCRUB_HOMES | WORKBENCH_SCRUB_SECRETS | WORKBENCH_SCRUB_QUIET) ;;
+    # Turned off the scan at session end, which no longer runs: a config
+    # that still sets it goes on working.
+    WORKBENCH_SCRUB) continue ;;
+    WORKBENCH_ROOT | WORKBENCH_TAG | WORKBENCH_TZ | WORKBENCH_VOICE | WORKBENCH_AGENTS | WORKBENCH_ACCOUNTS | WORKBENCH_HISTORY | WORKBENCH_GH_OWNERS | WORKBENCH_GH_SECRET | WORKBENCH_GH_SECRETS | WORKBENCH_SSH_KEY | WORKBENCH_ADB_SERIAL | WORKBENCH_ADB_PACKAGES | WORKBENCH_REGISTRY | WORKBENCH_MIRROR | WORKBENCH_MIRROR_MIN_AGE | WORKBENCH_MIRROR_HEAP | WORKBENCH_DNS | WORKBENCH_SCRUB_HOMES | WORKBENCH_SCRUB_SECRETS | WORKBENCH_SCRUB_QUIET) ;;
     *) die "unknown setting '${key}' in ${CONFIG}" ;;
     esac
     # Set in the environment, even to nothing, wins over the file.
@@ -479,7 +480,70 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 MAIN="$(dirname "$(git -C "${HERE}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "${HERE}/.git")")"
 ROOT="${WORKBENCH_ROOT:-$(dirname "${MAIN}")}"
 
-running() { [ "$(podman inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
+# What runs, read once with one listing and reused: a session start asks
+# about a dozen containers, several of them more than once, and each podman
+# call costs about 20 ms. Any podman command that can change a container or
+# a network drops the listing, so the next question lists again. A listing
+# that fails is not kept, and each question asks podman on its own.
+declare -A CT_STATE=() CT_IMAGE=() CT_DIRTY=() NET_SUBNET=()
+CT_LISTED=""
+NETS_LISTED=""
+podman() {
+  local a next=""
+  case "${1:-}" in
+  run | create)
+    # Only the container it names changes.
+    for a in "$@"; do
+      if [ -n "${next}" ]; then
+        CT_DIRTY["${a}"]=1
+        next=""
+      fi
+      case "${a}" in --name) next=1 ;; --name=*) CT_DIRTY["${a#--name=}"]=1 ;; esac
+    done
+    ;;
+  rm | start | stop | kill | restart | wait)
+    for a in "${@:2}"; do
+      case "${a}" in -*) ;; *) CT_DIRTY["${a}"]=1 ;; esac
+    done
+    ;;
+  network)
+    case "${2:-}" in create | rm | prune | reload) NETS_LISTED="" NET_SUBNET=() ;; esac
+    ;;
+  esac
+  command podman "$@"
+}
+# cspell:words trunc
+ct_list() {
+  local name state image out
+  [ -z "${CT_LISTED}" ] || return 0
+  out="$(command podman ps -a --no-trunc --format '{{.Names}} {{.State}} {{.ImageID}}' 2>/dev/null)" || return 1
+  CT_STATE=() CT_IMAGE=() CT_DIRTY=()
+  while read -r name state image; do
+    [ -n "${name}" ] || continue
+    CT_STATE["${name}"]="${state}"
+    CT_IMAGE["${name}"]="${image}"
+  done <<<"${out}"
+  CT_LISTED=1
+}
+running() {
+  local state image
+  ct_list || {
+    running_now "$1"
+    return
+  }
+  if [ -n "${CT_DIRTY["$1"]:-}" ]; then
+    # Changed since the listing: asked again, and remembered.
+    state="$(command podman inspect -f '{{.State.Status}} {{.Image}}' "$1" 2>/dev/null)" || state="gone "
+    image="${state#* }"
+    state="${state%% *}"
+    CT_STATE["$1"]="${state}"
+    CT_IMAGE["$1"]="${image}"
+    unset 'CT_DIRTY[$1]'
+  fi
+  [ "${CT_STATE["$1"]:-}" = running ]
+}
+# Asked of podman each time, for a loop waiting on a container it started.
+running_now() { [ "$(command podman inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
 
 # `up` and `down` one at a time, so a `down` that finds no workspace left
 # cannot stop the shared services under an `up` that is starting one.
@@ -510,6 +574,9 @@ lock_state() {
     die "another host/workbench has held ${LOCK_FILE} for two minutes (fuser -v ${LOCK_FILE} shows which)"
   fi
   trap unlock_state EXIT
+  # Whatever was listed before the lock may have changed while waiting for
+  # it: the next question lists again.
+  CT_LISTED="" NETS_LISTED=""
 }
 unlock_state() {
   [ -n "${LOCK_PID:-}" ] || return 0
@@ -772,7 +839,24 @@ git_dir_mount() {
 }
 
 net_subnet() {
-  podman network inspect "$1" --format '{{range .Subnets}}{{.Subnet}}{{end}}'
+  if [ -z "${NETS_LISTED}" ]; then nets_list || true; fi
+  if [ -n "${NET_SUBNET["$1"]:-}" ]; then
+    echo "${NET_SUBNET["$1"]}"
+  else
+    podman network inspect "$1" --format '{{range .Subnets}}{{.Subnet}}{{end}}'
+  fi
+}
+# Every network's subnet, in one listing. Read in this shell (net_subnet is
+# mostly called in command substitutions, which cannot fill it for the next).
+nets_list() {
+  local name subnet out
+  out="$(command podman network ls --format '{{.Name}} {{range .Subnets}}{{.Subnet}}{{end}}' 2>/dev/null)" || return 1
+  NET_SUBNET=()
+  while read -r name subnet; do
+    [ -n "${name}" ] && [ -n "${subnet}" ] || continue
+    NET_SUBNET["${name}"]="${subnet}"
+  done <<<"${out}"
+  NETS_LISTED=1
 }
 net_proxy_ip() {
   local subnet
@@ -1127,7 +1211,7 @@ MAKEFILE
 # restart puts every workspace back.
 start_proxy() {
   local f net nets=()
-  running "${PROXY}" && return
+  running_now "${PROXY}" && return
   mkdir -p "${EGRESS_DIR}"
   # The proxy runs as its own account, not as you, so it reads the folder
   # (mounted on its own, past the private folder around it) as anyone.
@@ -1163,8 +1247,8 @@ start_proxy() {
   local deadline=$((SECONDS + 120))
   while [ "${SECONDS}" -lt "${deadline}" ]; do
     podman logs "${PROXY}" 2>&1 | grep -q 'Accepting HTTP' && return
-    running "${PROXY}" || break
-    sleep 0.3
+    running_now "${PROXY}" || break
+    sleep 0.05
   done
   podman logs "${PROXY}" 2>&1 | tail -5 >&2
   die "the egress proxy did not start; podman logs ${PROXY}"
@@ -1191,6 +1275,7 @@ proxy_join() {
   # a registration a restarted proxy would refuse to start with.
   check_sets "${ws}" "${sets}"
   ensure_net "${ws}"
+  nets_list || true
   # A workspace started before the proxy was shared has a proxy of its own
   # holding .2 on its network. Its workbenches find the shared one at the
   # same address, so they keep working across the swap.
@@ -1222,11 +1307,19 @@ proxy_register() {
   # The reload's own report (squid parsing its configuration) is shown only
   # when it fails; otherwise it would fill the terminal on every start.
   local out=""
+  # Unchanged, on a proxy already running and on the network: its rules are
+  # already loaded, and a reload would only cost time.
+  if [ -f "${f}.prev" ] && cmp -s "${f}" "${f}.prev" && running "${PROXY}" && proxy_on "${net}"; then
+    rm -f "${f}.prev"
+    return 0
+  fi
   if ! (start_proxy) || ! proxy_connect "${net}" "$(net_proxy_ip "${net}")" ||
     ! out="$(podman exec "${PROXY}" egress-reload 2>&1)"; then
     [ -z "${out}" ] || printf '%s\n' "${out}" >&2
     if [ -f "${f}.prev" ]; then mv "${f}.prev" "${f}"; else rm -f "${f}"; fi
-    if running "${PROXY}"; then
+    # Asked live: start_proxy ran in a child shell, whose changes the cached
+    # listing here never saw.
+    if running_now "${PROXY}"; then
       podman exec "${PROXY}" egress-reload >/dev/null 2>&1 || true
       podman logs --tail 5 "${PROXY}" >&2
     fi
@@ -1236,17 +1329,44 @@ proxy_register() {
 }
 
 # The proxy on network $1 at address $2, unless it is there already.
-proxy_connect() {
+proxy_on() {
   podman inspect --format '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' "${PROXY}" |
-    tr ' ' '\n' | grep -qx "$1" && return 0
+    tr ' ' '\n' | grep -qx "$1"
+}
+proxy_connect() {
+  proxy_on "$1" && return 0
   podman network connect --ip "$2" "$1" "${PROXY}"
 }
 
 # Die unless every name in $2 (comma separated) is an egress set the proxy
 # image knows. For workspace $1, in the message.
+# The egress sets proxy image $1 knows, one a line: they are fixed in the
+# image, so listed once per image id (a container each time otherwise) and
+# kept in the workbench's data. Image $1 may also be an id.
+image_sets() {
+  local id f
+  id="$(podman image inspect --format '{{.Id}}' "$1" 2>/dev/null)" || id=""
+  if [ -z "${id}" ]; then
+    # No id to keep it under: listed, and not kept.
+    podman run --rm --network none "$1" egress-refresh --list | awk '{print $1}'
+    return
+  fi
+  f="${DATA}/egress-sets/${id#sha256:}"
+  if [ ! -s "${f}" ]; then
+    mkdir -p "${DATA}/egress-sets"
+    if ! podman run --rm --network none "$1" egress-refresh --list | awk '{print $1}' >"${f}.part" ||
+      [ ! -s "${f}.part" ]; then
+      rm -f "${f}.part"
+      return 1
+    fi
+    mv "${f}.part" "${f}"
+  fi
+  cat "${f}"
+}
+
 check_sets() {
   local known name
-  known="$(podman run --rm --network none "${PROXY_IMAGE}" egress-refresh --list | awk '{print $1}')" ||
+  known="$(image_sets "${PROXY_IMAGE}")" ||
     die "could not list the egress sets in ${PROXY_IMAGE}"
   for name in ${2//,/ }; do
     grep -qx "${name}" <<<"${known}" ||
@@ -1301,11 +1421,23 @@ mirror_net_ip() {
 # says how the rest come.
 mirror_sets() {
   local known="" name keep=() late=()
+  # The running proxy's own list (its image may be older than the local
+  # tag), kept under its image id like image_sets keeps one.
   if running "${PROXY}"; then
-    known="$(podman exec "${PROXY}" egress-refresh --list 2>/dev/null | awk '{print $1}')" || known=""
+    local img="${CT_IMAGE["${PROXY}"]:-}"
+    local f="${DATA}/egress-sets/${img#sha256:}"
+    if [ -n "${img}" ] && [ -s "${f}" ]; then
+      known="$(cat "${f}")"
+    else
+      known="$(podman exec "${PROXY}" egress-refresh --list 2>/dev/null | awk '{print $1}')" || known=""
+      if [ -n "${known}" ] && [ -n "${img}" ]; then
+        mkdir -p "${DATA}/egress-sets"
+        printf '%s\n' "${known}" >"${f}.part" && mv "${f}.part" "${f}"
+      fi
+    fi
   fi
   if [[ -z "${known}" ]]; then
-    known="$(podman run --rm --network none "${PROXY_IMAGE}" egress-refresh --list | awk '{print $1}')" ||
+    known="$(image_sets "${PROXY_IMAGE}")" ||
       die "could not list the egress sets in ${PROXY_IMAGE}"
   fi
   for name in ${MIRROR_SETS//,/ }; do
@@ -1320,12 +1452,13 @@ mirror_sets() {
 start_mirror() {
   local nexus upstream f net nets=() heap="${WORKBENCH_MIRROR_HEAP:-1024}" fresh=""
   create_net "${MIRROR_NET}"
+  nets_list || true
   local sets
   sets="$(mirror_sets)" || exit 1
   proxy_register airlock-mirror mirror "${sets}"
   nexus="$(mirror_net_ip 10)"
   upstream="$(mirror_net_ip 2):8888"
-  if ! running mirror-nexus; then
+  if ! running_now mirror-nexus; then
     podman image exists "${NEXUS_IMAGE}" || podman pull --quiet "${NEXUS_IMAGE}" >/dev/null
     podman volume exists mirror-nexus-data || podman volume create mirror-nexus-data >/dev/null
     podman rm -f mirror-nexus >/dev/null 2>&1 || true
@@ -1346,18 +1479,23 @@ start_mirror() {
       "${NEXUS_IMAGE}" >/dev/null
     fresh=1
   fi
-  if [ -n "${fresh}" ] || ! running mirror-gate; then
+  if [ -n "${fresh}" ] || ! running mirror-gate || provision_failed; then
     podman volume exists mirror-admin || podman volume create mirror-admin >/dev/null
-    echo "workbench: provisioning the package mirror (the first start takes about a minute)" >&2
-    podman run --rm --name mirror-provision --network "${MIRROR_NET}" --add-host "mirror-nexus:${nexus}" \
+    # In the background: it waits for the backend to boot (about 20 seconds),
+    # and nothing a session does at its start needs the mirror. The gate
+    # holds each request until the backend answers on every route, so an
+    # install made meanwhile waits instead of failing. Kept after it exits,
+    # for its logs, until the next provisioning replaces it.
+    podman rm -f mirror-provision >/dev/null 2>&1 || true
+    podman run -d --name mirror-provision --network "${MIRROR_NET}" --add-host "mirror-nexus:${nexus}" \
       --cap-drop=all --security-opt no-new-privileges \
       -v mirror-nexus-data:/nexus-data:ro -v mirror-admin:/var/lib/mirror-admin:U \
       -e NEXUS_URL=http://mirror-nexus:8081 -e UPSTREAM_PROXY="${upstream}" \
       "${GATE_IMAGE}" /usr/local/lib/mirror-gate/backends/nexus/provision \
-      /usr/local/lib/mirror-gate/backends/nexus/repositories.json ||
-      die "the package mirror could not be provisioned; podman logs mirror-nexus"
+      /usr/local/lib/mirror-gate/backends/nexus/repositories.json >/dev/null ||
+      die "the package mirror's provisioning did not start; podman logs mirror-provision"
   fi
-  running mirror-gate && return
+  running_now mirror-gate && return
   mkdir -p "${MIRROR_DIR}"
   chmod 700 "${MIRROR_DIR}"
   for f in "${MIRROR_DIR}"/*.ws; do
@@ -1378,13 +1516,21 @@ start_mirror() {
     -e HTTPS_PROXY="http://${upstream}" -e https_proxy="http://${upstream}" \
     -e MIN_AGE_DAYS="${WORKBENCH_MIRROR_MIN_AGE:-0}" \
     "${GATE_IMAGE}" >/dev/null
-  for _ in $(seq 1 50); do
+  for _ in $(seq 1 200); do
     podman logs mirror-gate 2>&1 | grep -q 'listening on 8081' && return
-    running mirror-gate || break
-    sleep 0.2
+    running_now mirror-gate || break
+    sleep 0.05
   done
   podman logs mirror-gate 2>&1 | tail -5 >&2
   die "the package mirror's gate did not start; podman logs mirror-gate"
+}
+# The last provisioning ended in an error: said, so the next start runs it
+# again (the gate holds every request until it succeeds).
+provision_failed() {
+  local code
+  code="$(podman inspect -f '{{.State.ExitCode}}' mirror-provision 2>/dev/null)" || return 1
+  [ -n "${code}" ] && [ "${code}" != 0 ] || return 1
+  echo "workbench: the package mirror's last provisioning failed (exit ${code}; podman logs mirror-provision), so it runs again" >&2
 }
 net_gate_ip() {
   local s
@@ -1530,7 +1676,7 @@ start_broker() {
     mounts+=(-v "$(gh_dir "${level}"):/run/gh-broker/${level}:Z")
   done
   chmod 700 "${RUN}/workbench" "${GH_LEVELS}"
-  if running gh-broker; then
+  if running_now gh-broker; then
     # One from before a level (before levels, or before supervised replaced
     # assisted) has no socket for it.
     for level in ${LEVELS}; do
@@ -1699,7 +1845,7 @@ start_adb_broker() {
   # started with other settings than these is removed before anything else,
   # so a new setting that fails leaves no broker on the old device.
   want="${ADB_SERIAL}|${ADB_PACKAGES}"
-  if running adb-broker; then
+  if running_now adb-broker; then
     [[ -n "${ADB_SERIAL}" && "$(podman inspect --format '{{index .Config.Labels "workbench.adb"}}' adb-broker 2>/dev/null)" == "${want}" ]] && return 0
     podman rm -f -t 5 adb-broker >/dev/null 2>&1 || true
     # Still running, it still holds the device for every session.
@@ -1752,7 +1898,7 @@ start_adb_broker() {
   # Started is not serving: it stops at once on a setting it refuses.
   for _ in $(seq 1 50); do
     podman logs adb-broker 2>&1 | grep -q 'listening on' && return 0
-    running adb-broker || break
+    running_now adb-broker || break
     sleep 0.1
   done
   podman logs adb-broker 2>&1 | tail -3 >&2
@@ -1790,7 +1936,7 @@ start_review_broker() {
   local opts=()
   mkdir -p "${REVIEW_DIR}"
   chmod 700 "${REVIEW_DIR}"
-  running review-broker && return 0
+  running_now review-broker && return 0
   review_login_ok || return 0
   if ! podman image exists "${REVIEW_IMAGE}"; then
     echo "workbench: no ${REVIEW_IMAGE}, so no review broker; host/workbench build or pull, then restart-review-broker" >&2
@@ -1807,7 +1953,7 @@ start_review_broker() {
     "${REVIEW_IMAGE}" >/dev/null
   for _ in $(seq 1 50); do
     [ -S "${REVIEW_DIR}/review.sock" ] && podman logs review-broker 2>&1 | grep -q 'listening on' && return 0
-    running review-broker || break
+    running_now review-broker || break
     sleep 0.2
   done
   podman logs review-broker 2>&1 | tail -5 >&2
@@ -1836,7 +1982,7 @@ cmd_review_login() {
 }
 
 start_ssh_agent() {
-  running devcontainer-ssh-agent && return
+  running_now devcontainer-ssh-agent && return
   if [ ! -f "${SSH_KEY}" ]; then
     echo "workbench: no ${SSH_KEY}, so no ssh-agent; git push will not work (docs/LAYERS.md)" >&2
     return
@@ -1865,7 +2011,7 @@ start_engine() {
   name="$(engine_name "${ws}")"
   dir="$(engine_dir "${ws}")"
   check_owner "${name}" workbench.engine "${ws}"
-  running "${name}" && return
+  running_now "${name}" && return
   for p in $(profiles "${ws}"); do
     case "${p}" in
     nested-network)
@@ -1898,9 +2044,9 @@ start_engine() {
     -v "${name}:/home/dev/.local/share/containers" \
     -v "${L2_STORE}:${L2_STORE_PATH}:ro" \
     "${ENGINE_IMAGE}" >/dev/null
-  for _ in $(seq 1 50); do
+  for _ in $(seq 1 200); do
     [ -S "${dir}/podman.sock" ] && return
-    sleep 0.2
+    sleep 0.05
   done
   die "the L2 engine did not open its socket; podman logs ${name}"
 }
@@ -1931,7 +2077,7 @@ start_workbench() {
   local ws="$1" agent="$2" name gitdir=() history=() hist voice=() level=()
   name="$(wb_name "${ws}" "${agent}")"
   check_owner "${name}" "$(ws_label)" "${ws}"
-  running "${name}" && return
+  running_now "${name}" && return
   mkdir -p "${DATA}/${agent}" "${KEY_DIR}"
   set_proxy_env "${ws}"
   mapfile -t gitdir < <(ws_mounts "${ws}")
@@ -1983,6 +2129,8 @@ cmd_up() {
   *) die "${ws} is not under WORKBENCH_ROOT (${ROOT}); the gh broker could not see it" ;;
   esac
   lock_state
+  ct_list || true
+  nets_list || true
   refresh_shared
   start_helpers
   proxy_join "${ws}"
@@ -2166,7 +2314,9 @@ shared_restart() {
 behind() {
   local ran mine
   running "$1" || return 1
-  ran="$(podman inspect --format '{{.Image}}' "$1" 2>/dev/null)" || return 1
+  # The listing has the image each container runs; ask podman only without it.
+  ran="${CT_IMAGE["$1"]:-}"
+  [ -n "${ran}" ] || ran="$(podman inspect --format '{{.Image}}' "$1" 2>/dev/null)" || return 1
   mine="$(podman image inspect --format '{{.Id}}' "$(shared_image "$1")" 2>/dev/null)" || return 1
   [ -n "${ran}" ] && [ -n "${mine}" ] && [ "${ran}" != "${mine}" ]
 }
@@ -2580,7 +2730,12 @@ stop_shared_if_idle() {
 # the review broker and the ssh-agent. Their volumes (the proxy's cache, the mirror's cache,
 # admin password and malicious package lists) stay, so the next start is warm.
 stop_shared() {
-  podman rm -f -t 5 mirror-gate mirror-nexus "${PROXY}" gh-broker review-broker adb-broker devcontainer-ssh-agent >/dev/null 2>&1 || true
+  # The proxy last: the mirror's backend, stopping, still reaches out through
+  # it, and with the proxy gone each of those waits for nothing, until
+  # podman's timeout kills the backend (measured: over 5 seconds and a kill,
+  # against under one second with the proxy still there).
+  podman rm -f -t 5 mirror-provision mirror-gate mirror-nexus gh-broker review-broker adb-broker devcontainer-ssh-agent >/dev/null 2>&1 || true
+  podman rm -f -t 5 "${PROXY}" >/dev/null 2>&1 || true
   rm -f "${EGRESS_DIR}/airlock-mirror.conf" "${EGRESS_DIR}/airlock-review.conf"
   podman network rm "${MIRROR_NET}" "${REVIEW_NET}" >/dev/null 2>&1 || true
 }
@@ -2687,14 +2842,13 @@ session_repos() {
 # The secret scan (host/scrub, docs/SCRUB.md). What it reads, one fact a
 # line: the folders agents keep history in (the host ones, then each
 # workbench's own), what is live there, and the secrets whose values the host
-# holds. $1: a conversation known to have ended, or nothing.
+# holds.
 scrub_context() {
-  local closed="${1:-}" pair agent path d f pid id name s
+  local pair agent path d f pid id name s
   local -a homes=("claude=${HOME}/.claude" "codex=${HOME}/.codex")
   [[ "${WORKBENCH_SCRUB_QUIET:-10}" =~ ^[0-9]+$ ]] ||
     die "WORKBENCH_SCRUB_QUIET is '${WORKBENCH_SCRUB_QUIET}'; use a whole number of minutes"
   echo "quiet $((${WORKBENCH_SCRUB_QUIET:-10} * 60))"
-  [ -z "${closed}" ] || echo "closed ${closed}"
   for pair in ${WORKBENCH_HISTORY:-} ${WORKBENCH_SCRUB_HOMES:-}; do homes+=("${pair}"); done
   for pair in "${homes[@]}"; do
     agent="$(agent_of "${pair%%=*}")"
@@ -2748,27 +2902,18 @@ scrub_context() {
   for f in ${WORKBENCH_SCRUB_SECRETS:-}; do echo "env ${f/#\~/${HOME}}"; done
 }
 
-# Run host/scrub over the context above; $1 a conversation that ended (or
-# nothing), the rest host/scrub's own options.
+# Run host/scrub over the context above, with host/scrub's own options.
 scrub_pass() {
-  local closed="$1" ctx rc=0
-  shift
+  local ctx rc=0
   ctx="$(mktemp)"
   # In a shell of its own, so a setting it refuses ends only the scan.
-  if ! (scrub_context "${closed}") >"${ctx}"; then
+  if ! (scrub_context) >"${ctx}"; then
     rm -f "${ctx}"
     return 1
   fi
   SCRUB_IMAGE="${BASE}" "${HERE}/host/scrub" scan "${ctx}" "$@" || rc=$?
   rm -f "${ctx}"
   return "${rc}"
-}
-
-# At a session's start and end: never in the way of the session.
-scrub_auto() {
-  [ "${WORKBENCH_SCRUB:-1}" != 0 ] || return 0
-  scrub_pass "${1:-}" ||
-    echo "workbench: the secret scan failed (above); make scrub-check shows what is left" >&2
 }
 
 cmd_scrub() {
@@ -2805,7 +2950,7 @@ cmd_scrub() {
     esac
     shift
   done
-  scrub_pass "" "${args[@]}"
+  scrub_pass "${args[@]}"
 }
 
 # Bring session SESSION's containers up for workspace $1, agent $2: the
@@ -2815,9 +2960,13 @@ session_up() {
   local ws="$1" agent="$2"
   profiles "${ws}" >/dev/null || exit 1
   egress_sets "${ws}" >/dev/null || exit 1
-  # No secret scan here: one at every session end covers what changed, and
-  # one at the start only held the session up.
+  # No secret scan here or at the end: it held sessions up for minutes, so
+  # it runs only when asked for (make scrub).
   lock_state
+  # Listed once here, in this shell, so the checks below (many in command
+  # substitutions) all read the same listing instead of each making one.
+  ct_list || true
+  nets_list || true
   refresh_shared
   start_helpers
   proxy_join "${ws}"
@@ -3030,7 +3179,6 @@ session_run() {
   terminal_restore
   session_settle "${name}"
   session_down "${S_WS}"
-  scrub_auto "${S_ID}"
   echo "workbench: session ${SESSION} stopped; make attach-${SESSION} resumes it"
   return "${rc}"
 }
@@ -3161,7 +3309,6 @@ cmd_session_stop() {
   session_read "${SESSION}"
   session_settle "$(wb_name "${S_WS}" "${S_AGENT}")"
   session_down "${S_WS}"
-  scrub_auto "${S_ID}"
   echo "workbench: session ${SESSION} stopped"
 }
 
