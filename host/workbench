@@ -214,8 +214,8 @@
     WORKBENCH_STATUS_COLORS
                           the color of each account's Claude Code status
                           line, as <agent>=<color> pairs, space separated
-                          and unquoted (say, claude=cyan
-                          claude-personal=magenta): black, red, green,
+                          (say, claude=cyan claude-personal=magenta; no
+                          quotes in the config file): black, red, green,
                           yellow, blue, magenta, cyan or white, bright- one
                           of them, or 0 to 255 from the 256 color palette.
                           It takes effect when the workbench starts.
@@ -1928,17 +1928,21 @@ voice_opts() {
 
 # The status line color WORKBENCH_STATUS_COLORS gives the agent and account
 # $1, or nothing. With no $1, only checks every pair: one that is not
-# <agent>=<color>, names no workbench there can be, or gives a color the
-# status line does not know stops `up` and a session start before anything
-# starts, rather than leave a line plain unnoticed. Split on any white space,
-# new lines included, without globbing.
+# <agent>=<color>, names no agent, or gives a color the status line does not
+# know stops `up` and a session start before anything starts, rather than
+# leave a line plain unnoticed. Split on spaces, tabs and line ends (a
+# carriage return too), without globbing.
 status_color() {
   local pairs=() pair name color found=""
-  read -ra pairs -d '' <<<"${WORKBENCH_STATUS_COLORS:-}" || true
+  IFS=$' \t\n\r' read -ra pairs -d '' <<<"${WORKBENCH_STATUS_COLORS:-}" || true
   for pair in "${pairs[@]}"; do
     [[ "${pair}" == ?*=?* ]] || die "WORKBENCH_STATUS_COLORS: '${pair}' is not <agent>=<color>"
     name="${pair%%=*}" color="${pair#*=}"
-    valid_agent "${name}" || die "WORKBENCH_STATUS_COLORS: there is no ${name} workbench (accounts: ${ACCOUNTS:-none, see WORKBENCH_ACCOUNTS})"
+    # An agent, or an agent and any account, so a color kept for an account
+    # left out of WORKBENCH_ACCOUNTS for now stops nothing.
+    case " ${KNOWN_AGENTS} " in *" ${name%%-*} "*) ;; *) name="" ;; esac
+    [[ "${name}" =~ ^[a-z]+(-[A-Za-z0-9_]+)?$ ]] ||
+      die "WORKBENCH_STATUS_COLORS: '${pair%%=*}' is not an agent; use ${KNOWN_AGENTS// /, } or one of them with -<account>"
     [[ "${color}" =~ ^((bright-)?(black|red|green|yellow|blue|magenta|cyan|white)|0|[1-9][0-9]{0,2})$ ]] &&
       { [[ "${color}" != [0-9]* ]] || [ "${color}" -le 255 ]; } ||
       die "WORKBENCH_STATUS_COLORS: '${color}' is not a color; use black, red, green, yellow, blue, magenta, cyan, white, bright-<one of them> or 0 to 255"

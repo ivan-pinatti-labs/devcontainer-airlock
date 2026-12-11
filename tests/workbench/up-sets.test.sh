@@ -148,12 +148,15 @@ check "it knows its account and its status line color" 0 calls \
   "-e AIRLOCK_ACCOUNT=claude-personal -e AIRLOCK_STATUS_COLOR=208 --hostname"
 # A file named like a good pair, which a glob in the setting must not reach.
 touch "${app}/claude=cyan"
-for bad in cyan claude=purple claude=bright- claude=256 claude=010 'claude=1;31' 'claude=[cm]*' claud=cyan; do
+for bad in cyan claude=purple claude=bright- claude=256 claude=010 'claude=1;31' 'claude=[cm]*' claud=cyan claude-=cyan claude-a/b=cyan; do
   reset_podman
   touch "${PODMAN_STATE}/secret/gh-devcontainer"
   WORKBENCH_STATUS_COLORS="claude-personal=red ${bad}" WORKBENCH_ACCOUNTS=personal run "${wb}" up
   case "${bad}" in
-  claud=*) check "'${bad}' names no workbench" 1 err "workbench: WORKBENCH_STATUS_COLORS: there is no claud workbench (accounts: personal)" ;;
+  claud=* | claude-=* | claude-a/b=*)
+    check "'${bad}' names no agent" 1 err \
+      "workbench: WORKBENCH_STATUS_COLORS: '${bad%%=*}' is not an agent; use claude, codex or one of them with -<account>"
+    ;;
   *=*) check "'${bad}' is not a color" 1 err "workbench: WORKBENCH_STATUS_COLORS: '${bad#*=}' is not a color" ;;
   *) check "'${bad}' is not a pair" 1 err "workbench: WORKBENCH_STATUS_COLORS: '${bad}' is not <agent>=<color>" ;;
   esac
@@ -162,9 +165,11 @@ done
 rm "${app}/claude=cyan"
 WORKBENCH_STATUS_COLORS=$'claude=cyan\nclaude-personal=purple' WORKBENCH_ACCOUNTS=personal run "${wb}" up
 check "a pair on a line of its own is checked too" 1 err "workbench: WORKBENCH_STATUS_COLORS: 'purple' is not a color"
-WORKBENCH_STATUS_COLORS="claude-personal=red" run "${wb}" up
-check "an account not in WORKBENCH_ACCOUNTS names no workbench" 1 err \
-  "workbench: WORKBENCH_STATUS_COLORS: there is no claude-personal workbench (accounts: none, see WORKBENCH_ACCOUNTS)"
+reset_podman
+touch "${PODMAN_STATE}/secret/gh-devcontainer"
+WORKBENCH_STATUS_COLORS=$'claude-personal=red\r\nclaude=cyan\r\n' WORKBENCH_AGENTS=claude run "${wb}" up
+check "a color kept for an account not in WORKBENCH_ACCOUNTS stops nothing, and line ends may be CRLF" 0 calls \
+  "-e AIRLOCK_ACCOUNT=claude -e AIRLOCK_STATUS_COLOR=cyan --hostname"
 unset WORKBENCH_TAG WORKBENCH_TZ WORKBENCH_MIRROR_HEAP WORKBENCH_MIRROR_MIN_AGE
 
 # Every subnet taken.
