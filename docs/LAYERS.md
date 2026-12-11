@@ -1335,15 +1335,17 @@ boot. The gate starts at once and holds each request until the backend lists
 every repository its routes name (`ready` in the routes file) and this
 start's provisioning has succeeded (a file it writes in the `mirror-ready`
 volume), waiting up to `BACKEND_WAIT_SECONDS` (default 300) each time it
-waits (a request can wait twice: once for the start, once more if the
-backend goes away under it), then answers 503 with `Retry-After`. The
-provisioning runs in the background meanwhile (`podman logs
-mirror-provision`). So an install right at the start of a session waits for
-the backend (a client whose own timeout is shorter, such as pip's 15
-seconds, gives up and retries); one a few seconds later does not. A
-provisioning that failed runs again at the next start, which says so. The
-backend fails its DNS lookups at once (`timeout:0`): the mirror network has
-no resolver, and each lookup used to wait out five seconds.
+waits: each call to the backend can wait twice (once for the start, once
+more if the backend goes away under it), and a request that makes two calls
+(an npm tarball checked for its age reads the package first) can wait for
+each, then answers 503 with `Retry-After`. The provisioning runs in the
+background meanwhile (`podman logs mirror-provision`). So an install right
+at the start of a session waits for the backend (a client whose own timeout
+is shorter, such as pip's 15 seconds, gives up and retries); one a few
+seconds later does not. A provisioning that failed runs again at the next
+start, which says so. The backend fails its DNS lookups at once
+(`timeout:0`): the mirror network has no resolver, and each lookup used to
+wait out five seconds.
 
 ### What clients see
 
