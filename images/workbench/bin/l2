@@ -59,6 +59,10 @@
 # index is named, failing the run: the workbench's git status runs git inside
 # a submodule, with whatever config that .git leads to.
 #
+# The container is named l2-RANDOM, and removed once l2 and its podman
+# client are both gone, however they ended (kill -9 included), by a watcher
+# l2 starts in a session of its own.
+#
 # Exit status codes:
 #   2    usage error, or a git file above that is not a plain file or
 #        should not exist
@@ -151,7 +155,9 @@ mode=rw
 
 # setuid and setgid only act inside L2's own user namespace; bin/actionlint in
 # the L2 image needs them to step around an upstream deadlock.
-args=(run --rm --interactive --user 0:0 --cap-drop=all --cap-add=setuid --cap-add=setgid --security-opt no-new-privileges)
+# A name of its own, for the watcher below to remove it by.
+name="l2-$(od -An -N8 -tx8 /dev/urandom | tr -d ' ')"
+args=(run --rm --interactive --user 0:0 --cap-drop=all --cap-add=setuid --cap-add=setgid --security-opt no-new-privileges --name "${name}")
 [[ -t 0 ]] && [[ -t 1 ]] && args+=(--tty)
 
 if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
@@ -347,6 +353,20 @@ snapshot() {
     find "${top}/${p}" -type l -printf 'link %p -> %l\n'
   done | sort
 }
+
+# The container lives only as long as its client. l2 holds a lock on a file
+# of its own, which the podman client it starts inherits, and a watcher in a
+# session of its own (so neither a signal to l2's process group nor a kill
+# -9 of l2 reaches it) waits for that lock to come free, then removes the
+# container if it is still there. A run that ended normally is gone by then,
+# and the removal finds nothing. Without this, a client killed outright
+# (SIGKILL, which no trap sees) left its container running in the engine.
+lock="$(mktemp)"
+exec {lock_fd}>"${lock}"
+flock "${lock_fd}"
+# shellcheck disable=SC2016 # expanded by the watcher's own bash
+setsid --fork bash -c 'flock "$1" true; podman rm --force --ignore "$2"; rm -f -- "$1"' \
+  l2-watch "${lock}" "${name}" {lock_fd}>&- </dev/null >/dev/null 2>&1
 
 if [[ -z "${common:-}" ]]; then
   exec podman "${args[@]}" "${envs[@]}" "${image}" "$@"

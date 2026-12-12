@@ -267,6 +267,26 @@ check "or by HUP" 129 calls "podman run"
 RUN_DOES='kill -INT "${PPID}"' run "${l2}" true
 check "or by INT" 130 calls "podman run"
 
+# A kill -9 of l2 reaches no trap: the watcher l2 left behind removes the
+# container once the podman client is gone too, and not before.
+runs="${__scratch}/runs"
+mkdir -p "${runs}"
+# shellcheck disable=SC2016
+TMPDIR="${runs}" RUN_DOES='kill -KILL "${PPID}"; "${REAL_SLEEP}" 2' run "${l2}" true
+check "the container gets a name of its own" 137 calls "--name l2-"
+name="$(sed -n 's/^podman run .* --name \(l2-[0-9a-f]\{16\}\) .*/\1/p' "${STUB_LOG}")"
+assert "a random one" test -n "${name}"
+refute "while the client is there, the container stays" "podman rm --force --ignore ${name}"
+for _ in $(seq 100); do
+  grep -qF "podman rm --force --ignore ${name}" "${STUB_LOG}" && [ -z "$(ls -A "${runs}")" ] && break
+  "${REAL_SLEEP}" 0.1
+done
+check "once it is gone as well, the watcher removes the container" 137 calls "podman rm --force --ignore ${name}"
+assert "and its lock file" test -z "$(ls -A "${runs}")"
+run "${l2}" true
+other="$(sed -n 's/^podman run .* --name \(l2-[0-9a-f]\{16\}\) .*/\1/p' "${STUB_LOG}")"
+assert "each run has a name of its own" test -n "${other}" -a "${other}" != "${name}"
+
 # podman runs in the background, still reading l2's input.
 # shellcheck disable=SC2016
 RUN_DOES='read -r line; echo "podman read ${line}" >>"${STUB_LOG}"' run "${l2}" true <<<"hello"

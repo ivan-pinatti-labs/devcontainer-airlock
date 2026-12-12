@@ -359,7 +359,7 @@ def test_tokens_seen_mid_review_are_kept_for_the_check(env, monkeypatch):
     seen = []
     real = env.broker.run_codex
     monkeypatch.setattr(
-        env.broker, "run_codex", lambda *a: (seen.append(a[-1]), real(*a))[1]
+        env.broker, "run_codex", lambda *a: (seen.append(a[6]), real(*a))[1]
     )
     assert env.broker.handle(req(), 1)["rc"] == 0
     assert any(REFRESHED[-30:] in v for v in seen[0])
@@ -478,6 +478,76 @@ def test_one_review_at_a_time(env, monkeypatch, capsys):
         env.broker._one_at_a_time.release()
     assert r["rc"] == 124 and "still runs" in r["err"]
     assert "BUSY 7" in capsys.readouterr().out
+
+
+def test_a_client_that_hangs_up_while_waiting_is_dropped(env, monkeypatch, capsys):
+    monkeypatch.setattr(env.broker, "POLL", 0.05)
+    env.broker._one_at_a_time.acquire()
+    try:
+        start = time.monotonic()
+        r = env.broker.handle(req(), 7, lambda: True)
+    finally:
+        env.broker._one_at_a_time.release()
+    assert r == env.broker.GONE and time.monotonic() - start < 5
+    assert "GONE 7 while waiting" in capsys.readouterr().out
+
+
+def test_a_client_still_there_waits_its_turn(env, monkeypatch):
+    monkeypatch.setattr(env.broker, "POLL", 0.05)
+    env.broker._one_at_a_time.acquire()
+    threading.Timer(0.3, env.broker._one_at_a_time.release).start()
+    looks = []
+    assert env.broker.handle(req(), 7, lambda: looks.append(1) and False)["rc"] == 0
+    assert looks
+
+
+def test_a_client_that_hangs_up_has_its_review_stopped(env, monkeypatch, capsys):
+    env.do("hang-child")
+    monkeypatch.setattr(env.broker, "POLL", 0.2)
+    order = []
+    keep = env.broker.keep_login
+    monkeypatch.setattr(
+        env.broker, "keep_login", lambda *a: (order.append("save"), keep(*a))
+    )
+    start = time.monotonic()
+    r = env.broker.handle(req(), 1, lambda: True)
+    child = int((env.tmp / "child.pid").read_text())
+    try:
+        assert r == env.broker.GONE and time.monotonic() - start < 5
+        assert gone(child)
+        assert "GONE 1 review stopped" in capsys.readouterr().out
+        assert order == ["save"]
+    finally:
+        if not gone(child, 0):
+            os.kill(child, signal.SIGKILL)
+
+
+def test_hung_up_is_a_hang_up_not_the_end_of_the_request(env):
+    a, b = socket.socketpair()
+    try:
+        b.sendall(b"{}\n")
+        b.shutdown(socket.SHUT_WR)
+        assert not env.broker.hung_up(a)
+        b.close()
+        assert env.broker.hung_up(a)
+    finally:
+        a.close()
+
+
+def test_serve_stops_the_review_of_a_client_that_hangs_up(env, monkeypatch, capsys):
+    env.do("hang")
+    monkeypatch.setattr(env.broker, "POLL", 0.1)
+    a, b = socket.socketpair()
+    t = threading.Thread(target=env.broker.answer, args=(a, 9))
+    start = time.monotonic()
+    t.start()
+    b.sendall((json.dumps(req()) + "\n").encode())
+    b.shutdown(socket.SHUT_WR)
+    time.sleep(0.3)
+    b.close()
+    t.join(10)
+    assert not t.is_alive() and time.monotonic() - start < 5
+    assert "GONE 9 review stopped" in capsys.readouterr().out
 
 
 def test_no_login(env):
