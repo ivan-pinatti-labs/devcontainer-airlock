@@ -239,6 +239,18 @@ workbench's own `projects` folder and its mount points
 are made as the user before the start, so Claude Code can still create a
 folder of its own beside them.
 
+One folder is not held to where its sessions started: the workspace's own,
+made a link on the host, which no workbench can do (the host `projects`
+folder holding it is never mounted). Its target is mounted whatever paths
+its transcripts record, so a copy of a repository (a trial clone, say)
+resumes the original's sessions, and the host agent reads and writes the
+same files from either path. A folder under the workspace's name and a
+suffix (`-sub`) that is a link still has to pass the check.
+
+```bash
+ln -s ~/.claude/projects/-home-me-src-app ~/.claude/projects/-home-me-trial-app
+```
+
 ### Sessions
 
 `make claude` and `make codex` each start a session (docs/SESSIONS.md):

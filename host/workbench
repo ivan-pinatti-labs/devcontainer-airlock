@@ -205,7 +205,9 @@
                           separated (say, claude=~/.claude
                           claude-personal=~/.claude-personal). Only the
                           history of the workspace path and the paths
-                          under it; settings, hooks and logins stay apart
+                          under it, or what the workspace's own history
+                          folder links to on the host; settings, hooks and
+                          logins stay apart
     WORKBENCH_TAG         the local image tag. Default: local
     WORKBENCH_VOICE       1 to give a Claude session (claude, or remote) the
                           host microphone for voice mode, push to talk: it is
@@ -409,10 +411,41 @@ start_dirs() {
   done
 }
 
+# history_shared FOLDER WORKSPACE SLUG [quiet]: whether the host history
+# folder FOLDER is the workspace's to share. A folder left out is reported
+# on stderr, unless quiet.
+history_shared() {
+  local d="$1" ws="$2" slug="$3" quiet="${4:-}" cwd p
+  # The workspace's own folder made a link on the host, which no workbench
+  # can do (the projects folder holding it is never mounted): the host user
+  # chose to share another path's history with this one, say a copy of a
+  # repository resuming the original's sessions. Its transcripts record that
+  # other path, so they are not held to the workspace's.
+  [ "$(basename "${d}")" = "${slug}" ] && [ -L "${d}" ] && return 0
+  # The name encodes a path ambiguously (/work/foo-bar and /work/foo/bar
+  # both become -work-foo-bar, even the workspace's own), so a folder with
+  # transcripts is shared only when every session in it started in the
+  # workspace or under it. Where a session went after it started does not
+  # matter: the folder is named after where it started. One with no
+  # transcripts yet is shared only when it is the workspace's own, so its
+  # first session reaches the host.
+  cwd="$(start_dirs "${d}"/*.jsonl | sort -u)"
+  if [ -z "${cwd}" ]; then
+    [ "$(basename "${d}")" = "${slug}" ]
+    return
+  fi
+  while read -r p; do
+    if ! all_under "${ws}" <<<"${p}"; then
+      [ -n "${quiet}" ] || echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: a session in it started in ${p}" >&2
+      return 1
+    fi
+  done <<<"${cwd}"
+}
+
 # history_mounts WORKSPACE AGENT [quiet]: the -v options, one per line. A
 # folder left out is reported on stderr, unless quiet.
 history_mounts() {
-  local ws="$1" agent="$2" quiet="${3:-}" pair host slug d cwd p
+  local ws="$1" agent="$2" quiet="${3:-}" pair host slug d
   [ "$(agent_of "${agent}")" = claude ] || return 0
   for pair in ${WORKBENCH_HISTORY:-}; do
     [ "${pair%%=*}" = "${agent}" ] || continue
@@ -420,27 +453,11 @@ history_mounts() {
     host="${host/#\~/${HOME}}/projects"
     [ -d "${host}" ] || die "WORKBENCH_HISTORY: no ${host}"
     slug="$(printf '%s' "${ws}" | tr -c 'A-Za-z0-9' -)"
-    [ -e "${host}/${slug}" ] || mkdir -p "${host}/${slug}"
+    # A link there, even one to nothing, is the host user's: left as it is.
+    [ -e "${host}/${slug}" ] || [ -L "${host}/${slug}" ] || mkdir -p "${host}/${slug}"
     for d in "${host}/${slug}" "${host}/${slug}"-*; do
       [ -d "${d}" ] || continue
-      # The name encodes a path ambiguously (/work/foo-bar and /work/foo/bar
-      # both become -work-foo-bar, even the workspace's own), so a folder with
-      # transcripts is mounted only when every session in it started in the
-      # workspace or under it. Where a session went after it started does
-      # not matter: the folder is named after where it started. One with no
-      # transcripts yet is mounted only when it is the workspace's own, so
-      # its first session reaches the host.
-      cwd="$(start_dirs "${d}"/*.jsonl | sort -u)"
-      if [ -z "${cwd}" ]; then
-        [ "$(basename "${d}")" = "${slug}" ] || continue
-      else
-        while read -r p; do
-          if ! all_under "${ws}" <<<"${p}"; then
-            [ -n "${quiet}" ] || echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: a session in it started in ${p}" >&2
-            continue 2
-          fi
-        done <<<"${cwd}"
-      fi
+      history_shared "${d}" "${ws}" "${slug}" "${quiet}" || continue
       # Made here as the user, before a start (not for a quiet lookup): a
       # mount point podman makes is its root's, and Claude Code could then
       # create no other folder in projects.

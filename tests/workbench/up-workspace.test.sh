@@ -142,6 +142,30 @@ refute "one that started outside it is not" "${slug}-outside:"
 check "and says so" 0 err "a session in it started in ${app}/../outside"
 WORKBENCH_AGENTS=codex up_in "${app}"
 refute "codex shares no history" "/home/dev/.claude/projects"
+
+# A copy of the repository whose own history folder the host user made a
+# link to the original's: shared, though its sessions started elsewhere. A
+# link under a suffix of the copy's name still has to pass the check.
+copy="${src}/copy"
+clone "${copy}"
+copy_slug="$(printf '%s' "${copy}" | tr -c 'A-Za-z0-9' -)"
+mkdir -p "${hist}/original" "${hist}/stray"
+echo "{\"cwd\":\"${src}/original\"}" >"${hist}/original/g.jsonl"
+echo "{\"cwd\":\"${src}/stray\"}" >"${hist}/stray/h.jsonl"
+ln -s "${hist}/original" "${hist}/${copy_slug}"
+ln -s "${hist}/stray" "${hist}/${copy_slug}-stray"
+up_in "${copy}"
+check "the workspace's own folder as a host link is shared, wherever its sessions started" 0 calls \
+  "-v ${hist}/original:/home/dev/.claude/projects/${copy_slug}:Z"
+assert "and stays a link" test -L "${hist}/${copy_slug}"
+refute "a link under another name is held to the check" "${copy_slug}-stray:"
+check "and says why" 0 err "workbench: WORKBENCH_HISTORY: not sharing ${hist}/${copy_slug}-stray: a session in it started in ${src}/stray"
+rm "${hist}/${copy_slug}"
+ln -s "${hist}/nowhere" "${hist}/${copy_slug}"
+up_in "${copy}"
+check "a link to nothing is not replaced, nor mounted" 0 out "workbench: up for ${copy} "
+assert "it stays as the host user left it" test -L "${hist}/${copy_slug}"
+refute "nothing mounted for it" "/home/dev/.claude/projects/${copy_slug}:"
 unset WORKBENCH_HISTORY
 
 finish
