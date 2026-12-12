@@ -361,16 +361,21 @@ snapshot() {
 # lock to come free, then removes the container if it is still there. The
 # watcher opens the file before l2 lets go of it, so the file going away
 # early cannot free the lock. A run that ended normally is gone by then, and
-# the removal finds nothing; an engine that does not answer is asked again,
-# for five minutes. Without this, a client killed outright (SIGKILL, which no
-# trap sees) left its container running in the engine.
+# the removal finds nothing. An engine that does not answer within 20
+# seconds is asked again, ten seconds later, for six minutes at most; and the
+# removal is made a second time 15 seconds after the first, for a container
+# whose creation the engine was still finishing when the client died. Without
+# this, a client killed outright (SIGKILL, which no trap sees) left its
+# container running in the engine.
 lock="$(mktemp)"
 exec {lock_fd}>"${lock}"
 flock "${lock_fd}"
 # shellcheck disable=SC2016 # expanded by the watcher's own bash
 setsid --fork bash -c 'rm -f -- "$1"; flock 0
-  for _ in $(seq 30); do podman rm --force --ignore "$2" && break; sleep 10; done' \
-  l2-watch "${lock}" "${name}" {lock_fd}>&- <"${lock}" >/dev/null 2>&1
+  for pass in first second; do
+    for _ in $(seq 12); do timeout 20 podman rm --force --ignore "$2" && break; sleep 10; done
+    [ "${pass}" = second ] || sleep 15
+  done' l2-watch "${lock}" "${name}" {lock_fd}>&- <"${lock}" >/dev/null 2>&1
 
 if [[ -z "${common:-}" ]]; then
   exec podman "${args[@]}" "${envs[@]}" "${image}" "$@"
@@ -658,9 +663,13 @@ nested_git git_before links_before
 # In the background so a signal reaches the trap at once; bash would give a
 # background command /dev/null as its input, hence the explicit 0<&0. Killed
 # when l2 dies, however (a kill -9 of l2 alone included), so it never runs on
-# without l2 and lets the watcher above remove the container.
+# without l2 and lets the watcher above remove the container. An l2 that died
+# before the signal was set is caught by the parent check once it is: the
+# client is then never started.
 # cspell:words pdeathsig
-setpriv --pdeathsig KILL -- podman "${args[@]}" "${envs[@]}" "${image}" "$@" 0<&0 &
+# shellcheck disable=SC2016 # expanded by that bash
+setpriv --pdeathsig KILL -- bash -c '[ "${PPID}" = "$1" ] || exit 137; shift; exec "$@"' \
+  l2-client "$$" podman "${args[@]}" "${envs[@]}" "${image}" "$@" 0<&0 &
 pid=$!
 # wait returns early when a trap runs; while podman is still there, wait
 # again. (After a signal, its status does not decide l2's.)

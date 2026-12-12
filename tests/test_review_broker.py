@@ -510,7 +510,8 @@ def test_a_client_that_hangs_up_has_its_review_stopped(env, monkeypatch, capsys)
         env.broker, "keep_login", lambda *a: (order.append("save"), keep(*a))
     )
     start = time.monotonic()
-    looks = iter([False])
+    # Still there when its turn comes, and when the reviewer starts.
+    looks = iter([False, False])
     r = env.broker.handle(req(), 1, lambda: next(looks, True))
     child = int((env.tmp / "child.pid").read_text())
     try:
@@ -526,11 +527,19 @@ def test_a_client_that_hangs_up_has_its_review_stopped(env, monkeypatch, capsys)
 
 def test_a_client_gone_before_the_review_starts_none(env, monkeypatch, capsys):
     monkeypatch.setattr(env.broker, "PER_HOUR", 1)
-    assert env.broker.handle(req(), 1, lambda: True) == env.broker.GONE
+    looks = iter([False])
+    assert env.broker.handle(req(), 1, lambda: next(looks, True)) == env.broker.GONE
     assert not (env.tmp / "record.json").exists()
     assert "GONE 1 before the review" in capsys.readouterr().out
     # and took no slot of the hour
     assert env.broker.handle(req(), 2)["rc"] == 0
+
+
+def test_a_client_gone_as_its_turn_comes_gives_the_turn_back(env, capsys):
+    assert env.broker.handle(req(), 1, lambda: True) == env.broker.GONE
+    assert "GONE 1 while waiting" in capsys.readouterr().out
+    assert env.broker._one_at_a_time.acquire(blocking=False)
+    env.broker._one_at_a_time.release()
 
 
 def test_hung_up_is_a_hang_up_not_the_end_of_the_request(env):
@@ -546,19 +555,29 @@ def test_hung_up_is_a_hang_up_not_the_end_of_the_request(env):
 
 
 def test_serve_stops_the_review_of_a_client_that_hangs_up(env, monkeypatch, capsys):
-    env.do("hang")
+    env.do("hang-child")
     monkeypatch.setattr(env.broker, "POLL", 0.1)
     a, b = socket.socketpair()
     t = threading.Thread(target=env.broker.answer, args=(a, 9))
-    start = time.monotonic()
     t.start()
     b.sendall((json.dumps(req()) + "\n").encode())
     b.shutdown(socket.SHUT_WR)
-    time.sleep(0.3)
+    # Hung up once the reviewer runs.
+    pid = env.tmp / "child.pid"
+    end = time.monotonic() + 10
+    while not pid.exists() and time.monotonic() < end:
+        time.sleep(0.05)
+    child = int(pid.read_text())
+    start = time.monotonic()
     b.close()
     t.join(10)
-    assert not t.is_alive() and time.monotonic() - start < 5
-    assert "GONE 9 review stopped" in capsys.readouterr().out
+    try:
+        assert not t.is_alive() and time.monotonic() - start < 5
+        assert "GONE 9 review stopped" in capsys.readouterr().out
+        assert gone(child)
+    finally:
+        if not gone(child, 0):
+            os.kill(child, signal.SIGKILL)
 
 
 def test_no_login(env):

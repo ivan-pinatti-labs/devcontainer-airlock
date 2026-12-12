@@ -429,6 +429,11 @@ def wait_turn(gone):
             return False
         if gone():
             return None
+    # Gone just as its turn came: the next request goes first, rather than
+    # wait for this one's tree to be unpacked.
+    if gone():
+        _one_at_a_time.release()
+        return None
     return True
 
 

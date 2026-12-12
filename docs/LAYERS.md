@@ -439,10 +439,12 @@ from the repository's L2 image.
   `l2-` and a random suffix and holds a lock that the podman client it
   starts inherits, and that client is killed when `l2` dies; a watcher in
   a session of its own removes the container once the lock is free, that
-  is once `l2` and its client are both gone (asking again for five minutes
-  when the engine does not answer). So a run whose `l2` was killed outright (`kill -9`, an agent harness
-  stopping a background command) no longer keeps running in the engine,
-  nor keeps the review broker busy.
+  is once `l2` and its client are both gone, and again 15 seconds later,
+  for a container the engine was still creating. An engine that does not
+  answer is asked again for up to six minutes. So a run whose `l2` was
+  killed outright (`kill -9`, an agent harness stopping a background
+  command) no longer keeps running in the engine, nor keeps the review
+  broker busy.
 - An `l2` round trip costs about 90 milliseconds.
 
 Every engine on the host reads the L2 images from one shared store, the
