@@ -411,24 +411,25 @@ start_dirs() {
   done
 }
 
-# history_shared FOLDER WORKSPACE SLUG [quiet]: whether the host history
-# folder FOLDER is the workspace's to share. A folder left out is reported
-# on stderr, unless quiet.
+# history_shared FOLDER TARGET WORKSPACE SLUG [quiet]: whether the host
+# history folder FOLDER, which resolves to TARGET, is the workspace's to
+# share. A folder left out is reported on stderr, unless quiet.
 history_shared() {
-  local d="$1" ws="$2" slug="$3" quiet="${4:-}" projects cwd p l
+  local d="$1" t="$2" ws="$3" slug="$4" quiet="${5:-}" projects cwd p l
   projects="$(dirname "${d}")"
+  # A link there has to name another folder of the same projects folder: one
+  # made by mistake to anything else (a home folder) would be mounted and
+  # relabelled whole.
+  if [ -L "${d}" ] && [ "$(dirname "${t}")" != "$(readlink -f "${projects}")" ]; then
+    [ -n "${quiet}" ] || echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: it links outside ${projects}" >&2
+    return 1
+  fi
   # The workspace's own folder made a link on the host, which no workbench
   # can do (the projects folder holding it is never mounted): the host user
   # chose to share another path's history with this one, say a copy of a
   # repository resuming the original's sessions. Its transcripts record that
-  # other path, so they are not held to the workspace's. Its target has to
-  # be another folder of the same projects folder: a link made by mistake
-  # to anything else (a home folder) would be mounted and relabelled whole.
-  if [ -L "${d}" ] && [ "$(basename "${d}")" = "${slug}" ]; then
-    [ "$(dirname "$(readlink -f "${d}")")" = "$(readlink -f "${projects}")" ] && return 0
-    [ -n "${quiet}" ] || echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: it links outside ${projects}" >&2
-    return 1
-  fi
+  # other path, so they are not held to the workspace's.
+  [ -L "${d}" ] && [ "$(basename "${d}")" = "${slug}" ] && return 0
   # The name encodes a path ambiguously (/work/foo-bar and /work/foo/bar
   # both become -work-foo-bar, even the workspace's own), so a folder with
   # transcripts is shared only when every session in it started in the
@@ -444,10 +445,11 @@ history_shared() {
   while read -r p; do
     all_under "${ws}" <<<"${p}" && continue
     # A session a copy started through its own folder's link lands here
-    # with the copy's path: shared too, when that path's own folder in the
-    # same projects folder is a link to this one.
+    # with the copy's path: shared too, when this folder is no link itself
+    # (a link would vouch for itself) and that path's own folder in the
+    # same projects folder links to it.
     l="${projects}/$(printf '%s' "${p}" | tr -c 'A-Za-z0-9' -)"
-    [ -L "${l}" ] && [ "$(readlink -f "${l}")" = "$(readlink -f "${d}")" ] && continue
+    [ ! -L "${d}" ] && [ -L "${l}" ] && [ "$(readlink -f "${l}")" = "${t}" ] && continue
     [ -n "${quiet}" ] || echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: a session in it started in ${p}" >&2
     return 1
   done <<<"${cwd}"
@@ -456,7 +458,7 @@ history_shared() {
 # history_mounts WORKSPACE AGENT [quiet]: the -v options, one per line. A
 # folder left out is reported on stderr, unless quiet.
 history_mounts() {
-  local ws="$1" agent="$2" quiet="${3:-}" pair host slug d
+  local ws="$1" agent="$2" quiet="${3:-}" pair host slug d t
   [ "$(agent_of "${agent}")" = claude ] || return 0
   for pair in ${WORKBENCH_HISTORY:-}; do
     [ "${pair%%=*}" = "${agent}" ] || continue
@@ -473,12 +475,15 @@ history_mounts() {
         fi
         continue
       fi
-      history_shared "${d}" "${ws}" "${slug}" "${quiet}" || continue
+      # Resolved once: the folder checked is the one mounted, even if a link
+      # changes in between.
+      t="$(readlink -f "${d}")"
+      history_shared "${d}" "${t}" "${ws}" "${slug}" "${quiet}" || continue
       # Made here as the user, before a start (not for a quiet lookup): a
       # mount point podman makes is its root's, and Claude Code could then
       # create no other folder in projects.
       [ -n "${quiet}" ] || mkdir -p "${DATA}/${agent}/projects/$(basename "${d}")"
-      printf '%s\n' -v "$(readlink -f "${d}"):/home/dev/.claude/projects/$(basename "${d}"):Z"
+      printf '%s\n' -v "${t}:/home/dev/.claude/projects/$(basename "${d}"):Z"
     done
   done
   return 0

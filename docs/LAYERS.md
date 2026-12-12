@@ -251,12 +251,16 @@ suffix (`-sub`) that is a link still has to pass the check.
 ln -s ~/.claude/projects/-home-me-src-app ~/.claude/projects/-home-me-trial-app
 ```
 
-The link has to name another folder of the same `projects` folder; one to
-anything else, which would be mounted and relabelled whole, is left out and
-named, and so is one to nothing. The copy's sessions land in the
-original's folder with the copy's path, and the original keeps sharing it:
-a session there that started in a path whose own folder links to it
-counts as the workspace's.
+Any link there, under the workspace's name or a suffix of it, has to name
+another folder of the same `projects` folder; one to anything else, which
+would be mounted and relabelled whole, is left out and named, and so is the
+workspace's own one to nothing. The copy's sessions land in the original's
+folder with the copy's path, and the original keeps sharing it: a session
+in a folder that is no link, started in a path whose own folder links to
+it, counts as the workspace's. A link names a folder, not a path, so it
+serves every workspace whose path gives that name (`/work/foo-bar` and
+`/work/foo/bar` alike), as the host's own Claude Code already files both
+paths' sessions in that one folder.
 
 ### Sessions
 

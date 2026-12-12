@@ -163,7 +163,9 @@ merges and the host rebuilds.
   prints when it exits. The id is checked before anything starts: it has to
   be a conversation in this folder's history, one whose transcript records
   this folder or a folder under it, since another folder's is not mounted in
-  the workbench.
+  the workbench. The exception is a history folder made a link on the host
+  to another path's (docs/LAYERS.md, "WORKBENCH_HISTORY"): every
+  conversation in what it links to counts.
 - **Attach**: `make attach-<session>` (tab completes, for a session running
   or used in the last three days; `make session-attach S=<name>` for any
   other, `WORKBENCH_RECENT_DAYS` sets the days) starts it again if it

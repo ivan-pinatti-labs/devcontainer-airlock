@@ -179,6 +179,19 @@ up_fresh "${orig}"
 refute "but not with a session from a path that does not link to it" "/home/dev/.claude/projects/${orig_slug}:"
 check "and says why" 0 err "workbench: WORKBENCH_HISTORY: not sharing ${hist}/${orig_slug}: a session in it started in ${src}/stray"
 rm "${hist}/${orig_slug}/j.jsonl"
+# A link under a suffix does not vouch for itself: its sessions, started in
+# the path its own name gives, are not the workspace's because of it.
+mkdir -p "${hist}/archive" "${src}/archive"
+echo "{\"cwd\":\"${orig}-x\"}" >"${hist}/archive/k.jsonl"
+echo "{\"cwd\":\"${orig}-y\"}" >"${src}/archive/l.jsonl"
+ln -s "${hist}/archive" "${hist}/${orig_slug}-x"
+ln -s "${src}/archive" "${hist}/${orig_slug}-y"
+up_fresh "${orig}"
+refute "a suffixed link does not vouch for itself" "${orig_slug}-x:"
+check "and says why" 0 err "workbench: WORKBENCH_HISTORY: not sharing ${hist}/${orig_slug}-x: a session in it started in ${orig}-x"
+refute "nor is a suffixed link out of the projects folder mounted" "${src}/archive:"
+check "and says why" 0 err "workbench: WORKBENCH_HISTORY: not sharing ${hist}/${orig_slug}-y: it links outside ${hist}"
+rm "${hist}/${orig_slug}-x" "${hist}/${orig_slug}-y"
 # A link out of the projects folder is refused: it would be mounted and
 # relabelled whole.
 rm "${hist}/${copy_slug}"
