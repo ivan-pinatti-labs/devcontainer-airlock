@@ -163,6 +163,18 @@ for bad in cyan claude=purple claude=bright- claude=256 claude=010 'claude=1;31'
   refute "and nothing starts for '${bad}'" "podman run"
 done
 rm "${app}/claude=cyan"
+# An account's name is checked before anything starts (#401), and so is each
+# workbench up starts.
+WORKBENCH_STATUS_COLORS="claude--personal=cyan" WORKBENCH_ACCOUNTS="personal -personal" run "${wb}" up
+check "an account named against the rule stops up, naming it" 1 err \
+  "workbench: WORKBENCH_ACCOUNTS: '-personal' is not an account name"
+refute "and nothing starts" "podman run"
+WORKBENCH_AGENTS="claude claude-_x" run "${wb}" up
+check "a workbench of no listed account stops up" 1 err \
+  "workbench: WORKBENCH_AGENTS: 'claude-_x' is not claude, codex or one of them with -<one of WORKBENCH_ACCOUNTS> (accounts: none)"
+refute "and nothing starts for it" "podman run"
+WORKBENCH_AGENTS="gemini" WORKBENCH_ACCOUNTS=personal run "${wb}" up
+check "nor does an agent there is no workbench for" 1 err "WORKBENCH_AGENTS: 'gemini' is not claude, codex or"
 WORKBENCH_STATUS_COLORS=$'claude=cyan\nclaude-personal=purple' WORKBENCH_ACCOUNTS=personal run "${wb}" up
 check "a pair on a line of its own is checked too" 1 err "workbench: WORKBENCH_STATUS_COLORS: 'purple' is not a color"
 reset_podman

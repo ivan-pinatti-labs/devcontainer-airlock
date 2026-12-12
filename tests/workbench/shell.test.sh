@@ -40,6 +40,15 @@ WORKBENCH_ACCOUNTS="personal -x" run "${wb}" accounts
 check "accounts still lists them, for make to name its targets" 0 out "personal -x"
 WORKBENCH_ACCOUNTS="personal -x" run "${wb}" help
 check "and help still shows the rule" 0 out "A name starts with a letter or digit"
+WORKBENCH_ACCOUNTS="personal -x" run "${wb}" status
+assert "status still runs, so a workbench from before can be found and stopped" \
+  sh -c '! grep -q "not an account name" "$1"' _ "${__scratch}/err"
+WORKBENCH_ACCOUNTS="personal work" run "${wb}" shell "claude-personal work"
+check "an account is one of the list as a whole, not a span of it" 2 err "workbench: which agent?"
+run "${wb}" shell claude-
+check "nor nothing" 2 err "workbench: which agent?"
+WORKBENCH_ACCOUNTS="personal -x" run "${wb}" remote claude-personal
+check "remote checks the names as well" 1 err "WORKBENCH_ACCOUNTS: '-x' is not an account name"
 
 run "${wb}" shell claude
 check "a shell in a workbench not running starts the workspace first" 0 calls \

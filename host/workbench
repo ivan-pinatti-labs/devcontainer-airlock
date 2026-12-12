@@ -339,9 +339,10 @@ ACCOUNTS="${ACCOUNT_LIST[*]}"
 
 # One rule for an account's name, the one WORKBENCH_STATUS_COLORS and podman's
 # container names hold to: a letter or digit, then letters, digits, _, . or -.
-# Checked before every command but help and accounts (which make reads to
-# name its targets, so the error shows when one of them runs), so a name no
-# other part takes never gets as far as a workbench, a folder or a mount.
+# Checked by every command that starts a workbench or a session in one (up,
+# shell, remote, session start), before anything starts, so a name no other
+# part takes never gets as far as a workbench, a folder or a mount. down,
+# status and the rest still run, so a workbench from before can be stopped.
 check_accounts() {
   local name
   for name in "${ACCOUNT_LIST[@]}"; do
@@ -425,10 +426,13 @@ history_mounts() {
 # is a workbench there can be: an agent, or an agent and one of the accounts.
 agent_of() { echo "${1%%-*}"; }
 valid_agent() {
-  local base="${1%%-*}" account="${1#*-}"
+  local base="${1%%-*}" account="${1#*-}" a
   case " ${KNOWN_AGENTS} " in *" ${base} "*) ;; *) return 1 ;; esac
   [ "$1" = "${base}" ] && return 0
-  case " ${ACCOUNTS} " in *" ${account} "*) return 0 ;; esac
+  # One of the accounts as a whole, never a span of the list.
+  for a in "${ACCOUNT_LIST[@]}"; do
+    [ "${account}" != "${a}" ] || return 0
+  done
   return 1
 }
 L2_IMAGE="localhost/airlock-l2:${TAG}"
@@ -2189,6 +2193,11 @@ cmd_up() {
   # inside command substitutions, where a bad entry would only end that inner shell.
   profiles "${ws}" >/dev/null || exit 1
   egress_sets "${ws}" >/dev/null || exit 1
+  check_accounts
+  for agent in ${AGENTS}; do
+    valid_agent "${agent}" ||
+      die "WORKBENCH_AGENTS: '${agent}' is not ${KNOWN_AGENTS// /, } or one of them with -<one of WORKBENCH_ACCOUNTS> (accounts: ${ACCOUNTS:-none})"
+  done
   status_color
   case "${ws}/" in
   "${ROOT}"/*) ;;
@@ -2543,6 +2552,7 @@ key_lifetime() {
 # in the folder you are in when it is inside the workspace.
 cmd_shell() {
   local agent="${1:-}" ws name cwd
+  check_accounts
   if ! valid_agent "${agent:-none}"; then
     echo "workbench: which agent? host/workbench shell claude|codex[-<account>] [WORKSPACE] (accounts: ${ACCOUNTS:-none, see WORKBENCH_ACCOUNTS})" >&2
     exit 2
@@ -2644,6 +2654,7 @@ voice_listen() {
 # Remote Control with it (measured 2026-10-01), as its documentation says.
 cmd_remote() {
   local agent="${1:-claude}" ws name cwd bin
+  check_accounts
   valid_agent "${agent}" || {
     echo "workbench: which agent? host/workbench remote claude[-<account>] [WORKSPACE]" >&2
     exit 2
@@ -3282,6 +3293,7 @@ cmd_session_start() {
     esac
     shift
   done
+  check_accounts
   valid_agent "${agent:-none}" || die "which agent? host/workbench session start claude|codex[-<account>] [--remote] [--resume ID] [--level LEVEL] [--hours N] [WORKSPACE]"
   [ -z "${remote}" ] || [ "$(agent_of "${agent}")" = claude ] || die "only Claude Code has a remote control mode"
   if [ -n "${resume}" ]; then
@@ -3491,11 +3503,6 @@ cmd_session() {
   *) die "host/workbench session start|attach|shell|stop|list|prune" ;;
   esac
 }
-
-case "${1:-}" in
--h | --help | help | accounts) ;;
-*) check_accounts ;;
-esac
 
 case "${1:-}" in
 build) cmd_build ;;
