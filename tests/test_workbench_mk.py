@@ -111,3 +111,25 @@ def test_adb_broker_targets_call_their_command(action: str) -> None:
     lines = WORKBENCH_MK.read_text().splitlines()
     assert f" {target}" in lines[19]
     assert any(line.lstrip("\t").startswith(f"'  {target} ") for line in lines)
+
+
+def test_account_targets_come_from_the_usable_accounts() -> None:
+    """The account targets and their help rows come from `host/workbench
+    accounts` (the usable names only), in a variable of their own, never
+    WORKBENCH_ACCOUNTS: make would export the filtered list in its place,
+    and the launcher would no longer see, and name, the others. Text stands
+    in for make, as above."""
+    lines = WORKBENCH_MK.read_text().splitlines()
+    assert (
+        "WORKBENCH_ACCOUNT_TARGETS := $(shell $(WORKBENCH) accounts 2>/dev/null)"
+        in lines
+    )
+    loops = [line for line in lines if "$(foreach a," in line]
+    assert len(loops) == 2, loops
+    assert any("printf" in line for line in loops)
+    assert any("$(eval $(call workbench_account,$(a)))" in line for line in loops)
+    assert all("$(foreach a,$(WORKBENCH_ACCOUNT_TARGETS)," in line for line in loops)
+    assert not any(
+        re.match(r"^\s*(export\s+)?WORKBENCH_ACCOUNTS\s*[:?+]?=", line)
+        for line in lines
+    )

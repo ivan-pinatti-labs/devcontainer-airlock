@@ -81,6 +81,11 @@ ls "${sessions}" >"${__scratch}/before"
 WORKBENCH_STATUS_COLORS=claude=pink run "${wb}" session start claude
 check "nor a session start" 1 err "workbench: WORKBENCH_STATUS_COLORS: 'pink' is not a color"
 assert "which leaves no record" diff "${__scratch}/before" <(ls "${sessions}")
+WORKBENCH_ACCOUNTS="personal -x" run "${wb}" session start claude
+check "an account named against the rule stops a session start" 1 err \
+  "workbench: WORKBENCH_ACCOUNTS: '-x' is not an account name"
+refute "before its containers start" "podman run"
+assert "and leaves no record" diff "${__scratch}/before" <(ls "${sessions}")
 cp "${sessions}/${s}/session" "${__scratch}/kept"
 sed -i 's/^agent=claude$/agent=claude--gone/' "${sessions}/${s}/session"
 run "${wb}" session attach "${s}"
