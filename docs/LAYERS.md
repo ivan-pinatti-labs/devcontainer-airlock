@@ -89,7 +89,9 @@ except a reply to a review comment and the GraphQL `resolveReviewThread`
 mutation, and `gh pr merge --admin`, which would skip the queue. `gh pr
 close` is allowed and `--delete-branch` on it is refused, since deleting
 a branch is a contents write too. `gh pr reopen` brings back one closed
-by mistake. Actions write reaches only `gh run rerun`: `gh workflow run`
+by mistake; agent-policy asks before it, except in an unattended session,
+since a reopened bot pull request goes back to the workflows that approve
+and merge it. Actions write reaches only `gh run rerun`: `gh workflow run`
 and `gh run cancel` are not on the allowlist, and the api takes no other
 write. Code still reaches GitHub only by `git push` over ssh, and `main`
 only through the merge queue. The
