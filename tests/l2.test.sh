@@ -281,13 +281,14 @@ TMPDIR="${runs}" RUN_DOES='kill -KILL "${PPID}"; exec "${REAL_SLEEP}" 30' run "$
 check "the container gets a name of its own" 137 calls "--name l2-"
 name="$(sed -n 's/^podman run .* --name \(l2-[0-9a-f]\{16\}\) .*/\1/p' "${STUB_LOG}")"
 assert "a random one" test -n "${name}"
-assert "the lock file is gone at once" test -z "$(ls -A "${runs}")"
 for _ in $(seq 100); do
   grep -qF "podman rm --force --ignore ${name}" "${STUB_LOG}.rm" && break
   "${REAL_SLEEP}" 0.1
 done
 assert "the client died with l2, and the watcher removed the container" \
   grep -qF "podman rm --force --ignore ${name}" "${STUB_LOG}.rm"
+# The watcher unlinks its lock file before its first removal.
+assert "the lock file is gone" test -z "$(ls -A "${runs}")"
 # shellcheck disable=SC2016
 RUN_DOES='n=""; p=""; for a in "$@"; do [ "${p}" != --name ] || n="${a}"; p="${a}"; done
   echo "client of ${n}" >>"${STUB_LOG}"; "${REAL_SLEEP}" 1
@@ -297,6 +298,44 @@ check "the client knows its container's name" 0 calls "client of l2-"
 refute "while the client is there, the container stays" "removed early"
 other="$(sed -n 's/^podman run .* --name \(l2-[0-9a-f]\{16\}\) .*/\1/p' "${STUB_LOG}")"
 assert "each run has a name of its own" test -n "${other}" -a "${other}" != "${name}"
+
+# l2 killed before its client's death signal is set: the client's parent
+# check then sees another parent, and podman never starts. setpriv is held
+# until l2 is gone, then runs as itself.
+REAL_SETPRIV="$(command -v setpriv)"
+export REAL_SETPRIV SETPRIV_HELD="${__scratch}/setpriv-held" SETPRIV_GO="${__scratch}/setpriv-go"
+# shellcheck disable=SC2016
+stub setpriv '
+echo "$$" >"${SETPRIV_HELD}"
+while [ ! -e "${SETPRIV_GO}" ]; do "${REAL_SLEEP}" 0.05; done
+exec "${REAL_SETPRIV}" "$@"'
+# Released at once, the held client still starts podman.
+: >"${SETPRIV_GO}"
+run "${l2}" true
+check "a client held, then released, still runs" 0 calls "podman run"
+rm -f "${SETPRIV_HELD}" "${SETPRIV_GO}"
+: >"${STUB_LOG}"
+bash "${l2}" true >/dev/null 2>&1 &
+early=$!
+for _ in $(seq 100); do
+  [ ! -s "${SETPRIV_HELD}" ] || break
+  "${REAL_SLEEP}" 0.1
+done
+held="$(cat "${SETPRIV_HELD}" 2>/dev/null)"
+assert "the client is held before its parent check" test -n "${held}"
+kill -KILL "${early}"
+wait "${early}" 2>/dev/null || true
+: >"${SETPRIV_GO}"
+# Ended: gone, or a zombie nobody reaps (its parent, l2, is dead).
+ended() { [ ! -e "/proc/$1" ] || [ "$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null)" = Z ]; }
+for _ in $(seq 100); do
+  ! ended "${held}" || break
+  "${REAL_SLEEP}" 0.1
+done
+assert "the held client has ended" ended "${held}"
+assert "parent death before client startup prevents podman" \
+  sh -c '! grep -q "^podman run" "$1"' _ "${STUB_LOG}"
+rm "${__scratch}/bin/setpriv"
 
 # podman runs in the background, still reading l2's input.
 # shellcheck disable=SC2016

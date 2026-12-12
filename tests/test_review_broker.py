@@ -510,10 +510,17 @@ def test_a_client_that_hangs_up_has_its_review_stopped(env, monkeypatch, capsys)
         env.broker, "keep_login", lambda *a: (order.append("save"), keep(*a))
     )
     start = time.monotonic()
-    # Still there when its turn comes, and when the reviewer starts.
-    looks = iter([False, False])
-    r = env.broker.handle(req(), 1, lambda: next(looks, True))
-    child = int((env.tmp / "child.pid").read_text())
+    pid_file = env.tmp / "child.pid"
+
+    def hung_up():
+        # Still there when its turn comes and while the reviewer starts:
+        # gone once the reviewer has written its child's pid (or after ten
+        # seconds, so a reviewer that never does cannot hang the test).
+        text = pid_file.read_text().strip() if pid_file.exists() else ""
+        return text.isdigit() or time.monotonic() - start > 10
+
+    r = env.broker.handle(req(), 1, hung_up)
+    child = int(pid_file.read_text())
     try:
         assert r == env.broker.GONE and time.monotonic() - start < 5
         assert gone(child)
