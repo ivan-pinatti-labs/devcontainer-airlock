@@ -39,6 +39,10 @@ case "$1 $2" in
   "build "*) [ -z "${BUILD_FAILS:-}" ] || exit 1 ;;
   "run "*) eval "${RUN_DOES:-}"; exit "${RUN_STATUS:-0}" ;;
 esac'
+# The watcher each run leaves behind calls podman rm once l2 is gone, often
+# while the next case runs: those calls go to a log of their own.
+# shellcheck disable=SC2016
+sed -i '2i [ "$1" != rm ] || { echo "podman $*" >>"${STUB_LOG}.rm"; exit 0; }' "${__scratch}/bin/podman"
 export L2_IMAGE=ghcr.io/example/l2:1
 unset AIRLOCK_MIRROR AIRLOCK_EGRESS_PROXY HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy NODE_USE_ENV_PROXY
 cd "${repo}"
@@ -266,6 +270,72 @@ check "or by HUP" 129 calls "podman run"
 # shellcheck disable=SC2016
 RUN_DOES='kill -INT "${PPID}"' run "${l2}" true
 check "or by INT" 130 calls "podman run"
+
+# A kill -9 of l2 reaches no trap: the podman client dies with l2 (it
+# would sleep for 30 seconds here), and the watcher l2 left behind then
+# removes the container, and only then.
+runs="${__scratch}/runs"
+mkdir -p "${runs}"
+# shellcheck disable=SC2016
+TMPDIR="${runs}" RUN_DOES='kill -KILL "${PPID}"; exec "${REAL_SLEEP}" 30' run "${l2}" true
+check "the container gets a name of its own" 137 calls "--name l2-"
+name="$(sed -n 's/^podman run .* --name \(l2-[0-9a-f]\{16\}\) .*/\1/p' "${STUB_LOG}")"
+assert "a random one" test -n "${name}"
+for _ in $(seq 100); do
+  grep -qF "podman rm --force --ignore ${name}" "${STUB_LOG}.rm" && break
+  "${REAL_SLEEP}" 0.1
+done
+assert "the client died with l2, and the watcher removed the container" \
+  grep -qF "podman rm --force --ignore ${name}" "${STUB_LOG}.rm"
+# The watcher unlinks its lock file before its first removal.
+assert "the lock file is gone" test -z "$(ls -A "${runs}")"
+# shellcheck disable=SC2016
+RUN_DOES='n=""; p=""; for a in "$@"; do [ "${p}" != --name ] || n="${a}"; p="${a}"; done
+  echo "client of ${n}" >>"${STUB_LOG}"; "${REAL_SLEEP}" 1
+  ! grep -qF "rm --force --ignore ${n}" "${STUB_LOG}.rm" || echo "removed early" >>"${STUB_LOG}"' \
+  run "${l2}" true
+check "the client knows its container's name" 0 calls "client of l2-"
+refute "while the client is there, the container stays" "removed early"
+other="$(sed -n 's/^podman run .* --name \(l2-[0-9a-f]\{16\}\) .*/\1/p' "${STUB_LOG}")"
+assert "each run has a name of its own" test -n "${other}" -a "${other}" != "${name}"
+
+# l2 killed before its client's death signal is set: the client's parent
+# check then sees another parent, and podman never starts. setpriv is held
+# until l2 is gone, then runs as itself.
+REAL_SETPRIV="$(command -v setpriv)"
+export REAL_SETPRIV SETPRIV_HELD="${__scratch}/setpriv-held" SETPRIV_GO="${__scratch}/setpriv-go"
+# shellcheck disable=SC2016
+stub setpriv '
+echo "$$" >"${SETPRIV_HELD}"
+while [ ! -e "${SETPRIV_GO}" ]; do "${REAL_SLEEP}" 0.05; done
+exec "${REAL_SETPRIV}" "$@"'
+# Released at once, the held client still starts podman.
+: >"${SETPRIV_GO}"
+run "${l2}" true
+check "a client held, then released, still runs" 0 calls "podman run"
+rm -f "${SETPRIV_HELD}" "${SETPRIV_GO}"
+: >"${STUB_LOG}"
+bash "${l2}" true >/dev/null 2>&1 &
+early=$!
+for _ in $(seq 100); do
+  [ ! -s "${SETPRIV_HELD}" ] || break
+  "${REAL_SLEEP}" 0.1
+done
+held="$(cat "${SETPRIV_HELD}" 2>/dev/null)"
+assert "the client is held before its parent check" test -n "${held}"
+kill -KILL "${early}"
+wait "${early}" 2>/dev/null || true
+: >"${SETPRIV_GO}"
+# Ended: gone, or a zombie nobody reaps (its parent, l2, is dead).
+ended() { [ ! -e "/proc/$1" ] || [ "$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null)" = Z ]; }
+for _ in $(seq 100); do
+  ! ended "${held}" || break
+  "${REAL_SLEEP}" 0.1
+done
+assert "the held client has ended" ended "${held}"
+assert "parent death before client startup prevents podman" \
+  sh -c '! grep -q "^podman run" "$1"' _ "${STUB_LOG}"
+rm "${__scratch}/bin/setpriv"
 
 # podman runs in the background, still reading l2's input.
 # shellcheck disable=SC2016
@@ -714,4 +784,19 @@ git update-index --add --cacheinfo "160000,$(git -C "${PWD}/evil" rev-parse HEAD
   check "a change to a file an includeIf names, with real git" 3 err "  ${real}/y/.git"
   cd "${repo}"
 fi
+
+# An engine that does not answer the watcher is asked again, ten seconds
+# later: before the second removal, 15 seconds after a first that worked.
+# Each container's first removal fails here. Last, since it replaces the
+# podman stub.
+# shellcheck disable=SC2016
+stub podman '[ "$1" != rm ] || [ -e "${STUB_LOG}.up.$4" ] || { touch "${STUB_LOG}.up.$4"; exit 125; }'
+run "${l2}" true
+name="$(sed -n 's/^podman run .* --name \(l2-[0-9a-f]\{16\}\) .*/\1/p' "${STUB_LOG}")"
+for _ in $(seq 130); do
+  [ "$(grep -c "^podman rm --force --ignore ${name}$" "${STUB_LOG}")" -ge 2 ] && break
+  "${REAL_SLEEP}" 0.1
+done
+assert "the watcher asks again when the engine does not answer" \
+  test "$(grep -c "^podman rm --force --ignore ${name}$" "${STUB_LOG}")" -ge 2
 finish

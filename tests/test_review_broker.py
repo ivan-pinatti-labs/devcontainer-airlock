@@ -359,7 +359,7 @@ def test_tokens_seen_mid_review_are_kept_for_the_check(env, monkeypatch):
     seen = []
     real = env.broker.run_codex
     monkeypatch.setattr(
-        env.broker, "run_codex", lambda *a: (seen.append(a[-1]), real(*a))[1]
+        env.broker, "run_codex", lambda *a: (seen.append(a[6]), real(*a))[1]
     )
     assert env.broker.handle(req(), 1)["rc"] == 0
     assert any(REFRESHED[-30:] in v for v in seen[0])
@@ -478,6 +478,126 @@ def test_one_review_at_a_time(env, monkeypatch, capsys):
         env.broker._one_at_a_time.release()
     assert r["rc"] == 124 and "still runs" in r["err"]
     assert "BUSY 7" in capsys.readouterr().out
+
+
+def test_a_client_that_hangs_up_while_waiting_is_dropped(env, monkeypatch, capsys):
+    monkeypatch.setattr(env.broker, "POLL", 0.05)
+    env.broker._one_at_a_time.acquire()
+    try:
+        start = time.monotonic()
+        r = env.broker.handle(req(), 7, lambda: True)
+    finally:
+        env.broker._one_at_a_time.release()
+    assert r == env.broker.GONE and time.monotonic() - start < 5
+    assert "GONE 7 while waiting" in capsys.readouterr().out
+
+
+def test_a_client_still_there_waits_its_turn(env, monkeypatch):
+    monkeypatch.setattr(env.broker, "POLL", 0.05)
+    env.broker._one_at_a_time.acquire()
+    threading.Timer(0.3, env.broker._one_at_a_time.release).start()
+    looks = []
+    assert env.broker.handle(req(), 7, lambda: looks.append(1) and False)["rc"] == 0
+    assert looks
+
+
+def test_a_client_that_hangs_up_has_its_review_stopped(env, monkeypatch, capsys):
+    env.do("hang-child")
+    monkeypatch.setattr(env.broker, "POLL", 0.2)
+    order = []
+    keep = env.broker.keep_login
+    # The saves made once the client has hung up: a poll before then (a
+    # slow reviewer start) saves the login too, as any poll does.
+    monkeypatch.setattr(
+        env.broker,
+        "keep_login",
+        lambda *a: (hung and order.append("save"), keep(*a)),
+    )
+    start = time.monotonic()
+    pid_file = env.tmp / "child.pid"
+    hung = []
+
+    def hung_up():
+        # Still there when its turn comes and while the reviewer starts:
+        # gone once the reviewer has written its child's pid (or after ten
+        # seconds, so a reviewer that never does cannot hang the test).
+        # The stop is timed from that hang up, not from the start.
+        text = pid_file.read_text().strip() if pid_file.exists() else ""
+        if not hung and (text.isdigit() or time.monotonic() - start > 10):
+            hung.append(time.monotonic())
+        return bool(hung)
+
+    r = env.broker.handle(req(), 1, hung_up)
+    child = int(pid_file.read_text())
+    try:
+        assert r == env.broker.GONE and time.monotonic() - hung[0] < 5
+        assert gone(child)
+        out = capsys.readouterr().out
+        assert "GONE 1 review stopped" in out and "DONE" not in out
+        assert order == ["save"]
+    finally:
+        if not gone(child, 0):
+            os.kill(child, signal.SIGKILL)
+
+
+def test_a_client_gone_before_the_review_starts_none(env, monkeypatch, capsys):
+    monkeypatch.setattr(env.broker, "PER_HOUR", 1)
+    looks = iter([False])
+    assert env.broker.handle(req(), 1, lambda: next(looks, True)) == env.broker.GONE
+    assert not (env.tmp / "record.json").exists()
+    assert "GONE 1 before the review" in capsys.readouterr().out
+    # and took no slot of the hour
+    assert env.broker.handle(req(), 2)["rc"] == 0
+
+
+def test_a_client_gone_as_its_turn_comes_gives_the_turn_back(env, capsys):
+    assert env.broker.handle(req(), 1, lambda: True) == env.broker.GONE
+    assert "GONE 1 while waiting" in capsys.readouterr().out
+    assert env.broker._one_at_a_time.acquire(blocking=False)
+    env.broker._one_at_a_time.release()
+
+
+def test_hung_up_is_a_hang_up_not_the_end_of_the_request(env):
+    a, b = socket.socketpair()
+    try:
+        b.sendall(b"{}\n")
+        b.shutdown(socket.SHUT_WR)
+        assert not env.broker.hung_up(a)
+        b.close()
+        assert env.broker.hung_up(a)
+    finally:
+        a.close()
+
+
+def test_serve_stops_the_review_of_a_client_that_hangs_up(env, monkeypatch, capsys):
+    env.do("hang-child")
+    monkeypatch.setattr(env.broker, "POLL", 0.1)
+    a, b = socket.socketpair()
+    t = threading.Thread(target=env.broker.answer, args=(a, 9))
+    t.start()
+    b.sendall((json.dumps(req()) + "\n").encode())
+    b.shutdown(socket.SHUT_WR)
+    # Hung up once the reviewer runs.
+    pid = env.tmp / "child.pid"
+    end = time.monotonic() + 10
+
+    def written():
+        # The stub makes the file before it writes the pid into it.
+        return pid.exists() and pid.read_text().strip().isdigit()
+
+    while not written() and time.monotonic() < end:
+        time.sleep(0.05)
+    child = int(pid.read_text())
+    start = time.monotonic()
+    b.close()
+    t.join(10)
+    try:
+        assert not t.is_alive() and time.monotonic() - start < 5
+        assert "GONE 9 review stopped" in capsys.readouterr().out
+        assert gone(child)
+    finally:
+        if not gone(child, 0):
+            os.kill(child, signal.SIGKILL)
 
 
 def test_no_login(env):
