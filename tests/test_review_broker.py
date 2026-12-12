@@ -580,7 +580,12 @@ def test_serve_stops_the_review_of_a_client_that_hangs_up(env, monkeypatch, caps
     # Hung up once the reviewer runs.
     pid = env.tmp / "child.pid"
     end = time.monotonic() + 10
-    while not pid.exists() and time.monotonic() < end:
+
+    def written():
+        # The stub makes the file before it writes the pid into it.
+        return pid.exists() and pid.read_text().strip().isdigit()
+
+    while not written() and time.monotonic() < end:
         time.sleep(0.05)
     child = int(pid.read_text())
     start = time.monotonic()
