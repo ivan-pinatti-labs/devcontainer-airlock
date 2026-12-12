@@ -182,11 +182,22 @@ mkdir -p "${HOME}/host-claude/projects/$(printf '%s' "${app}" | tr -c 'A-Za-z0-9
 printf '{"cwd":"%s"}\n' "${app}" >"${HOME}/host-claude/projects/$(printf '%s' "${app}" | tr -c 'A-Za-z0-9' -)/${missing}.jsonl"
 mkdir -p "${HOME}/host-claude/projects/${slug}-left-out"
 printf '{"cwd":"/elsewhere"}\n' >"${HOME}/host-claude/projects/${slug}-left-out/x.jsonl"
+# Links left out for where they lead: out of projects, to a path with a
+# colon, to nothing.
+mkdir -p "${HOME}/outside" "${HOME}/host-claude/projects/with:colon"
+ln -s "${HOME}/outside" "${HOME}/host-claude/projects/${slug}-out"
+ln -s "${HOME}/host-claude/projects/with:colon" "${HOME}/host-claude/projects/${slug}-colon"
+ln -s "${HOME}/host-claude/projects/gone" "${HOME}/host-claude/projects/${slug}-gone"
 export WORKBENCH_HISTORY="claude=${HOME}/host-claude"
 run "${wb}" session start claude --resume="${missing}"
 check "one in the host history it shares too" 0 calls "claude --resume ${missing}"
 assert "a left out folder is reported by the start alone, not the lookup too" \
   test "$(grep -c "not sharing ${HOME}/host-claude/projects/${slug}-left-out" "${__scratch}/err")" -eq 1
+for f in out colon gone; do
+  assert "so is a link left out for where it leads (${f})" \
+    test "$(grep -c "not sharing ${HOME}/host-claude/projects/${slug}-${f}:" "${__scratch}/err")" -eq 1
+done
+rm "${HOME}/host-claude/projects/${slug}-out" "${HOME}/host-claude/projects/${slug}-colon" "${HOME}/host-claude/projects/${slug}-gone"
 run "${wb}" session start claude --resume="${other}"
 check "not one only in a workbench folder the host's is mounted over" 1 err "workbench: no conversation ${other} in the history of ${app}"
 unset WORKBENCH_HISTORY
