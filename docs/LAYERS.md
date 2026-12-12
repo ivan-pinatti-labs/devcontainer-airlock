@@ -251,6 +251,13 @@ suffix (`-sub`) that is a link still has to pass the check.
 ln -s ~/.claude/projects/-home-me-src-app ~/.claude/projects/-home-me-trial-app
 ```
 
+The link has to name another folder of the same `projects` folder; one to
+anything else, which would be mounted and relabelled whole, is left out and
+named, and so is one to nothing. The copy's sessions land in the
+original's folder with the copy's path, and the original keeps sharing it:
+a session there that started in a path whose own folder links to it
+counts as the workspace's.
+
 ### Sessions
 
 `make claude` and `make codex` each start a session (docs/SESSIONS.md):

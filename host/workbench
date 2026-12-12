@@ -415,13 +415,20 @@ start_dirs() {
 # folder FOLDER is the workspace's to share. A folder left out is reported
 # on stderr, unless quiet.
 history_shared() {
-  local d="$1" ws="$2" slug="$3" quiet="${4:-}" cwd p
+  local d="$1" ws="$2" slug="$3" quiet="${4:-}" projects cwd p l
+  projects="$(dirname "${d}")"
   # The workspace's own folder made a link on the host, which no workbench
   # can do (the projects folder holding it is never mounted): the host user
   # chose to share another path's history with this one, say a copy of a
   # repository resuming the original's sessions. Its transcripts record that
-  # other path, so they are not held to the workspace's.
-  [ "$(basename "${d}")" = "${slug}" ] && [ -L "${d}" ] && return 0
+  # other path, so they are not held to the workspace's. Its target has to
+  # be another folder of the same projects folder: a link made by mistake
+  # to anything else (a home folder) would be mounted and relabelled whole.
+  if [ -L "${d}" ] && [ "$(basename "${d}")" = "${slug}" ]; then
+    [ "$(dirname "$(readlink -f "${d}")")" = "$(readlink -f "${projects}")" ] && return 0
+    [ -n "${quiet}" ] || echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: it links outside ${projects}" >&2
+    return 1
+  fi
   # The name encodes a path ambiguously (/work/foo-bar and /work/foo/bar
   # both become -work-foo-bar, even the workspace's own), so a folder with
   # transcripts is shared only when every session in it started in the
@@ -435,10 +442,14 @@ history_shared() {
     return
   fi
   while read -r p; do
-    if ! all_under "${ws}" <<<"${p}"; then
-      [ -n "${quiet}" ] || echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: a session in it started in ${p}" >&2
-      return 1
-    fi
+    all_under "${ws}" <<<"${p}" && continue
+    # A session a copy started through its own folder's link lands here
+    # with the copy's path: shared too, when that path's own folder in the
+    # same projects folder is a link to this one.
+    l="${projects}/$(printf '%s' "${p}" | tr -c 'A-Za-z0-9' -)"
+    [ -L "${l}" ] && [ "$(readlink -f "${l}")" = "$(readlink -f "${d}")" ] && continue
+    [ -n "${quiet}" ] || echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: a session in it started in ${p}" >&2
+    return 1
   done <<<"${cwd}"
 }
 
@@ -456,7 +467,12 @@ history_mounts() {
     # A link there, even one to nothing, is the host user's: left as it is.
     [ -e "${host}/${slug}" ] || [ -L "${host}/${slug}" ] || mkdir -p "${host}/${slug}"
     for d in "${host}/${slug}" "${host}/${slug}"-*; do
-      [ -d "${d}" ] || continue
+      if [ ! -d "${d}" ]; then
+        if [ -z "${quiet}" ] && [ "${d}" = "${host}/${slug}" ]; then
+          echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: it links to nothing" >&2
+        fi
+        continue
+      fi
       history_shared "${d}" "${ws}" "${slug}" "${quiet}" || continue
       # Made here as the user, before a start (not for a quiet lookup): a
       # mount point podman makes is its root's, and Claude Code could then
@@ -3204,7 +3220,9 @@ conversation_id_ok() {
 # a host history folder mounted over them (WORKBENCH_HISTORY). A project
 # folder's name encodes its path ambiguously, so, as for the history
 # mounts, the directory the transcript started in has to be the
-# workspace or under it.
+# workspace or under it, unless the history mounts share the folder it is
+# in whatever its sessions started in (the workspace's own folder made a
+# link on the host to another path's).
 conversation_exists() {
   local slug d m cwd
   slug="$(printf '%s' "$1" | tr -c 'A-Za-z0-9' -)"
