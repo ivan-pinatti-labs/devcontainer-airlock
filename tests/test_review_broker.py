@@ -506,8 +506,12 @@ def test_a_client_that_hangs_up_has_its_review_stopped(env, monkeypatch, capsys)
     monkeypatch.setattr(env.broker, "POLL", 0.2)
     order = []
     keep = env.broker.keep_login
+    # The saves made once the client has hung up: a poll before then (a
+    # slow reviewer start) saves the login too, as any poll does.
     monkeypatch.setattr(
-        env.broker, "keep_login", lambda *a: (order.append("save"), keep(*a))
+        env.broker,
+        "keep_login",
+        lambda *a: (hung and order.append("save"), keep(*a)),
     )
     start = time.monotonic()
     pid_file = env.tmp / "child.pid"
