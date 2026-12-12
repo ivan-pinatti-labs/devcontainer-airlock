@@ -76,7 +76,7 @@ The token is a fine grained personal access token for the organization with:
 
 | Permission | Access | Why |
 | --- | --- | --- |
-| Pull requests | read and write | open, comment on, edit and close pull requests |
+| Pull requests | read and write | open, comment on, edit, close and reopen pull requests |
 | Issues | read and write | open and comment on issues |
 | Contents | read and write | `gh pr ready` and `gh pr merge --auto`: GitHub requires contents write to take a pull request out of draft, surprising as that is ([cli/cli#6924](https://github.com/cli/cli/discussions/6924)), and to put one in the merge queue |
 | Actions | read and write | follow checks, read run logs, and `gh run rerun` a run that failed on something outside the change (a flaky check, an outage) |
@@ -88,12 +88,13 @@ enqueueing a merge: it refuses every `gh api` call that is not a GET,
 except a reply to a review comment and the GraphQL `resolveReviewThread`
 mutation, and `gh pr merge --admin`, which would skip the queue. `gh pr
 close` is allowed and `--delete-branch` on it is refused, since deleting
-a branch is a contents write too. A pull request closed by mistake is
-reopened by a person on GitHub (`gh pr reopen` is not on the allowlist).
-Actions write reaches only `gh run rerun`: `gh workflow run` and `gh run cancel`
-are not on the allowlist, and the api takes no other write. Code still
-reaches GitHub only by `git push` over ssh, and `main` only through the
-merge queue. The
+a branch is a contents write too. `gh pr reopen` brings back one closed
+by mistake; agent-policy asks before it, except in an unattended session,
+since a reopened bot pull request goes back to the workflows that approve
+and merge it. Actions write reaches only `gh run rerun`: `gh workflow run`
+and `gh run cancel` are not on the allowlist, and the api takes no other
+write. Code still reaches GitHub only by `git push` over ssh, and `main`
+only through the merge queue. The
 key's public half is added to your GitHub account as an authentication key.
 
 A fine grained token reaches the repositories of one owner. To work for more

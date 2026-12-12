@@ -1078,12 +1078,13 @@ QUERY_OWNER_VAR = re.compile(r"\bowner\s*:\s*\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 # Where a command reads a flag differently: `gh label create -d` is a
-# description, free text, and so is `gh pr close -c`, a comment; `gh pr
-# merge -m` is --merge, which takes no value.
+# description, free text, and so is `gh pr close -c` or `gh pr reopen -c`,
+# a comment; `gh pr merge -m` is --merge, which takes no value.
 TEXT_FLAGS_ADDED = {
     "label create": ("--description", "-d"),
     "label edit": ("--description", "-d"),
     "pr close": ("--comment", "-c"),
+    "pr reopen": ("--comment", "-c"),
 }
 TEXT_FLAGS_REMOVED = {"pr merge": ("-m",)}
 

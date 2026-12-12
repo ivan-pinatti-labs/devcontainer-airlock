@@ -163,6 +163,10 @@ CASES = [
     (False, "pr close 25 -R example-org/x -d=true"),
     (False, "pr close 25 -R example-org/x -cd"),
     (False, "pr close https://github.com/evil/x/pull/1"),
+    (True, "pr reopen 25 -R example-org/x"),
+    (True, "pr reopen 25 -R example-org/x --comment closed-by-mistake"),
+    (False, "pr reopen 25 -R evil/x"),
+    (False, "pr reopen https://github.com/evil/x/pull/1"),
     (False, "pr merge https://github.com/evil/x/pull/1 --auto"),
     (False, "auth token"),
     (False, "repo delete example-org/x --yes"),
@@ -1824,6 +1828,10 @@ def test_without_tokens(broker):
         ),
         # A value that looks like a flag is still the value, and what follows counts.
         ("label create triage --description -d -R other-org/x", {"other-org/"}),
+        # A comment on a close or a reopen is free text too.
+        ("pr close 5 -R other-org/x -c -Rexample-org/y", {"other-org/"}),
+        ("pr reopen 5 -R other-org/x -c -Rexample-org/y", {"other-org/"}),
+        ("pr reopen 5 -R other-org/x --comment -Rexample-org/y", {"other-org/"}),
         # pr merge's -m is --merge, which takes no value: the -R after it counts.
         ("pr merge -m -R other-org/x 5", {"other-org/"}),
         ("pr merge 5 -t subject -R other-org/x", {"other-org/"}),
