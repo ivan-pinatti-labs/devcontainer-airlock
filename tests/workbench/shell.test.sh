@@ -37,7 +37,21 @@ WORKBENCH_ACCOUNTS=$'personal\r\n work\t' run "${wb}" accounts
 assert "line ends, tabs and a CRLF's carriage return leave a list split by single spaces" \
   test "$(cat "${__scratch}/out")" = "personal work"
 WORKBENCH_ACCOUNTS="personal -x" run "${wb}" accounts
-check "accounts still lists them, for make to name its targets" 0 out "personal -x"
+assert "accounts still runs, listing the usable ones only, for make to name its targets" \
+  test "$(cat "${__scratch}/out")" = "personal"
+WORKBENCH_ACCOUNTS="bad:name personal plain" run "${wb}" accounts
+assert "so a name make cannot parse, or one that clashes with a target, gets none" \
+  test "$(cat "${__scratch}/out")" = "personal"
+for clash in plain remote shell supervised unattended work-shell home-remote; do
+  WORKBENCH_ACCOUNTS="personal ${clash}" run "${wb}" shell claude-personal
+  check "an account named '${clash}' clashes with a make target" 1 err \
+    "workbench: WORKBENCH_ACCOUNTS: '${clash}' would clash with a make target"
+done
+for sub in attach shell; do
+  WORKBENCH_ACCOUNTS="personal -x" run "${wb}" session "${sub}" claude-personal
+  check "session ${sub}, which can start a workbench again, checks the names" 1 err \
+    "WORKBENCH_ACCOUNTS: '-x' is not an account name"
+done
 WORKBENCH_ACCOUNTS="personal -x" run "${wb}" help
 check "and help still shows the rule" 0 out "A name starts with a letter or digit"
 WORKBENCH_ACCOUNTS="personal -x" run "${wb}" status

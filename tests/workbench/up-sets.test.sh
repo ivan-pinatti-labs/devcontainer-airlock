@@ -175,6 +175,11 @@ check "a workbench of no listed account stops up" 1 err \
 refute "and nothing starts for it" "podman run"
 WORKBENCH_AGENTS="gemini" WORKBENCH_ACCOUNTS=personal run "${wb}" up
 check "nor does an agent there is no workbench for" 1 err "WORKBENCH_AGENTS: 'gemini' is not claude, codex or"
+touch "${app}/claude-personal"
+WORKBENCH_AGENTS="claude-*" WORKBENCH_ACCOUNTS=personal run "${wb}" up
+check "nor a pattern, which is never matched against the folder's files" 1 err \
+  "WORKBENCH_AGENTS: 'claude-*' is not claude, codex or"
+rm "${app}/claude-personal"
 WORKBENCH_STATUS_COLORS=$'claude=cyan\nclaude-personal=purple' WORKBENCH_ACCOUNTS=personal run "${wb}" up
 check "a pair on a line of its own is checked too" 1 err "workbench: WORKBENCH_STATUS_COLORS: 'purple' is not a color"
 reset_podman
