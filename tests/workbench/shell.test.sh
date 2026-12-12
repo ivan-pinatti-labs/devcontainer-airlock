@@ -20,6 +20,51 @@ run "${wb}" shell gemini
 check "one there is a workbench for" 2 err "workbench: which agent?"
 WORKBENCH_ACCOUNTS=personal run "${wb}" shell claude-work
 check "an account must be one of WORKBENCH_ACCOUNTS" 2 err "(accounts: personal)"
+# One rule for an account's name, the status line colors' (#401): an account
+# the launcher took could stop up through its color.
+for bad in -personal .x _x 'a+b' 'work/x'; do
+  WORKBENCH_ACCOUNTS="personal ${bad}" WORKBENCH_STATUS_COLORS="claude-personal=cyan" \
+    run "${wb}" shell "claude-${bad}"
+  check "an account named '${bad}' is refused, naming it" 1 err \
+    "workbench: WORKBENCH_ACCOUNTS: '${bad}' is not an account name; start it with a letter or digit"
+  refute "and nothing starts for it" "podman"
+done
+WORKBENCH_ACCOUNTS=$'personal\n-x' run "${wb}" shell claude-personal
+check "an account after a line end is checked as well" 1 err "WORKBENCH_ACCOUNTS: '-x' is not an account name"
+WORKBENCH_ACCOUNTS="personal,work.2 x_y-1" run "${wb}" accounts
+check "names of letters, digits, _, . and - pass, by space or comma" 0 out "personal work.2 x_y-1"
+WORKBENCH_ACCOUNTS=$'personal\r\n work\t' run "${wb}" accounts
+assert "line ends, tabs and a CRLF's carriage return leave a list split by single spaces" \
+  test "$(cat "${__scratch}/out")" = "personal work"
+WORKBENCH_ACCOUNTS="personal -x" run "${wb}" accounts
+assert "accounts still runs, listing the usable ones only, for make to name its targets" \
+  test "$(cat "${__scratch}/out")" = "personal"
+WORKBENCH_ACCOUNTS="bad:name personal plain" run "${wb}" accounts
+assert "so a name make cannot parse, or one that clashes with a target, gets none" \
+  test "$(cat "${__scratch}/out")" = "personal"
+WORKBENCH_ACCOUNTS="seashell planted" run "${wb}" accounts
+assert "a name that only ends in the same letters is fine" test "$(cat "${__scratch}/out")" = "seashell planted"
+for clash in plain remote shell supervised unattended work-shell home-remote; do
+  WORKBENCH_ACCOUNTS="personal ${clash}" run "${wb}" shell claude-personal
+  check "an account named '${clash}' clashes with a make target" 1 err \
+    "workbench: WORKBENCH_ACCOUNTS: '${clash}' would clash with a make target"
+done
+for sub in attach shell; do
+  WORKBENCH_ACCOUNTS="personal -x" run "${wb}" session "${sub}" claude-personal
+  check "session ${sub}, which can start a workbench again, checks the names" 1 err \
+    "WORKBENCH_ACCOUNTS: '-x' is not an account name"
+done
+WORKBENCH_ACCOUNTS="personal -x" run "${wb}" help
+check "and help still shows the rule" 0 out "A name starts with a letter or digit"
+WORKBENCH_ACCOUNTS="personal -x" run "${wb}" status
+assert "status still runs, so a workbench from before can be found and stopped" \
+  sh -c '! grep -q "not an account name" "$1"' _ "${__scratch}/err"
+WORKBENCH_ACCOUNTS="personal work" run "${wb}" shell "claude-personal work"
+check "an account is one of the list as a whole, not a span of it" 2 err "workbench: which agent?"
+run "${wb}" shell claude-
+check "nor nothing" 2 err "workbench: which agent?"
+WORKBENCH_ACCOUNTS="personal -x" run "${wb}" remote claude-personal
+check "remote checks the names as well" 1 err "WORKBENCH_ACCOUNTS: '-x' is not an account name"
 
 run "${wb}" shell claude
 check "a shell in a workbench not running starts the workspace first" 0 calls \

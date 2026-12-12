@@ -195,7 +195,11 @@
     WORKBENCH_AGENTS      which workbenches `up` starts. Default: claude codex
     WORKBENCH_ACCOUNTS    more logins for the agents, space separated (say,
                           personal): claude-personal and codex-personal are
-                          workbenches of their own, with their own login
+                          workbenches of their own, with their own login.
+                          A name starts with a letter or digit, then
+                          letters, digits, _, . or -, and is not shell,
+                          remote, plain, supervised or unattended, nor ends
+                          in - and one of them
     WORKBENCH_HISTORY     share Claude Code session history with the host,
                           as <workbench>=<host config folder> pairs, space
                           separated (say, claude=~/.claude
@@ -329,7 +333,52 @@ AGENTS="${WORKBENCH_AGENTS:-${KNOWN_AGENTS}}"
 # More logins for the same agents (a second subscription, say): claude-<name>
 # is Claude Code in a workbench of its own, with its own login folder.
 WORKBENCH_ACCOUNTS="${WORKBENCH_ACCOUNTS:-}"
-ACCOUNTS="${WORKBENCH_ACCOUNTS//,/ }"
+# Split on commas, spaces, tabs and line ends (a carriage return too, from a
+# config file with CRLF lines), without globbing, and kept space separated,
+# the one form everything below reads.
+IFS=$' \t\n\r' read -ra ACCOUNT_LIST -d '' <<<"${WORKBENCH_ACCOUNTS//,/ }" || true
+ACCOUNTS="${ACCOUNT_LIST[*]}"
+
+# One rule for an account's name, the one WORKBENCH_STATUS_COLORS and podman's
+# container names hold to: a letter or digit, then letters, digits, _, . or -.
+# Nor may it be, or end in, a suffix the make targets add to an agent
+# (claude-plain, claude-personal-shell), whose target would win over the
+# account's. Checked by every command that starts a workbench or a session in
+# one (up, shell, remote, session start, attach and shell), before anything
+# starts, so a name no other part takes never gets as far as a workbench, a
+# folder or a mount. down, status and the rest still run, so a workbench from
+# before can be stopped.
+TARGET_SUFFIXES="shell remote plain supervised unattended"
+account_problem() {
+  local s
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || {
+    echo "is not an account name; start it with a letter or digit, then use letters, digits, _, . or -"
+    return
+  }
+  for s in ${TARGET_SUFFIXES}; do
+    [[ "$1" != "${s}" && "$1" != *"-${s}" ]] || {
+      echo "would clash with a make target (claude-${s}, claude-<account>-${s}); name it otherwise"
+      return
+    }
+  done
+}
+check_accounts() {
+  local name why
+  for name in "${ACCOUNT_LIST[@]}"; do
+    why="$(account_problem "${name}")"
+    [ -z "${why}" ] || die "WORKBENCH_ACCOUNTS: '${name}' ${why}"
+  done
+}
+# The accounts make names its targets after: the usable ones only, so one
+# make cannot parse (a colon, say) leaves the others and every other target
+# working; starting a session there says what is wrong with the rest.
+usable_accounts() {
+  local name usable=()
+  for name in "${ACCOUNT_LIST[@]}"; do
+    [ -n "$(account_problem "${name}")" ] || usable+=("${name}")
+  done
+  echo "${usable[*]}"
+}
 
 # Claude Code session history shared with the host (WORKBENCH_HISTORY): the
 # host's projects/<path> folders for this workspace and the paths under it,
@@ -406,10 +455,13 @@ history_mounts() {
 # is a workbench there can be: an agent, or an agent and one of the accounts.
 agent_of() { echo "${1%%-*}"; }
 valid_agent() {
-  local base="${1%%-*}" account="${1#*-}"
+  local base="${1%%-*}" account="${1#*-}" a
   case " ${KNOWN_AGENTS} " in *" ${base} "*) ;; *) return 1 ;; esac
   [ "$1" = "${base}" ] && return 0
-  case " ${ACCOUNTS} " in *" ${account} "*) return 0 ;; esac
+  # One of the accounts as a whole, never a span of the list.
+  for a in "${ACCOUNT_LIST[@]}"; do
+    [ "${account}" != "${a}" ] || return 0
+  done
   return 1
 }
 L2_IMAGE="localhost/airlock-l2:${TAG}"
@@ -2170,6 +2222,14 @@ cmd_up() {
   # inside command substitutions, where a bad entry would only end that inner shell.
   profiles "${ws}" >/dev/null || exit 1
   egress_sets "${ws}" >/dev/null || exit 1
+  check_accounts
+  # Split once, without globbing, and the same list checked and started.
+  local agents=()
+  IFS=$' \t\n\r' read -ra agents -d '' <<<"${AGENTS}" || true
+  for agent in "${agents[@]}"; do
+    valid_agent "${agent}" ||
+      die "WORKBENCH_AGENTS: '${agent}' is not ${KNOWN_AGENTS// /, } or one of them with -<one of WORKBENCH_ACCOUNTS> (accounts: ${ACCOUNTS:-none})"
+  done
   status_color
   case "${ws}/" in
   "${ROOT}"/*) ;;
@@ -2188,7 +2248,7 @@ cmd_up() {
   fill_l2_store
   start_engine "${ws}"
   sync_l2 "${ws}"
-  for agent in ${AGENTS}; do
+  for agent in "${agents[@]}"; do
     start_workbench "${ws}" "${agent}"
     echo "workbench: ${agent}: host/workbench ${agent}, or attach VS Code to $(wb_name "${ws}" "${agent}")"
   done
@@ -2524,6 +2584,7 @@ key_lifetime() {
 # in the folder you are in when it is inside the workspace.
 cmd_shell() {
   local agent="${1:-}" ws name cwd
+  check_accounts
   if ! valid_agent "${agent:-none}"; then
     echo "workbench: which agent? host/workbench shell claude|codex[-<account>] [WORKSPACE] (accounts: ${ACCOUNTS:-none, see WORKBENCH_ACCOUNTS})" >&2
     exit 2
@@ -2625,6 +2686,7 @@ voice_listen() {
 # Remote Control with it (measured 2026-10-01), as its documentation says.
 cmd_remote() {
   local agent="${1:-claude}" ws name cwd bin
+  check_accounts
   valid_agent "${agent}" || {
     echo "workbench: which agent? host/workbench remote claude[-<account>] [WORKSPACE]" >&2
     exit 2
@@ -3263,6 +3325,7 @@ cmd_session_start() {
     esac
     shift
   done
+  check_accounts
   valid_agent "${agent:-none}" || die "which agent? host/workbench session start claude|codex[-<account>] [--remote] [--resume ID] [--level LEVEL] [--hours N] [WORKSPACE]"
   [ -z "${remote}" ] || [ "$(agent_of "${agent}")" = claude ] || die "only Claude Code has a remote control mode"
   if [ -n "${resume}" ]; then
@@ -3338,6 +3401,10 @@ cmd_session_attach() {
     session_run resume "${remote}"
     return
   fi
+  # Its workbench starts again: the agent the record holds has to be one
+  # the settings still allow, as for a session start.
+  valid_agent "${S_AGENT}" ||
+    die "session ${SESSION} is ${S_AGENT}'s, which is not ${KNOWN_AGENTS// /, } or one of them with -<one of WORKBENCH_ACCOUNTS> (accounts: ${ACCOUNTS:-none}); start a new session"
   session_up "${S_WS}" "${S_AGENT}"
   # Its workbench now runs hardened, so the record says so.
   if [ -n "${S_LEGACY}" ]; then
@@ -3463,8 +3530,16 @@ cmd_session() {
   shift || true
   case "${sub}" in
   start) cmd_session_start "$@" ;;
-  attach) cmd_session_attach "$@" ;;
-  shell) cmd_session_shell "$@" ;;
+  # attach can start a stopped workbench again; shell only opens one in a
+  # running session, and is held to the same settings all the same.
+  attach)
+    check_accounts
+    cmd_session_attach "$@"
+    ;;
+  shell)
+    check_accounts
+    cmd_session_shell "$@"
+    ;;
   stop) cmd_session_stop "$@" ;;
   list | ls) cmd_session_list ;;
   names) session_names "$@" ;;
@@ -3485,7 +3560,7 @@ shell)
   ;;
 remote) cmd_remote "${2:-}" "${3:-}" ;;
 claude | codex | claude-* | codex-*) cmd_shell "$1" "${2:-}" "$(agent_of "$1")" ;;
-accounts) echo "${ACCOUNTS}" ;;
+accounts) usable_accounts ;;
 load-l2) cmd_load_l2 "${2:-}" ;;
 status) cmd_status ;;
 scrub)
