@@ -89,10 +89,10 @@ except a reply to a review comment and the GraphQL `resolveReviewThread`
 mutation, and `gh pr merge --admin`, which would skip the queue. `gh pr
 close` is allowed and `--delete-branch` on it is refused, since deleting
 a branch is a contents write too. `gh pr reopen` brings back one closed
-by mistake. Actions write reaches only `gh run rerun`: `gh workflow run` and `gh run cancel`
-are not on the allowlist, and the api takes no other write. Code still
-reaches GitHub only by `git push` over ssh, and `main` only through the
-merge queue. The
+by mistake. Actions write reaches only `gh run rerun`: `gh workflow run`
+and `gh run cancel` are not on the allowlist, and the api takes no other
+write. Code still reaches GitHub only by `git push` over ssh, and `main`
+only through the merge queue. The
 key's public half is added to your GitHub account as an authentication key.
 
 A fine grained token reaches the repositories of one owner. To work for more
