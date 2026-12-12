@@ -69,11 +69,14 @@ workbench-help:
 		'  adb-broker-start            Start the adb broker if it is not running (one running with other settings is replaced).' \
 		'  adb-broker-restart          Restart it (after a rebuild, or plugging the device in again); offers to stop an adb server in the way.' \
 		'  adb-broker-stop             Stop it, letting go of the device until the next start.'
-	@$(foreach a,$(WORKBENCH_ACCOUNTS),printf '  %-27s %s\n' 'claude-$(a), codex-$(a)' 'The same, logged in as $(a) (-shell, and claude-$(a)-remote, -plain, -supervised, -unattended).';)
+	@$(foreach a,$(WORKBENCH_ACCOUNT_TARGETS),printf '  %-27s %s\n' 'claude-$(a), codex-$(a)' 'The same, logged in as $(a) (-shell, and claude-$(a)-remote, -plain, -supervised, -unattended).';)
 
+# A variable of its own, never WORKBENCH_ACCOUNTS itself: make would export
+# the usable names in its place, and the launcher would no longer see, and
+# name, the others.
 # One more set of targets per account in WORKBENCH_ACCOUNTS (claude-personal,
 # codex-personal and their shells), so Tab lists them too.
-WORKBENCH_ACCOUNTS := $(shell $(WORKBENCH) accounts 2>/dev/null)
+WORKBENCH_ACCOUNT_TARGETS := $(shell $(WORKBENCH) accounts 2>/dev/null)
 define workbench_account
 .PHONY: claude-$(1) codex-$(1) claude-$(1)-shell codex-$(1)-shell claude-$(1)-remote claude-$(1)-plain claude-$(1)-supervised claude-$(1)-unattended
 claude-$(1):
@@ -93,7 +96,7 @@ claude-$(1)-supervised:
 claude-$(1)-unattended:
 	@WORKBENCH_VOICE=$$(VOICE) $$(WORKBENCH) session start claude-$(1) --level unattended $$(if $$(filter 1,$$(REMOTE)),--remote) $$(HOURS_ARG) $$(RESUME_ARG)
 endef
-$(foreach a,$(WORKBENCH_ACCOUNTS),$(eval $(call workbench_account,$(a))))
+$(foreach a,$(WORKBENCH_ACCOUNT_TARGETS),$(eval $(call workbench_account,$(a))))
 
 claude:
 	@WORKBENCH_VOICE=$(VOICE) $(WORKBENCH) session start claude $(if $(filter 1,$(REMOTE)),--remote) $(RESUME_ARG)

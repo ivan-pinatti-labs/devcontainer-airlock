@@ -81,6 +81,13 @@ ls "${sessions}" >"${__scratch}/before"
 WORKBENCH_STATUS_COLORS=claude=pink run "${wb}" session start claude
 check "nor a session start" 1 err "workbench: WORKBENCH_STATUS_COLORS: 'pink' is not a color"
 assert "which leaves no record" diff "${__scratch}/before" <(ls "${sessions}")
+cp "${sessions}/${s}/session" "${__scratch}/kept"
+sed -i 's/^agent=claude$/agent=claude--gone/' "${sessions}/${s}/session"
+run "${wb}" session attach "${s}"
+check "a session of an account the settings no longer allow is not brought back" 1 err \
+  "workbench: session ${s} is claude--gone's, which is not claude, codex or one of them with -<one of WORKBENCH_ACCOUNTS>"
+refute "nor its workbench started" "podman run"
+cp "${__scratch}/kept" "${sessions}/${s}/session"
 run "${wb}" session attach "${s}"
 check "attach brings a stopped session back" 0 calls "podman run -d --name workbench-claude-s-${s}"
 check "and resumes its conversation" 0 calls "workbench-claude-s-${s} claude --resume ${id}"

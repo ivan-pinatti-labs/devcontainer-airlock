@@ -180,6 +180,8 @@ WORKBENCH_AGENTS="claude-*" WORKBENCH_ACCOUNTS=personal run "${wb}" up
 check "nor a pattern, which is never matched against the folder's files" 1 err \
   "WORKBENCH_AGENTS: 'claude-*' is not claude, codex or"
 rm "${app}/claude-personal"
+WORKBENCH_AGENTS=$'claude\nclaude-_x' run "${wb}" up
+check "every line of WORKBENCH_AGENTS is read, not the first alone" 1 err "WORKBENCH_AGENTS: 'claude-_x' is not"
 WORKBENCH_STATUS_COLORS=$'claude=cyan\nclaude-personal=purple' WORKBENCH_ACCOUNTS=personal run "${wb}" up
 check "a pair on a line of its own is checked too" 1 err "workbench: WORKBENCH_STATUS_COLORS: 'purple' is not a color"
 reset_podman

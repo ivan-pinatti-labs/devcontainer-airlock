@@ -42,6 +42,8 @@ assert "accounts still runs, listing the usable ones only, for make to name its 
 WORKBENCH_ACCOUNTS="bad:name personal plain" run "${wb}" accounts
 assert "so a name make cannot parse, or one that clashes with a target, gets none" \
   test "$(cat "${__scratch}/out")" = "personal"
+WORKBENCH_ACCOUNTS="seashell planted" run "${wb}" accounts
+assert "a name that only ends in the same letters is fine" test "$(cat "${__scratch}/out")" = "seashell planted"
 for clash in plain remote shell supervised unattended work-shell home-remote; do
   WORKBENCH_ACCOUNTS="personal ${clash}" run "${wb}" shell claude-personal
   check "an account named '${clash}' clashes with a make target" 1 err \

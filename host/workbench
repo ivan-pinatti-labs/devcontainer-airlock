@@ -197,8 +197,9 @@
                           personal): claude-personal and codex-personal are
                           workbenches of their own, with their own login.
                           A name starts with a letter or digit, then
-                          letters, digits, _, . or -, and does not end in
-                          shell, remote, plain, supervised or unattended
+                          letters, digits, _, . or -, and is not shell,
+                          remote, plain, supervised or unattended, nor ends
+                          in - and one of them
     WORKBENCH_HISTORY     share Claude Code session history with the host,
                           as <workbench>=<host config folder> pairs, space
                           separated (say, claude=~/.claude
@@ -2224,7 +2225,7 @@ cmd_up() {
   check_accounts
   # Split once, without globbing, and the same list checked and started.
   local agents=()
-  read -ra agents <<<"${AGENTS}" || true
+  IFS=$' \t\n\r' read -ra agents -d '' <<<"${AGENTS}" || true
   for agent in "${agents[@]}"; do
     valid_agent "${agent}" ||
       die "WORKBENCH_AGENTS: '${agent}' is not ${KNOWN_AGENTS// /, } or one of them with -<one of WORKBENCH_ACCOUNTS> (accounts: ${ACCOUNTS:-none})"
@@ -3400,6 +3401,10 @@ cmd_session_attach() {
     session_run resume "${remote}"
     return
   fi
+  # Its workbench starts again: the agent the record holds has to be one
+  # the settings still allow, as for a session start.
+  valid_agent "${S_AGENT}" ||
+    die "session ${SESSION} is ${S_AGENT}'s, which is not ${KNOWN_AGENTS// /, } or one of them with -<one of WORKBENCH_ACCOUNTS> (accounts: ${ACCOUNTS:-none}); start a new session"
   session_up "${S_WS}" "${S_AGENT}"
   # Its workbench now runs hardened, so the record says so.
   if [ -n "${S_LEGACY}" ]; then
@@ -3525,7 +3530,8 @@ cmd_session() {
   shift || true
   case "${sub}" in
   start) cmd_session_start "$@" ;;
-  # Both can start a stopped workbench again.
+  # attach can start a stopped workbench again; shell only opens one in a
+  # running session, and is held to the same settings all the same.
   attach)
     check_accounts
     cmd_session_attach "$@"
