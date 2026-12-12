@@ -33,6 +33,13 @@ WORKBENCH_ACCOUNTS=$'personal\n-x' run "${wb}" shell claude-personal
 check "an account after a line end is checked as well" 1 err "WORKBENCH_ACCOUNTS: '-x' is not an account name"
 WORKBENCH_ACCOUNTS="personal,work.2 x_y-1" run "${wb}" accounts
 check "names of letters, digits, _, . and - pass, by space or comma" 0 out "personal work.2 x_y-1"
+WORKBENCH_ACCOUNTS=$'personal\r\n work\t' run "${wb}" accounts
+assert "line ends, tabs and a CRLF's carriage return leave a list split by single spaces" \
+  test "$(cat "${__scratch}/out")" = "personal work"
+WORKBENCH_ACCOUNTS="personal -x" run "${wb}" accounts
+check "accounts still lists them, for make to name its targets" 0 out "personal -x"
+WORKBENCH_ACCOUNTS="personal -x" run "${wb}" help
+check "and help still shows the rule" 0 out "A name starts with a letter or digit"
 
 run "${wb}" shell claude
 check "a shell in a workbench not running starts the workspace first" 0 calls \
