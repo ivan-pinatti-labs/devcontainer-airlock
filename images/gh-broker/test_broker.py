@@ -48,6 +48,8 @@ cases = [
   (True,  "pr merge 25 --auto -R example-org/x"), (True, "pr merge --auto --squash"),
   (True,  "pr close 25 -R example-org/x --comment superseded"), (False, "pr close https://github.com/evil/x/pull/1"),
   (True,  "pr close 25 -c -d"), (False, "pr close 25 -d"), (False, "pr close 25 --delete-branch=false"),
+  (True,  "pr reopen 25 -R example-org/x -c closed-by-mistake"),
+  (False, "pr reopen 25 -R evil/x"), (False, "pr reopen https://github.com/evil/x/pull/1"),
   (False, "pr merge 25 --admin"), (False, "pr merge 25 --auto --admin=true"),
   (False, "pr merge https://github.com/evil/x/pull/1 --auto"),
   (False, "auth token"), (False, "repo delete example-org/x --yes"), (False, "secret list"), (False, "api user"),
