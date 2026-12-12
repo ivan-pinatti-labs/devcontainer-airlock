@@ -279,6 +279,11 @@ def review(req, rid, gone=lambda: False):
             unpack(data, tree)
         except (ValueError, OSError, tarfile.TarError) as e:
             return {"rc": 126, "out": "", "err": f"review-broker: refused: {e}\n"}
+        # A client that left while it waited, or while its tree was
+        # unpacked, starts no reviewer and takes no slot of the hour.
+        if gone():
+            log("GONE", rid, "before the review")
+            return GONE
         # Counted here, once the request is one that would really run.
         if over_rate():
             log("REFUSE", rid, "hourly cap")
@@ -406,6 +411,8 @@ def handle(req, rid, gone=lambda: False):
     try:
         start = time.monotonic()
         reply = review(req, rid, gone)
+        if reply is GONE:
+            return reply
         log("DONE", rid, f"rc={reply['rc']}", f"{time.monotonic() - start:.0f}s", last_line(reply["out"]))
         return reply
     finally:

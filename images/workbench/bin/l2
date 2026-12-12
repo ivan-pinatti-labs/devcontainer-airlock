@@ -61,7 +61,7 @@
 #
 # The container is named l2-RANDOM, and removed once l2 and its podman
 # client are both gone, however they ended (kill -9 included), by a watcher
-# l2 starts in a session of its own.
+# l2 starts in a session of its own. The client dies with l2.
 #
 # Exit status codes:
 #   2    usage error, or a git file above that is not a plain file or
@@ -355,18 +355,22 @@ snapshot() {
 }
 
 # The container lives only as long as its client. l2 holds a lock on a file
-# of its own, which the podman client it starts inherits, and a watcher in a
-# session of its own (so neither a signal to l2's process group nor a kill
-# -9 of l2 reaches it) waits for that lock to come free, then removes the
-# container if it is still there. A run that ended normally is gone by then,
-# and the removal finds nothing. Without this, a client killed outright
-# (SIGKILL, which no trap sees) left its container running in the engine.
+# of its own, which the podman client it starts inherits (and that client
+# dies with l2, below), and a watcher in a session of its own (so neither a
+# signal to l2's process group nor a kill -9 of l2 reaches it) waits for that
+# lock to come free, then removes the container if it is still there. The
+# watcher opens the file before l2 lets go of it, so the file going away
+# early cannot free the lock. A run that ended normally is gone by then, and
+# the removal finds nothing; an engine that does not answer is asked again,
+# for five minutes. Without this, a client killed outright (SIGKILL, which no
+# trap sees) left its container running in the engine.
 lock="$(mktemp)"
 exec {lock_fd}>"${lock}"
 flock "${lock_fd}"
 # shellcheck disable=SC2016 # expanded by the watcher's own bash
-setsid --fork bash -c 'flock "$1" true; podman rm --force --ignore "$2"; rm -f -- "$1"' \
-  l2-watch "${lock}" "${name}" {lock_fd}>&- </dev/null >/dev/null 2>&1
+setsid --fork bash -c 'rm -f -- "$1"; flock 0
+  for _ in $(seq 30); do podman rm --force --ignore "$2" && break; sleep 10; done' \
+  l2-watch "${lock}" "${name}" {lock_fd}>&- <"${lock}" >/dev/null 2>&1
 
 if [[ -z "${common:-}" ]]; then
   exec podman "${args[@]}" "${envs[@]}" "${image}" "$@"
@@ -652,8 +656,11 @@ links_before_read=true
 staged_submodules links_before || links_before_read=false
 nested_git git_before links_before
 # In the background so a signal reaches the trap at once; bash would give a
-# background command /dev/null as its input, hence the explicit 0<&0.
-podman "${args[@]}" "${envs[@]}" "${image}" "$@" 0<&0 &
+# background command /dev/null as its input, hence the explicit 0<&0. Killed
+# when l2 dies, however (a kill -9 of l2 alone included), so it never runs on
+# without l2 and lets the watcher above remove the container.
+# cspell:words pdeathsig
+setpriv --pdeathsig KILL -- podman "${args[@]}" "${envs[@]}" "${image}" "$@" 0<&0 &
 pid=$!
 # wait returns early when a trap runs; while podman is still there, wait
 # again. (After a signal, its status does not decide l2's.)

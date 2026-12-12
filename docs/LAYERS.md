@@ -437,9 +437,10 @@ from the repository's L2 image.
   hook environments.
 - A run lives only as long as its client. `l2` names the container
   `l2-` and a random suffix and holds a lock that the podman client it
-  starts inherits; a watcher in a session of its own removes the container
-  once the lock is free, that is once `l2` and its client are both gone.
-  So a run whose `l2` was killed outright (`kill -9`, an agent harness
+  starts inherits, and that client is killed when `l2` dies; a watcher in
+  a session of its own removes the container once the lock is free, that
+  is once `l2` and its client are both gone (asking again for five minutes
+  when the engine does not answer). So a run whose `l2` was killed outright (`kill -9`, an agent harness
   stopping a background command) no longer keeps running in the engine,
   nor keeps the review broker busy.
 - An `l2` round trip costs about 90 milliseconds.

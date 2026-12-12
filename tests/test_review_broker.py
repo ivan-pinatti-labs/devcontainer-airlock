@@ -510,16 +510,27 @@ def test_a_client_that_hangs_up_has_its_review_stopped(env, monkeypatch, capsys)
         env.broker, "keep_login", lambda *a: (order.append("save"), keep(*a))
     )
     start = time.monotonic()
-    r = env.broker.handle(req(), 1, lambda: True)
+    looks = iter([False])
+    r = env.broker.handle(req(), 1, lambda: next(looks, True))
     child = int((env.tmp / "child.pid").read_text())
     try:
         assert r == env.broker.GONE and time.monotonic() - start < 5
         assert gone(child)
-        assert "GONE 1 review stopped" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert "GONE 1 review stopped" in out and "DONE" not in out
         assert order == ["save"]
     finally:
         if not gone(child, 0):
             os.kill(child, signal.SIGKILL)
+
+
+def test_a_client_gone_before_the_review_starts_none(env, monkeypatch, capsys):
+    monkeypatch.setattr(env.broker, "PER_HOUR", 1)
+    assert env.broker.handle(req(), 1, lambda: True) == env.broker.GONE
+    assert not (env.tmp / "record.json").exists()
+    assert "GONE 1 before the review" in capsys.readouterr().out
+    # and took no slot of the hour
+    assert env.broker.handle(req(), 2)["rc"] == 0
 
 
 def test_hung_up_is_a_hang_up_not_the_end_of_the_request(env):

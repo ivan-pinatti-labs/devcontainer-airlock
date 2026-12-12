@@ -39,6 +39,10 @@ case "$1 $2" in
   "build "*) [ -z "${BUILD_FAILS:-}" ] || exit 1 ;;
   "run "*) eval "${RUN_DOES:-}"; exit "${RUN_STATUS:-0}" ;;
 esac'
+# The watcher each run leaves behind calls podman rm once l2 is gone, often
+# while the next case runs: those calls go to a log of their own.
+# shellcheck disable=SC2016
+sed -i '2i [ "$1" != rm ] || { echo "podman $*" >>"${STUB_LOG}.rm"; exit 0; }' "${__scratch}/bin/podman"
 export L2_IMAGE=ghcr.io/example/l2:1
 unset AIRLOCK_MIRROR AIRLOCK_EGRESS_PROXY HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy NODE_USE_ENV_PROXY
 cd "${repo}"
@@ -267,23 +271,28 @@ check "or by HUP" 129 calls "podman run"
 RUN_DOES='kill -INT "${PPID}"' run "${l2}" true
 check "or by INT" 130 calls "podman run"
 
-# A kill -9 of l2 reaches no trap: the watcher l2 left behind removes the
-# container once the podman client is gone too, and not before.
+# A kill -9 of l2 reaches no trap: the podman client dies with l2 (it
+# would sleep for 30 seconds here), and the watcher l2 left behind then
+# removes the container, and only then.
 runs="${__scratch}/runs"
 mkdir -p "${runs}"
 # shellcheck disable=SC2016
-TMPDIR="${runs}" RUN_DOES='kill -KILL "${PPID}"; "${REAL_SLEEP}" 2' run "${l2}" true
+TMPDIR="${runs}" RUN_DOES='kill -KILL "${PPID}"; exec "${REAL_SLEEP}" 30' run "${l2}" true
 check "the container gets a name of its own" 137 calls "--name l2-"
 name="$(sed -n 's/^podman run .* --name \(l2-[0-9a-f]\{16\}\) .*/\1/p' "${STUB_LOG}")"
 assert "a random one" test -n "${name}"
-refute "while the client is there, the container stays" "podman rm --force --ignore ${name}"
+assert "the lock file is gone at once" test -z "$(ls -A "${runs}")"
 for _ in $(seq 100); do
-  grep -qF "podman rm --force --ignore ${name}" "${STUB_LOG}" && [ -z "$(ls -A "${runs}")" ] && break
+  grep -qF "podman rm --force --ignore ${name}" "${STUB_LOG}.rm" && break
   "${REAL_SLEEP}" 0.1
 done
-check "once it is gone as well, the watcher removes the container" 137 calls "podman rm --force --ignore ${name}"
-assert "and its lock file" test -z "$(ls -A "${runs}")"
-run "${l2}" true
+assert "the client died with l2, and the watcher removed the container" \
+  grep -qF "podman rm --force --ignore ${name}" "${STUB_LOG}.rm"
+# shellcheck disable=SC2016
+RUN_DOES='n="${*##* --name }"; n="${n%% *}"; "${REAL_SLEEP}" 1
+  ! grep -qF "rm --force --ignore ${n}" "${STUB_LOG}.rm" || echo "removed early" >>"${STUB_LOG}"' \
+  run "${l2}" true
+refute "while the client is there, the container stays" "removed early"
 other="$(sed -n 's/^podman run .* --name \(l2-[0-9a-f]\{16\}\) .*/\1/p' "${STUB_LOG}")"
 assert "each run has a name of its own" test -n "${other}" -a "${other}" != "${name}"
 
@@ -734,4 +743,16 @@ git update-index --add --cacheinfo "160000,$(git -C "${PWD}/evil" rev-parse HEAD
   check "a change to a file an includeIf names, with real git" 3 err "  ${real}/y/.git"
   cd "${repo}"
 fi
+
+# An engine that does not answer the watcher is asked again, ten seconds
+# later. Last, since it replaces the podman stub.
+# shellcheck disable=SC2016
+stub podman '[ "$1" != rm ] || [ -e "${STUB_LOG}.up" ] || { touch "${STUB_LOG}.up"; exit 125; }'
+run "${l2}" true
+for _ in $(seq 200); do
+  [ "$(grep -c "^podman rm --force --ignore l2-" "${STUB_LOG}")" -ge 2 ] && break
+  "${REAL_SLEEP}" 0.1
+done
+assert "the watcher asks again when the engine does not answer" \
+  test "$(grep -c "^podman rm --force --ignore l2-" "${STUB_LOG}")" -ge 2
 finish
