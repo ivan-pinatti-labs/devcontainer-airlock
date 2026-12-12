@@ -196,6 +196,24 @@ ln -s "${src}/a-file" "${hist}/${orig_slug}-z"
 up_fresh "${orig}"
 check "a link to a file is named, not skipped quietly" 0 err "workbench: WORKBENCH_HISTORY: not sharing ${hist}/${orig_slug}-z: it links to no folder"
 rm "${hist}/${orig_slug}-x" "${hist}/${orig_slug}-y" "${hist}/${orig_slug}-z"
+# The copy rule is the original's own folder's alone: a folder under a
+# suffix that a third path links to is still held to the check.
+mkdir -p "${hist}/${orig_slug}-backup"
+echo "{\"cwd\":\"${src}/private\"}" >"${hist}/${orig_slug}-backup/m.jsonl"
+ln -s "${hist}/${orig_slug}-backup" "${hist}/$(printf '%s' "${src}/private" | tr -c 'A-Za-z0-9' -)"
+up_fresh "${orig}"
+refute "a suffixed folder another path links to is not shared" "${orig_slug}-backup:"
+check "and says why" 0 err "workbench: WORKBENCH_HISTORY: not sharing ${hist}/${orig_slug}-backup: a session in it started in ${src}/private"
+rm -r "${hist}/${orig_slug}-backup"
+# podman -v splits on colons.
+mkdir -p "${hist}/archive:2026"
+rm "${hist}/${copy_slug}"
+ln -s "${hist}/archive:2026" "${hist}/${copy_slug}"
+up_fresh "${copy}"
+refute "a target with a colon is not mounted" "archive:2026"
+check "and says why" 0 err "holds a colon, which podman -v cannot take"
+rm "${hist}/${copy_slug}"
+ln -s "${hist}/${orig_slug}" "${hist}/${copy_slug}"
 # A link out of the projects folder is refused: it would be mounted and
 # relabelled whole.
 rm "${hist}/${copy_slug}"

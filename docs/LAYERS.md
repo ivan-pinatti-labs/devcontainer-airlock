@@ -255,17 +255,22 @@ ln -sT ~/.claude/projects/-home-me-src-app ~/.claude/projects/-home-me-trial-app
 ```
 
 Any link there, under the workspace's name or a suffix of it, has to name
-another folder of the same `projects` folder; one to anything else, which
-would be mounted and relabelled whole, is left out and named, and so is one
-to no folder. The copy's sessions land in the original's folder with the
-copy's path, and the original keeps sharing it: a session in a folder that
-is no link, started in a path whose own folder links to it, counts as the
-workspace's. Removing the link takes that back, so the original's folder is
-left out until the copy's transcripts in it move to a folder of their own
-(the copy's, made again). A link names a folder, not a path, so it serves
-every workspace whose path gives that name (`/work/foo-bar` and
+another folder of the same `projects` folder, whose path holds no colon
+(podman's `-v` splits on them); one to anything else, which would be
+mounted and relabelled whole, is left out and named, and so is one to no
+folder. The copy's sessions land in the original's folder with the copy's
+path, and the original keeps sharing it: in the workspace's own folder,
+when it is no link, a session started in a path whose own folder links to
+it counts as the workspace's (never in a folder under a suffix, which is
+another path's). Removing the link takes that back, so the original's
+folder is left out until the copy's transcripts in it move to a folder of
+their own (the copy's, made again). A link names a folder, not a path, so
+it serves every workspace whose path gives that name (`/work/foo-bar` and
 `/work/foo/bar` alike), as the host's own Claude Code already files both
-paths' sessions in that one folder.
+paths' sessions in that one folder. History mounts are made when a
+workbench starts, so a link made or removed reaches a workspace whose
+workbench runs at its next start, after `make workbench-down` or the session's
+stop.
 
 ### Sessions
 
