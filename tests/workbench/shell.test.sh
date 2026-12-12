@@ -20,6 +20,19 @@ run "${wb}" shell gemini
 check "one there is a workbench for" 2 err "workbench: which agent?"
 WORKBENCH_ACCOUNTS=personal run "${wb}" shell claude-work
 check "an account must be one of WORKBENCH_ACCOUNTS" 2 err "(accounts: personal)"
+# One rule for an account's name, the status line colors' (#401): an account
+# the launcher took could stop up through its color.
+for bad in -personal .x _x 'a+b' 'work/x'; do
+  WORKBENCH_ACCOUNTS="personal ${bad}" WORKBENCH_STATUS_COLORS="claude-personal=cyan" \
+    run "${wb}" shell "claude-${bad}"
+  check "an account named '${bad}' is refused, naming it" 1 err \
+    "workbench: WORKBENCH_ACCOUNTS: '${bad}' is not an account name; start it with a letter or digit"
+  refute "and nothing starts for it" "podman"
+done
+WORKBENCH_ACCOUNTS=$'personal\n-x' run "${wb}" shell claude-personal
+check "an account after a line end is checked as well" 1 err "WORKBENCH_ACCOUNTS: '-x' is not an account name"
+WORKBENCH_ACCOUNTS="personal,work.2 x_y-1" run "${wb}" accounts
+check "names of letters, digits, _, . and - pass, by space or comma" 0 out "personal work.2 x_y-1"
 
 run "${wb}" shell claude
 check "a shell in a workbench not running starts the workspace first" 0 calls \

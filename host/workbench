@@ -195,7 +195,9 @@
     WORKBENCH_AGENTS      which workbenches `up` starts. Default: claude codex
     WORKBENCH_ACCOUNTS    more logins for the agents, space separated (say,
                           personal): claude-personal and codex-personal are
-                          workbenches of their own, with their own login
+                          workbenches of their own, with their own login.
+                          A name starts with a letter or digit, then
+                          letters, digits, _, . or -
     WORKBENCH_HISTORY     share Claude Code session history with the host,
                           as <workbench>=<host config folder> pairs, space
                           separated (say, claude=~/.claude
@@ -330,6 +332,15 @@ AGENTS="${WORKBENCH_AGENTS:-${KNOWN_AGENTS}}"
 # is Claude Code in a workbench of its own, with its own login folder.
 WORKBENCH_ACCOUNTS="${WORKBENCH_ACCOUNTS:-}"
 ACCOUNTS="${WORKBENCH_ACCOUNTS//,/ }"
+# One rule for an account's name, the one WORKBENCH_STATUS_COLORS and podman's
+# container names hold to: a letter or digit, then letters, digits, _, . or -.
+# Checked once, here, so a name no other part takes never gets as far as a
+# workbench, a folder or a mount.
+IFS=$' \t\n\r' read -ra account_names -d '' <<<"${ACCOUNTS}" || true
+for account_name in "${account_names[@]}"; do
+  [[ "${account_name}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] ||
+    die "WORKBENCH_ACCOUNTS: '${account_name}' is not an account name; start it with a letter or digit, then use letters, digits, _, . or -"
+done
 
 # Claude Code session history shared with the host (WORKBENCH_HISTORY): the
 # host's projects/<path> folders for this workspace and the paths under it,
