@@ -511,18 +511,22 @@ def test_a_client_that_hangs_up_has_its_review_stopped(env, monkeypatch, capsys)
     )
     start = time.monotonic()
     pid_file = env.tmp / "child.pid"
+    hung = []
 
     def hung_up():
         # Still there when its turn comes and while the reviewer starts:
         # gone once the reviewer has written its child's pid (or after ten
         # seconds, so a reviewer that never does cannot hang the test).
+        # The stop is timed from that hang up, not from the start.
         text = pid_file.read_text().strip() if pid_file.exists() else ""
-        return text.isdigit() or time.monotonic() - start > 10
+        if not hung and (text.isdigit() or time.monotonic() - start > 10):
+            hung.append(time.monotonic())
+        return bool(hung)
 
     r = env.broker.handle(req(), 1, hung_up)
     child = int(pid_file.read_text())
     try:
-        assert r == env.broker.GONE and time.monotonic() - start < 5
+        assert r == env.broker.GONE and time.monotonic() - hung[0] < 5
         assert gone(child)
         out = capsys.readouterr().out
         assert "GONE 1 review stopped" in out and "DONE" not in out
