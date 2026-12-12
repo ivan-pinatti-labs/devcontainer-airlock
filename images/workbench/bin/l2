@@ -370,12 +370,16 @@ snapshot() {
 lock="$(mktemp)"
 exec {lock_fd}>"${lock}"
 flock "${lock_fd}"
+# Built a line at a time, so every line of it is one that runs (coverage
+# counts the lines of a string spread over several as code of their own).
 # shellcheck disable=SC2016 # expanded by the watcher's own bash
-setsid --fork bash -c 'rm -f -- "$1"; flock 0
-  for pass in first second; do
-    for _ in $(seq 12); do timeout 20 podman rm --force --ignore "$2" && break; sleep 10; done
-    [ "${pass}" = second ] || sleep 15
-  done' l2-watch "${lock}" "${name}" {lock_fd}>&- <"${lock}" >/dev/null 2>&1
+watch='rm -f -- "$1"; flock 0; for pass in first second; do'
+# shellcheck disable=SC2016
+watch+=' for _ in $(seq 12); do timeout 20 podman rm --force --ignore "$2" && break; sleep 10; done;'
+# shellcheck disable=SC2016
+watch+=' [ "${pass}" = second ] || sleep 15; done'
+setsid --fork bash -c "${watch}" \
+  l2-watch "${lock}" "${name}" {lock_fd}>&- <"${lock}" >/dev/null 2>&1
 
 if [[ -z "${common:-}" ]]; then
   exec podman "${args[@]}" "${envs[@]}" "${image}" "$@"
