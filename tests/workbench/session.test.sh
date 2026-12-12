@@ -187,6 +187,8 @@ run "${wb}" session start claude --resume="${missing}"
 check "one in the host history it shares too" 0 calls "claude --resume ${missing}"
 assert "a left out folder is reported by the start alone, not the lookup too" \
   test "$(grep -c "not sharing ${HOME}/host-claude/projects/${slug}-left-out" "${__scratch}/err")" -eq 1
+run "${wb}" session start claude --resume="${other}"
+check "not one only in a workbench folder the host's is mounted over" 1 err "workbench: no conversation ${other} in the history of ${app}"
 unset WORKBENCH_HISTORY
 
 # Levels (docs/MODES.md).

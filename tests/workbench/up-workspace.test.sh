@@ -191,7 +191,11 @@ refute "a suffixed link does not vouch for itself" "${orig_slug}-x:"
 check "and says why" 0 err "workbench: WORKBENCH_HISTORY: not sharing ${hist}/${orig_slug}-x: a session in it started in ${orig}-x"
 refute "nor is a suffixed link out of the projects folder mounted" "${src}/archive:"
 check "and says why" 0 err "workbench: WORKBENCH_HISTORY: not sharing ${hist}/${orig_slug}-y: it links outside ${hist}"
-rm "${hist}/${orig_slug}-x" "${hist}/${orig_slug}-y"
+touch "${src}/a-file"
+ln -s "${src}/a-file" "${hist}/${orig_slug}-z"
+up_fresh "${orig}"
+check "a link to a file is named, not skipped quietly" 0 err "workbench: WORKBENCH_HISTORY: not sharing ${hist}/${orig_slug}-z: it links to no folder"
+rm "${hist}/${orig_slug}-x" "${hist}/${orig_slug}-y" "${hist}/${orig_slug}-z"
 # A link out of the projects folder is refused: it would be mounted and
 # relabelled whole.
 rm "${hist}/${copy_slug}"
@@ -206,7 +210,7 @@ up_fresh "${copy}"
 check "a link to nothing is not replaced, nor mounted" 0 out "workbench: up for ${copy} "
 assert "it stays as the host user left it" test -L "${hist}/${copy_slug}"
 refute "nothing mounted for it" "/home/dev/.claude/projects/${copy_slug}:"
-check "and says so" 0 err "workbench: WORKBENCH_HISTORY: not sharing ${hist}/${copy_slug}: it links to nothing"
+check "and says so" 0 err "workbench: WORKBENCH_HISTORY: not sharing ${hist}/${copy_slug}: it links to no folder"
 unset WORKBENCH_HISTORY
 
 finish

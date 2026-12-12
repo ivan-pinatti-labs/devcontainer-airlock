@@ -437,7 +437,7 @@ history_shared() {
   # matter: the folder is named after where it started. One with no
   # transcripts yet is shared only when it is the workspace's own, so its
   # first session reaches the host.
-  cwd="$(start_dirs "${d}"/*.jsonl | sort -u)"
+  cwd="$(start_dirs "${t}"/*.jsonl | sort -u)"
   if [ -z "${cwd}" ]; then
     [ "$(basename "${d}")" = "${slug}" ]
     return
@@ -470,9 +470,7 @@ history_mounts() {
     [ -e "${host}/${slug}" ] || [ -L "${host}/${slug}" ] || mkdir -p "${host}/${slug}"
     for d in "${host}/${slug}" "${host}/${slug}"-*; do
       if [ ! -d "${d}" ]; then
-        if [ -z "${quiet}" ] && [ "${d}" = "${host}/${slug}" ]; then
-          echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: it links to nothing" >&2
-        fi
+        [ -n "${quiet}" ] || [ ! -L "${d}" ] || echo "workbench: WORKBENCH_HISTORY: not sharing ${d}: it links to no folder" >&2
         continue
       fi
       # Resolved once: the folder checked is the one mounted, even if a link
@@ -3229,18 +3227,25 @@ conversation_id_ok() {
 # in whatever its sessions started in (the workspace's own folder made a
 # link on the host to another path's).
 conversation_exists() {
-  local slug d m cwd
+  local slug d m cwd mounted=" "
   slug="$(printf '%s' "$1" | tr -c 'A-Za-z0-9' -)"
+  while read -r m; do
+    case "${m}" in
+    *:/home/dev/.claude/projects/*)
+      [ -e "${m%%:/home/dev/.claude/projects/*}/$3.jsonl" ] && return 0
+      m="${m#*:/home/dev/.claude/projects/}"
+      mounted+="${m%:Z} "
+      ;;
+    esac
+  done < <(history_mounts "$1" "$2" quiet)
   for d in "${DATA}/$2/projects/${slug}" "${DATA}/$2/projects/${slug}"-*; do
+    # A folder a host history folder is mounted over is hidden in the
+    # workbench, its transcripts with it.
+    case "${mounted}" in *" $(basename "${d}") "*) continue ;; esac
     [ -f "${d}/$3.jsonl" ] || continue
     cwd="$(start_dirs "${d}/$3.jsonl")"
     [ -n "${cwd}" ] && all_under "$1" <<<"${cwd}" && return 0
   done
-  while read -r m; do
-    case "${m}" in
-    *:/home/dev/.claude/projects/*) [ -e "${m%%:/home/dev/.claude/projects/*}/$3.jsonl" ] && return 0 ;;
-    esac
-  done < <(history_mounts "$1" "$2" quiet)
   return 1
 }
 
