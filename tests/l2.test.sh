@@ -289,9 +289,11 @@ done
 assert "the client died with l2, and the watcher removed the container" \
   grep -qF "podman rm --force --ignore ${name}" "${STUB_LOG}.rm"
 # shellcheck disable=SC2016
-RUN_DOES='n="${*##* --name }"; n="${n%% *}"; "${REAL_SLEEP}" 1
+RUN_DOES='n=""; p=""; for a in "$@"; do [ "${p}" != --name ] || n="${a}"; p="${a}"; done
+  echo "client of ${n}" >>"${STUB_LOG}"; "${REAL_SLEEP}" 1
   ! grep -qF "rm --force --ignore ${n}" "${STUB_LOG}.rm" || echo "removed early" >>"${STUB_LOG}"' \
   run "${l2}" true
+check "the client knows its container's name" 0 calls "client of l2-"
 refute "while the client is there, the container stays" "removed early"
 other="$(sed -n 's/^podman run .* --name \(l2-[0-9a-f]\{16\}\) .*/\1/p' "${STUB_LOG}")"
 assert "each run has a name of its own" test -n "${other}" -a "${other}" != "${name}"
@@ -745,14 +747,17 @@ git update-index --add --cacheinfo "160000,$(git -C "${PWD}/evil" rev-parse HEAD
 fi
 
 # An engine that does not answer the watcher is asked again, ten seconds
-# later. Last, since it replaces the podman stub.
+# later: before the second removal, 15 seconds after a first that worked.
+# Each container's first removal fails here. Last, since it replaces the
+# podman stub.
 # shellcheck disable=SC2016
-stub podman '[ "$1" != rm ] || [ -e "${STUB_LOG}.up" ] || { touch "${STUB_LOG}.up"; exit 125; }'
+stub podman '[ "$1" != rm ] || [ -e "${STUB_LOG}.up.$4" ] || { touch "${STUB_LOG}.up.$4"; exit 125; }'
 run "${l2}" true
-for _ in $(seq 200); do
-  [ "$(grep -c "^podman rm --force --ignore l2-" "${STUB_LOG}")" -ge 2 ] && break
+name="$(sed -n 's/^podman run .* --name \(l2-[0-9a-f]\{16\}\) .*/\1/p' "${STUB_LOG}")"
+for _ in $(seq 130); do
+  [ "$(grep -c "^podman rm --force --ignore ${name}$" "${STUB_LOG}")" -ge 2 ] && break
   "${REAL_SLEEP}" 0.1
 done
 assert "the watcher asks again when the engine does not answer" \
-  test "$(grep -c "^podman rm --force --ignore l2-" "${STUB_LOG}")" -ge 2
+  test "$(grep -c "^podman rm --force --ignore ${name}$" "${STUB_LOG}")" -ge 2
 finish

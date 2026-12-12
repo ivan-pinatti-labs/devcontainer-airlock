@@ -361,12 +361,12 @@ snapshot() {
 # lock to come free, then removes the container if it is still there. The
 # watcher opens the file before l2 lets go of it, so the file going away
 # early cannot free the lock. A run that ended normally is gone by then, and
-# the removal finds nothing. An engine that does not answer within 20
-# seconds is asked again, ten seconds later, for six minutes at most; and the
-# removal is made a second time 15 seconds after the first, for a container
-# whose creation the engine was still finishing when the client died. Without
-# this, a client killed outright (SIGKILL, which no trap sees) left its
-# container running in the engine.
+# the removal finds nothing. The removal is made a second time 15 seconds
+# after the first, for a container whose creation the engine was still
+# finishing when the client died, and an engine that does not answer within
+# 20 seconds is asked again ten seconds later, for six minutes at most each
+# time. Without this, a client killed outright (SIGKILL, which no trap sees)
+# left its container running in the engine.
 lock="$(mktemp)"
 exec {lock_fd}>"${lock}"
 flock "${lock_fd}"

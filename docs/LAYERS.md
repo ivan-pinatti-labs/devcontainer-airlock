@@ -441,7 +441,7 @@ from the repository's L2 image.
   a session of its own removes the container once the lock is free, that
   is once `l2` and its client are both gone, and again 15 seconds later,
   for a container the engine was still creating. An engine that does not
-  answer is asked again for up to six minutes. So a run whose `l2` was
+  answer is asked again, for up to six minutes each time. So a run whose `l2` was
   killed outright (`kill -9`, an agent harness stopping a background
   command) no longer keeps running in the engine, nor keeps the review
   broker busy.
