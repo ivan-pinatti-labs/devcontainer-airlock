@@ -36,23 +36,27 @@ configuration), and more than REVIEW_PER_HOUR reviews in an hour. One review
 runs at a time; a request waits for the one before it, up to REVIEW_TIMEOUT,
 and no more than MAX_WAITING wait at once. A request has READ_TIMEOUT
 seconds to arrive, and no more than MAX_CONNS connections are served at
-once: one over that is closed unread.
+once: one over that is closed unread. A client that hangs up (its L2 run
+stopped or killed) has its review stopped, or its wait for one ended, within
+a few seconds.
 
 Exit status codes in the reply:
   2    malformed request
   124  the review, or the wait for the one before it, took longer than
         REVIEW_TIMEOUT seconds
-  125  the broker cannot review: no login, or an error of its own (logged)
+  125  the broker cannot review: no login, or an error of its own (logged);
+        or the client hung up, and no one reads the reply
   126  refused (the message says why), or the reply was withheld
   any  otherwise, the exit status of the reviewer itself
 """
-# cspell:words killpg signum
+# cspell:words killpg signum POLLHUP POLLERR POLLNVAL
 import base64
 import collections
 import io
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import socket
@@ -240,8 +244,21 @@ def save_login(src, login):
     log("LOGIN refreshed")
 
 
-def review(req, rid):
-    """Run one review. The reply, as a dict."""
+def hung_up(conn):
+    """Whether the client is gone. It shuts down its writing half once the
+    request is sent, so the end of the stream says nothing; a hang up (both
+    halves closed, as when its L2 run is stopped or killed) does."""
+    p = select.poll()
+    p.register(conn, 0)
+    return any(ev & (select.POLLHUP | select.POLLERR | select.POLLNVAL) for _, ev in p.poll(0))
+
+
+GONE = {"rc": 125, "out": "", "err": "review-broker: the client hung up\n"}
+
+
+def review(req, rid, gone=lambda: False):
+    """Run one review. The reply, as a dict. gone says whether the client
+    has hung up, looked at as often as the login is."""
     login = os.path.join(LOGIN_DIR, "auth.json")
     if not os.path.isfile(login):
         return {"rc": 125, "out": "", "err": "review-broker: no Codex login; on the host: host/workbench review-login\n"}
@@ -262,6 +279,11 @@ def review(req, rid):
             unpack(data, tree)
         except (ValueError, OSError, tarfile.TarError) as e:
             return {"rc": 126, "out": "", "err": f"review-broker: refused: {e}\n"}
+        # A client that left while it waited, or while its tree was
+        # unpacked, starts no reviewer and takes no slot of the hour.
+        if gone():
+            log("GONE", rid, "before the review")
+            return GONE
         # Counted here, once the request is one that would really run.
         if over_rate():
             log("REFUSE", rid, "hourly cap")
@@ -277,7 +299,10 @@ def review(req, rid):
         # during it: a refresh replaces the stored one before the reply is
         # checked, and a fragment of the old one must still be caught.
         seen = login_values(login)
-        rc, err = run_codex(req, tree, answer, env, os.path.join(codex_home, "auth.json"), login, seen)
+        rc, err = run_codex(req, tree, answer, env, os.path.join(codex_home, "auth.json"), login, seen, gone)
+        if rc is None:
+            log("GONE", rid, "review stopped")
+            return GONE
         out = ""
         if os.path.isfile(answer):
             with open(answer, encoding="utf-8", errors="replace") as f:
@@ -301,8 +326,9 @@ def keep_login(src, login):
         log("LOGIN not saved:", e)
 
 
-def run_codex(req, tree, answer, env, auth, login, seen):
-    """Run the review: (status, stderr). A login Codex refreshes is copied
+def run_codex(req, tree, answer, env, auth, login, seen, gone=lambda: False):
+    """Run the review: (status, stderr), or (None, None) once the client
+    hung up and the reviewer was killed. A login Codex refreshes is copied
     back as soon as it changes, not only at the end, so a broker stopped
     mid review does not lose a rotated token."""
     p = subprocess.Popen(
@@ -315,12 +341,12 @@ def run_codex(req, tree, answer, env, auth, login, seen):
     pending = req["prompt"]
     _running.update(auth=auth, login=login, proc=p)
     try:
-        return wait_codex(p, pending, deadline, auth, login, seen)
+        return wait_codex(p, pending, deadline, auth, login, seen, gone)
     finally:
         _running.clear()
 
 
-def wait_codex(p, pending, deadline, auth, login, seen):
+def wait_codex(p, pending, deadline, auth, login, seen, gone=lambda: False):
     while True:
         try:
             _, err = p.communicate(pending, timeout=min(POLL, max(deadline - time.monotonic(), 0)))
@@ -333,6 +359,11 @@ def wait_codex(p, pending, deadline, auth, login, seen):
                 stop(p)
                 keep_login(auth, login)
                 return 124, f"review-broker: the review took longer than {TIMEOUT}s\n"
+            if gone():
+                # Nobody reads the answer: the reviewer goes, as on a timeout.
+                stop(p)
+                keep_login(auth, login)
+                return None, None
             keep_login(auth, login)
             seen.extend(login_values(auth))
 
@@ -357,7 +388,7 @@ def last_line(text):
     return lines[-1][:80] if lines else "-"
 
 
-def handle(req, rid):
+def handle(req, rid, gone=lambda: False):
     why = check(req)
     if why is not None:
         log("REFUSE", rid, why)
@@ -368,19 +399,42 @@ def handle(req, rid):
         log("BUSY", rid, "queue full")
         return {"rc": 126, "out": "", "err": f"review-broker: refused: {MAX_WAITING} requests already wait\n"}
     try:
-        got = _one_at_a_time.acquire(timeout=TIMEOUT)
+        got = wait_turn(gone)
     finally:
         _waiting.release()
+    if got is None:
+        log("GONE", rid, "while waiting")
+        return GONE
     if not got:
         log("BUSY", rid)
         return {"rc": 124, "out": "", "err": f"review-broker: the review before this one still runs after {TIMEOUT}s\n"}
     try:
         start = time.monotonic()
-        reply = review(req, rid)
+        reply = review(req, rid, gone)
+        if reply is GONE:
+            return reply
         log("DONE", rid, f"rc={reply['rc']}", f"{time.monotonic() - start:.0f}s", last_line(reply["out"]))
         return reply
     finally:
         _one_at_a_time.release()
+
+
+def wait_turn(gone):
+    """Wait for the review before this one, up to TIMEOUT, looking every
+    POLL seconds whether the client hung up: True for this one's turn,
+    False after TIMEOUT, None once the client is gone."""
+    deadline = time.monotonic() + TIMEOUT
+    while not _one_at_a_time.acquire(timeout=max(min(POLL, deadline - time.monotonic()), 0)):
+        if time.monotonic() >= deadline:
+            return False
+        if gone():
+            return None
+    # Gone just as its turn came: the next request goes first, rather than
+    # wait for this one's tree to be unpacked.
+    if gone():
+        _one_at_a_time.release()
+        return None
+    return True
 
 
 def read_request(conn):
@@ -446,7 +500,7 @@ def answer(conn, rid):
             log("GONE", rid, "before the request arrived")
             return
         try:
-            reply = handle(req, rid)
+            reply = handle(req, rid, lambda: hung_up(conn))
         except Exception as e:  # noqa: BLE001 # whatever it was, the client gets an answer
             log("ERROR", rid, repr(e))
             reply = {"rc": 125, "out": "", "err": f"review-broker: failed: {e!r}\n"}

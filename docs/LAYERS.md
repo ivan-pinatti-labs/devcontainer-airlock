@@ -438,6 +438,18 @@ from the repository's L2 image.
   read only, because the workbench or the host execute them.
 - `/root` on a volume per repository, which is where pre-commit keeps its
   hook environments.
+- A run lives only as long as its client. `l2` names the container
+  `l2-` and a random suffix and holds a lock that the podman client it
+  starts inherits, and that client is killed when `l2` dies; a watcher in
+  a session of its own removes the container once the lock is free, that
+  is once `l2` and its client are both gone, and again 15 seconds later,
+  for a container the engine was still creating. An engine that does not
+  answer is asked again, for up to six minutes each time. So a run whose
+  `l2` was killed outright (`kill -9`, an agent harness stopping a
+  background command) no longer keeps running in the engine, nor keeps
+  the review broker busy. Not covered: a container whose creation
+  finishes after the second removal, and one whose workbench is itself
+  killed outright (the watcher dies with it).
 - An `l2` round trip costs about 90 milliseconds.
 
 Every engine on the host reads the L2 images from one shared store, the
@@ -1090,6 +1102,9 @@ review loses no rotated token. The broker runs one review at a time, with at
 most four waiting, at most `WORKBENCH_REVIEW_PER_HOUR` an hour (default 10),
 each up to 15 minutes, with trees up to 50 MB, and logs each one with its
 size, model, effort, duration and verdict line: `podman logs review-broker`.
+A client that hangs up (its L2 run stopped or killed) has its review
+stopped within seconds, the reviewer killed as on a timeout, or its wait
+for the review before it ended.
 
 **Its network.** The broker is on a network of its own, registered with the
 egress proxy with the `openai` set and `always=no`, so unlike every other

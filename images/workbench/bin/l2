@@ -59,6 +59,10 @@
 # index is named, failing the run: the workbench's git status runs git inside
 # a submodule, with whatever config that .git leads to.
 #
+# The container is named l2-RANDOM, and removed once l2 and its podman
+# client are both gone, however they ended (kill -9 included), by a watcher
+# l2 starts in a session of its own. The client dies with l2.
+#
 # Exit status codes:
 #   2    usage error, or a git file above that is not a plain file or
 #        should not exist
@@ -151,7 +155,9 @@ mode=rw
 
 # setuid and setgid only act inside L2's own user namespace; bin/actionlint in
 # the L2 image needs them to step around an upstream deadlock.
-args=(run --rm --interactive --user 0:0 --cap-drop=all --cap-add=setuid --cap-add=setgid --security-opt no-new-privileges)
+# A name of its own, for the watcher below to remove it by.
+name="l2-$(od -An -N8 -tx8 /dev/urandom | tr -d ' ')"
+args=(run --rm --interactive --user 0:0 --cap-drop=all --cap-add=setuid --cap-add=setgid --security-opt no-new-privileges --name "${name}")
 [[ -t 0 ]] && [[ -t 1 ]] && args+=(--tty)
 
 if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
@@ -347,6 +353,33 @@ snapshot() {
     find "${top}/${p}" -type l -printf 'link %p -> %l\n'
   done | sort
 }
+
+# The container lives only as long as its client. l2 holds a lock on a file
+# of its own, which the podman client it starts inherits (and that client
+# dies with l2, below), and a watcher in a session of its own (so neither a
+# signal to l2's process group nor a kill -9 of l2 reaches it) waits for that
+# lock to come free, then removes the container if it is still there. The
+# watcher opens the file before l2 lets go of it, so the file going away
+# early cannot free the lock. A run that ended normally is gone by then, and
+# the removal finds nothing. The removal is made a second time 15 seconds
+# after the first, for a container whose creation the engine was still
+# finishing when the client died, and an engine that does not answer within
+# 20 seconds is asked again ten seconds later, for six minutes at most each
+# time. Without this, a client killed outright (SIGKILL, which no trap sees)
+# left its container running in the engine.
+lock="$(mktemp)"
+exec {lock_fd}>"${lock}"
+flock "${lock_fd}"
+# Built a line at a time, so every line of it is one that runs (coverage
+# counts the lines of a string spread over several as code of their own).
+# shellcheck disable=SC2016 # expanded by the watcher's own bash
+watch='rm -f -- "$1"; flock 0; for pass in first second; do'
+# shellcheck disable=SC2016
+watch+=' for _ in $(seq 12); do timeout 20 podman rm --force --ignore "$2" && break; sleep 10; done;'
+# shellcheck disable=SC2016
+watch+=' [ "${pass}" = second ] || sleep 15; done'
+setsid --fork bash -c "${watch}" \
+  l2-watch "${lock}" "${name}" {lock_fd}>&- <"${lock}" >/dev/null 2>&1
 
 if [[ -z "${common:-}" ]]; then
   exec podman "${args[@]}" "${envs[@]}" "${image}" "$@"
@@ -632,8 +665,15 @@ links_before_read=true
 staged_submodules links_before || links_before_read=false
 nested_git git_before links_before
 # In the background so a signal reaches the trap at once; bash would give a
-# background command /dev/null as its input, hence the explicit 0<&0.
-podman "${args[@]}" "${envs[@]}" "${image}" "$@" 0<&0 &
+# background command /dev/null as its input, hence the explicit 0<&0. Killed
+# when l2 dies, however (a kill -9 of l2 alone included), so it never runs on
+# without l2 and lets the watcher above remove the container. An l2 that died
+# before the signal was set is caught by the parent check once it is: the
+# client is then never started.
+# cspell:words pdeathsig
+# shellcheck disable=SC2016 # expanded by that bash
+setpriv --pdeathsig KILL -- bash -c '[ "${PPID}" = "$1" ] || exit 137; shift; exec "$@"' \
+  l2-client "$$" podman "${args[@]}" "${envs[@]}" "${image}" "$@" 0<&0 &
 pid=$!
 # wait returns early when a trap runs; while podman is still there, wait
 # again. (After a signal, its status does not decide l2's.)
