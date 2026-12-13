@@ -2045,6 +2045,10 @@ def test_the_internal_reads_use_the_owner_of_the_repository(monkeypatch):
             {"GH_TOKEN_1": "t", "GH_BROKER_TOKENS": "other-org=GH_TOKEN_1"},
             "example-org has no token of its own",
         ),
+        (
+            {"GH_TOKEN": "t", "GH_BROKER_UPSTREAM_DAILY": "three"},
+            "GH_BROKER_UPSTREAM_DAILY",
+        ),
     ],
 )
 def test_main_needs_a_token_for_every_owner(monkeypatch, capsys, env, why):
@@ -2322,6 +2326,8 @@ PRIVATE = [
     ("contact jane@github.com", "an email address"),
     ("in /mnt/c/Users/jane/project", "a home or session folder path"),
     ("read /root/.config/x", "a home or session folder path"),
+    ("DB_PASSWORD=" + "xxx" + "actual" + "password9", "a credential"),
+    ("SHELL_PASSWORD=" + "egg", "a credential"),
     ("card 3c:22:fb:12:34:56", "a MAC address"),
     ("Co-Authored-By: Claude <noreply@anthropic.com>", "an AI attribution line"),
     ("Generated with [Claude Code](https://claude.ai/code)", "an AI attribution line"),
@@ -2341,6 +2347,7 @@ CLEAN = [
     "APP_PASSWORD=<your password> or APP_PASSWORD=${PASS} or password: ***",
     "std::string in C++",
     "MAC 00:00:00:00:00:00",
+    "password=xxxx and token: XXX",
 ]
 
 
@@ -2655,3 +2662,89 @@ def test_a_separate_value_shaped_like_flag_equals_is_all_text(broker):
         "---\nin /home/alice\nstatus=failed",
     ]
     assert broker.redacted(argv)[-1] == "<text>"
+
+
+def test_many_blank_lines_are_scanned_quickly(broker):
+    import time
+
+    start = time.monotonic()
+    broker.private_content("\n" * 65534 + "hi")
+    assert time.monotonic() - start < 2
+
+
+def test_a_count_that_cannot_be_written_makes_no_post(upstream, monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        upstream, "UPSTREAM_STATE", str(tmp_path / "gone" / "upstream-posts")
+    )
+    assert upstream.take_post_slot(0) is None
+
+
+def test_giving_back_a_slot_not_counted_changes_nothing(
+    upstream, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(upstream, "UPSTREAM_STATE", str(tmp_path / "upstream-posts"))
+    assert upstream.take_post_slot(5) == 5
+    upstream.give_back_slot(6)
+    assert upstream._load_posts() == [5.0]
+
+
+def answer(upstream, monkeypatch, fail):
+    """Make the gh calls `fail` picks raise or fail; the rest as before."""
+    run = upstream.subprocess.run
+
+    def patched(argv, **kwargs):
+        outcome = fail(argv)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        if outcome is not None:
+            return subprocess.CompletedProcess(argv, outcome[0], outcome[1], "")
+        return run(argv, **kwargs)
+
+    monkeypatch.setattr(upstream.subprocess, "run", patched)
+
+
+COMMENT = ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"]
+EDIT = ["issue", "edit", "4", "-R", "upstream/project", "-t", "new title"]
+
+
+@pytest.mark.parametrize(
+    ("command", "fail", "err"),
+    [
+        (
+            COMMENT,
+            lambda a: OSError() if a[1:3] == ["api", "-i"] else None,
+            "cannot reach GitHub",
+        ),
+        (
+            COMMENT,
+            lambda a: (1, "") if a[1:3] == ["api", "-i"] else None,
+            "GitHub refused",
+        ),
+        (
+            COMMENT,
+            lambda a: (0, SCOPES_OK + "not json") if a[1:3] == ["api", "-i"] else None,
+            "cannot read the upstream token's account",
+        ),
+        (
+            EDIT,
+            lambda a: (
+                OSError() if a[2:3] == ["repos/upstream/project/issues/4"] else None
+            ),
+            "cannot read upstream/project#4",
+        ),
+        (
+            COMMENT,
+            lambda a: subprocess.TimeoutExpired(a, 200) if a[1] == "issue" else None,
+            "timed out after 200s",
+        ),
+        (
+            COMMENT,
+            lambda a: OSError() if a[1] == "issue" else None,
+            "nothing was posted",
+        ),
+    ],
+)
+def test_what_goes_wrong_on_the_way_is_said(upstream, monkeypatch, command, fail, err):
+    answer(upstream, monkeypatch, fail)
+    reply = upstream.post_upstream(command, "hardened", "")
+    assert reply["rc"] != 0 and err in reply["err"]

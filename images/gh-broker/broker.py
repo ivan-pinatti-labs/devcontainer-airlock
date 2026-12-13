@@ -1143,10 +1143,11 @@ CREDENTIAL = re.compile("|".join([
     # A password in a URL: a scheme, then a user and a password before an @.
     r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@",  # pragma: allowlist secret
     # name = value for a secret's name, unless the value is a placeholder
-    # (***, xxx, <...>, $VAR, {...}).
+    # (a value of only * or x, <...>, $VAR, {...}). Three characters are
+    # enough to be one.
     r"(?i:(?:password|passwd|pwd|passphrase|api[_-]?key|secret[_-]?key|access[_-]?key"
     r"|client[_-]?secret|auth[_-]?token|access[_-]?token|private[_-]?key)[\"']?[ \t]*(?::=|:|=)[ \t]*"
-    r"[\"']?(?![*]{3}|[xX]{3}|<|\$|\{)[^\s\"'<>]{4,})",
+    r"[\"']?(?![*]+(?:[\s\"'<>]|$)|x+(?:[\s\"'<>]|$)|<|\$|\{)[^\s\"'<>]{3,})",
     # A password hash: bcrypt, sha256crypt or sha512crypt, argon2.
     r"\$(?:2[abxy]\$[0-9]{2}\$[./A-Za-z0-9]{53}|[56]\$[./A-Za-z0-9$=]{20,}|argon2(?:id|i|d)\$)",
 ]))
@@ -1177,7 +1178,7 @@ MAC = re.compile(r"(?<![\w:-])[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-F
 # The MACs that identify no device, and the block set aside for documentation.
 MAC_PLAIN = re.compile(r"^(?:00[:-]?){5}00$|^(?:ff[:-]?){5}ff$|^00[:-]00[:-]5e[:-]00[:-]53[:-]", re.I)
 ATTRIBUTION = re.compile(
-    r"(?im)^\s*co-authored-by:[^\n]*(?:claude|anthropic|codex|openai|chatgpt|copilot|gemini)"
+    r"(?im)^[ \t]*co-authored-by:[^\n]*(?:claude|anthropic|codex|openai|chatgpt|copilot|gemini)"
     r"|generated (?:with|by) \[?(?:claude|codex|chatgpt|copilot|gemini)|claude\.ai/code|\U0001F916\s*generated"
 )
 
