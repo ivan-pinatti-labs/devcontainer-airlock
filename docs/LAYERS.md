@@ -866,6 +866,33 @@ curl ...` (`l2` leaves the sandbox, and an L2 run with `--net` goes through
 the same proxy). A private
 repository's page needs a browser.
 
+**Issues posted upstream.** Reporting a bug found in another project's
+code means an issue in that project's public repository, outside
+`WORKBENCH_GH_OWNERS`. The broker posts one only with a token kept for that
+alone: a classic token with the `public_repo` scope and no other, in the
+podman secret `WORKBENCH_GH_UPSTREAM_SECRET` names (`host/workbench help`).
+Without that setting nothing is posted outside the owners. The broker checks
+the token's scopes with GitHub before each post and refuses one that holds
+any other scope. The commands are the ones `upstream_issues` lists in
+`allowlist.json`, `gh issue create`, `comment` and `edit`, each with
+`-R OWNER/REPO` (or the issue's URL) on a public repository, the body
+inline or as `--body-file -`. `edit` changes only an issue the token's own
+account opened. Before posting, the broker reads the title and the body
+and refuses a post holding anything that could identify a person or a
+machine: a token, key or password, an email address other than a GitHub
+noreply one, a home folder path, a specific IP address (a range, a loopback
+address and the documentation ranges are fine), a MAC address, an agent
+attribution line, this host's name, or any of the words
+`WORKBENCH_GH_PRIVATE_TERMS` lists. A refusal names what it found, never
+the text. Its log line leaves the title and the body out.
+
+The guard (agent-policy, with the owners from `WORKBENCH_GH_OWNERS`) asks
+before such a post in a hardened or a supervised session, so you see it
+first. An unattended session posts without asking, at most
+`WORKBENCH_GH_UPSTREAM_DAILY` times in 24 hours (default 3, counted by the
+broker since it started); past that the post is refused and left for a
+person. Every other write outside the owners stays refused.
+
 **What the unattended level adds.** `allowlist.unattended.json` adds `gh
 workflow run`, `gh label create` and `edit`, and `gh pr review`, which is
 only ever an approval of a dependency bot's pull request: the broker reads

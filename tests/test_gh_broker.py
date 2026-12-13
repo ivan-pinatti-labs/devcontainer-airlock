@@ -2124,3 +2124,400 @@ def test_a_token_refusal_is_logged_as_a_refusal_only(monkeypatch, capsys):
     serve_request(fresh, json.dumps(request).encode() + b"\n")
     out = capsys.readouterr().out
     assert "REFUSE" in out and "RUN" not in out
+
+
+# Issue posts to a public repository outside the owners (upstream_issues).
+
+UPSTREAM_TOKEN = "t-upstream"  # noqa: S105  # pragma: allowlist secret
+SCOPES_OK = (
+    "HTTP/2.0 200 OK\nX-Oauth-Scopes: public_repo\nContent-Type: application/json\n\n"
+)
+
+
+@pytest.fixture
+def upstream(broker, monkeypatch):
+    """The broker with an upstream token, whose gh calls are recorded and
+    answered: the token's scopes and account, an issue's author, a post."""
+    monkeypatch.setattr(broker, "UPSTREAM_TOKEN", UPSTREAM_TOKEN)
+    monkeypatch.setattr(broker, "_upstream_posts", [])
+    monkeypatch.setattr(broker, "_upstream_account", {})
+    calls = []
+    answers = {"scopes": SCOPES_OK, "author": "me", "post_rc": 0}
+
+    def run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        if argv[1:3] == ["api", "-i"]:
+            return subprocess.CompletedProcess(
+                argv, 0, answers["scopes"] + '{"login": "me"}', ""
+            )
+        if argv[1] == "api" and argv[2].startswith("repos/upstream/project/issues/"):
+            return subprocess.CompletedProcess(argv, 0, answers["author"] + "\n", "")
+        if argv[1] == "api":
+            return fake_visibility([])(argv, **kwargs)
+        return subprocess.CompletedProcess(
+            argv,
+            answers["post_rc"],
+            "https://github.com/upstream/project/issues/9\n",
+            "",
+        )
+
+    monkeypatch.setattr(broker.subprocess, "run", run)
+    broker.calls, broker.answers = calls, answers
+    return broker
+
+
+def posts(broker):
+    return [argv for argv, _ in broker.calls if argv[1] == "issue"]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        (
+            "issue create -R upstream/project --title t --body-file -",
+            ("issue create", "upstream/project", None, "t", None, True),
+        ),
+        (
+            "issue create -R upstream/project -t t -b body",
+            ("issue create", "upstream/project", None, "t", "body", False),
+        ),
+        (
+            "issue create --repo=upstream/project --title=t --body=b",
+            ("issue create", "upstream/project", None, "t", "b", False),
+        ),
+        (
+            "issue comment 4 -R upstream/project --body-file -",
+            ("issue comment", "upstream/project", 4, None, None, True),
+        ),
+        (
+            "issue comment https://github.com/upstream/project/issues/4 -b hi",
+            ("issue comment", "upstream/project", 4, None, "hi", False),
+        ),
+        (
+            "issue edit 4 -R upstream/project --title t",
+            ("issue edit", "upstream/project", 4, "t", None, False),
+        ),
+        ("issue create -R upstream/project --body-file -", None),  # no title
+        ("issue create -R upstream/project -t t", None),  # no body
+        (
+            "issue create -R upstream/project -t t -b b --body-file -",
+            None,
+        ),  # two bodies
+        ("issue create -R upstream/project -t t -b b --label bug", None),
+        ("issue create -R upstream/project -t t -b b --assignee x", None),
+        ("issue create -Ru/project -t t -b b", None),
+        ("issue create -R upstream/project -R upstream/other -t t -b b", None),
+        ("issue create -R upstream/project -t t --body-file /etc/passwd", None),
+        ("issue create 4 -R upstream/project -t t -b b", None),
+        ("issue comment -R upstream/project -b hi", None),  # no issue
+        ("issue comment 4 -R upstream/project -t t -b hi", None),
+        ("issue comment 4 -R upstream/project --delete-last --yes", None),
+        ("issue comment 4 -R upstream/project --edit-last -b hi", None),
+        (
+            "issue comment https://github.com/upstream/project/issues/4 -R upstream/other -b hi",
+            None,
+        ),
+        ("issue comment https://github.com/upstream/project/pull/4 -b hi", None),
+        ("issue edit 4 -R upstream/project", None),  # nothing to change
+        ("issue edit 4 -R upstream/project --add-label bug", None),
+        ("issue edit x -R upstream/project -t t", None),
+        ("issue close 4 -R upstream/project", None),
+        ("issue create -R upstream/.. -t t -b b", None),
+    ],
+)
+def test_upstream_args(broker, command, expected):
+    assert broker.upstream_args(command.split()) == expected
+
+
+@pytest.mark.parametrize("level", ["hardened", "supervised", "unattended"])
+def test_an_upstream_issue_post_is_allowed_at_every_level(upstream, level):
+    assert upstream.allowed(
+        ["issue", "create", "-R", "upstream/project", "-t", "t", "--body-file", "-"],
+        level,
+    )
+    assert upstream.allowed(
+        ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"], level
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "why"),
+    [
+        ("issue create -R upstream/hidden -t t -b b", "not a public repository"),
+        ("issue create -R upstream/project -t t -b b --label bug", "one form"),
+        ("issue close 4 -R upstream/project", "not under an allowed owner"),
+        ("pr comment 4 -R upstream/project -b hi", "not under an allowed owner"),
+        ("pr create -R upstream/project -t t -b b", "not under an allowed owner"),
+        ("label create x -R upstream/project", "not under an allowed owner"),
+        # Its own repository, with someone else's named too: as before.
+        (
+            "issue create -R example-org/x -t t -b https://github.com/evil/x/issues/1",
+            "not under an allowed owner",
+        ),
+    ],
+)
+def test_what_stays_refused_upstream(upstream, command, why):
+    assert why in upstream.refusal(command.split(), "unattended")
+
+
+def test_no_upstream_token_no_upstream_post(broker):
+    why = broker.refusal(
+        ["issue", "create", "-R", "upstream/project", "-t", "t", "-b", "b"]
+    )
+    assert "WORKBENCH_GH_UPSTREAM_SECRET" in why
+
+
+def test_the_hardened_list_takes_only_issue_posts_upstream():
+    import json as _json
+
+    allow = _json.loads((BROKER_DIR / "allowlist.json").read_text())
+    assert set(allow["upstream_issues"]) == {
+        "issue create",
+        "issue comment",
+        "issue edit",
+    }
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"add": {"upstream_issues": ["pr create"]}},
+        {"add": {"upstream_issues": ["issue close"]}},
+    ],
+)
+def test_an_upstream_list_past_issue_posts_stops_the_broker(monkeypatch, override):
+    with pytest.raises(ValueError, match="upstream_issues names only"):
+        load_broker(monkeypatch, overrides={"unattended": json.dumps(override)})
+
+
+# Every secret below is made up. cspell:ignore AKIA
+PRIVATE = [
+    (
+        "token "
+        + "ghp_"
+        + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8",  # pragma: allowlist secret
+        "a credential",
+    ),
+    ("key " + "AKIA" + "ABCDEFGHIJKLMN23", "a credential"),
+    ("-----BEGIN OPENSSH " + "PRIVATE KEY-----", "a credential"),
+    ("APP_PASSWORD=" + "hunter2hunter2", "a credential"),
+    ('"api_key": "' + "Zq8Kd93Lmx0Pw2Rt" + '"', "a credential"),
+    ("http://admin:" + "hunter2hunter2" + "@nas.lan/", "a credential"),
+    ("blob " + "Zq8Kd93Lmx0Pw2RtZq8Kd93Lmx0Pw2Rt9", "a credential"),
+    ("mail me at someone@gmail.com", "an email address"),
+    ("log in /home/alice/wo/stack/compose.yml", "a home or session folder path"),
+    ("in C:\\Users\\alice\\stack", "a home or session folder path"),
+    ("/run/user/1000/podman", "a home or session folder path"),
+    ("see .claude/worktrees/rapid-raven", "a home or session folder path"),
+    ("the box at 192.168.1.20 refused", "a specific IP address"),
+    ("vpn exit 10.8.0.2:51820", "a specific IP address"),
+    ("carrier peer 100.64.3.7", "a specific IP address"),
+    ("public 81.2.69.160 answered", "a specific IP address"),
+    ("host 192.168.1.20/32", "a specific IP address"),
+    ("link local fe80::1c2b:3aff:fe4d:5e6f", "a specific IP address"),
+    ("card 3c:22:fb:12:34:56", "a MAC address"),
+    ("Co-Authored-By: Claude <noreply@anthropic.com>", "an AI attribution line"),
+    ("Generated with [Claude Code](https://claude.ai/code)", "an AI attribution line"),
+]
+CLEAN = [
+    "WebUI\\Address=* still fails the readiness check in 5.3.1-ls493",
+    "LAN 192.168.0.0/16 and 10.0.0.0/8 are routed; carrier grade NAT 100.64.0.0/10 too",
+    "listens on 127.0.0.1:8080 and 0.0.0.0, netmask 255.255.255.0, ::1 and ::",
+    "docs use 192.0.2.10 and 2001:db8::5",
+    "reported by 12345+someone@users.noreply.github.com, see git@github.com:o/r.git",
+    "mail admin@example.com",
+    "/config/app/app.conf and /etc/s6-overlay/s6-rc.d/svc-app/run",
+    "image sha256:" + "ab" * 32 + " commit 0123456789abcdef0123456789abcdef01234567",
+    "version 1.2.3.4.5 and v10.0.19041.1, at 12:34:56",
+    "APP_PASSWORD=<your password> or APP_PASSWORD=${PASS} or password: ***",
+    "std::string in C++",
+    "MAC 00:00:00:00:00:00",
+]
+
+
+@pytest.mark.parametrize(("text", "category"), PRIVATE)
+def test_private_content_names_its_category(broker, text, category):
+    assert category in broker.private_content(text)
+
+
+@pytest.mark.parametrize("text", CLEAN)
+def test_what_a_bug_report_holds_passes(broker, text):
+    assert broker.private_content(text) == []
+
+
+def test_private_terms_from_the_host(broker, monkeypatch):
+    monkeypatch.setattr(
+        broker,
+        "PRIVATE_TERMS",
+        broker.read_private_terms("Nas-Box, ab,\nsecret-project"),
+    )
+    assert broker.PRIVATE_TERMS == ("nas-box", "secret-project")
+    assert broker.private_content("seen on NAS-BOX today") == [
+        "a private term the host lists"
+    ]
+    assert broker.private_content("seen on nas-boxes today") == []
+
+
+def test_an_upstream_post_runs_with_the_upstream_token_only(upstream, capsys):
+    request = {
+        "argv": [
+            "issue",
+            "create",
+            "-R",
+            "upstream/project",
+            "--title",
+            "t",
+            "--body-file",
+            "-",
+        ],
+        "stdin": "the body",
+    }
+    reply = serve_request(upstream, json.dumps(request).encode() + b"\n", "unattended")
+    assert reply["rc"] == 0
+    ((_argv, kwargs),) = [(a, k) for a, k in upstream.calls if a[1] == "issue"]
+    assert kwargs["env"]["GH_TOKEN"] == UPSTREAM_TOKEN
+    assert kwargs["input"] == "the body" and kwargs["cwd"] == "/"
+    out = capsys.readouterr().out
+    assert "UPSTREAM unattended issue create upstream/project" in out
+    assert "issues/9" in out
+
+
+def test_a_post_holding_private_content_is_refused_and_not_logged(upstream, capsys):
+    secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"  # pragma: allowlist secret
+    request = {
+        "argv": ["issue", "create", "-R", "upstream/project", "-t", "t", "-b", secret]
+    }
+    reply = serve_request(upstream, json.dumps(request).encode() + b"\n", "unattended")
+    assert reply["rc"] == 126 and "a credential" in reply["err"]
+    assert "nothing was posted" in reply["err"]
+    assert secret not in reply["err"] and secret not in capsys.readouterr().out
+    assert posts(upstream) == []
+
+
+def test_a_body_on_stdin_is_scanned_too(upstream):
+    reply = upstream.post_upstream(
+        ["issue", "comment", "4", "-R", "upstream/project", "--body-file", "-"],
+        "hardened",
+        "from /home/alice/x",
+    )
+    assert reply["rc"] == 126 and "home or session folder" in reply["err"]
+    assert posts(upstream) == []
+
+
+def test_an_empty_body_on_stdin_is_refused(upstream):
+    reply = upstream.post_upstream(
+        ["issue", "comment", "4", "-R", "upstream/project", "--body-file", "-"],
+        "hardened",
+        "  \n",
+    )
+    assert reply["rc"] == 126 and "empty" in reply["err"]
+
+
+@pytest.mark.parametrize(
+    "scopes",
+    [
+        "HTTP/2.0 200 OK\nX-Oauth-Scopes: public_repo, repo\n\n",
+        "HTTP/2.0 200 OK\nX-Oauth-Scopes: repo\n\n",
+        "HTTP/2.0 200 OK\nX-Accepted-Github-Permissions: issues=write\n\n",
+    ],
+)
+def test_a_token_other_than_public_repo_alone_is_not_used(upstream, scopes):
+    upstream.answers["scopes"] = scopes
+    reply = upstream.post_upstream(
+        ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"], "hardened", ""
+    )
+    assert reply["rc"] == 126 and "public_repo scope alone" in reply["err"]
+    assert posts(upstream) == []
+
+
+def test_the_token_check_is_kept_once_it_passes(upstream):
+    for _ in range(2):
+        upstream.post_upstream(
+            ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"],
+            "hardened",
+            "",
+        )
+    assert len([a for a, _ in upstream.calls if a[1:3] == ["api", "-i"]]) == 1
+
+
+def test_only_an_issue_the_account_opened_is_edited(upstream):
+    upstream.answers["author"] = "someone-else"
+    reply = upstream.post_upstream(
+        ["issue", "edit", "4", "-R", "upstream/project", "-t", "t"], "unattended", ""
+    )
+    assert reply["rc"] == 126 and "opened by someone-else" in reply["err"]
+    upstream.answers["author"] = "Me"
+    reply = upstream.post_upstream(
+        ["issue", "edit", "4", "-R", "upstream/project", "-t", "t"], "unattended", ""
+    )
+    assert reply["rc"] == 0
+
+
+def test_unattended_posts_are_capped_per_day(upstream):
+    command = ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"]
+    now = [1000.0]
+    replies = [
+        upstream.post_upstream(command, "unattended", "", clock=lambda: now[0])
+        for _ in range(4)
+    ]
+    assert [r["rc"] for r in replies] == [0, 0, 0, 126]
+    assert "at most 3 times in 24 hours" in replies[3]["err"]
+    # Hardened and supervised posts were each asked for by a person.
+    assert upstream.post_upstream(command, "hardened", "")["rc"] == 0
+    now[0] += upstream.UPSTREAM_DAY
+    assert (
+        upstream.post_upstream(command, "unattended", "", clock=lambda: now[0])["rc"]
+        == 0
+    )
+
+
+def test_a_post_github_refuses_does_not_use_up_the_day(upstream):
+    upstream.answers["post_rc"] = 1
+    command = ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"]
+    for _ in range(5):
+        upstream.post_upstream(command, "unattended", "")
+    assert upstream._upstream_posts == []
+
+
+def test_the_upstream_token_never_reaches_another_command(upstream, monkeypatch):
+    monkeypatch.setenv("GH_UPSTREAM_TOKEN", UPSTREAM_TOKEN)
+    assert "GH_UPSTREAM_TOKEN" not in upstream.without_tokens(os.environ)
+
+
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        ({}, (None, 3, ())),
+        (
+            {
+                "GH_UPSTREAM_TOKEN": "u",
+                "GH_BROKER_UPSTREAM_DAILY": "1",
+                "GH_BROKER_PRIVATE_TERMS": "box",
+            },
+            ("u", 1, ("box",)),
+        ),
+    ],
+)
+def test_read_upstream(broker, environ, expected):
+    assert broker.read_upstream(environ) == expected
+
+
+@pytest.mark.parametrize("daily", ["-1", "three", "1e3"])
+def test_a_bad_daily_cap_stops_the_broker(broker, daily):
+    with pytest.raises(ValueError, match="GH_BROKER_UPSTREAM_DAILY"):
+        broker.read_upstream({"GH_BROKER_UPSTREAM_DAILY": daily})
+
+
+def test_redacted(broker):
+    argv = ["issue", "create", "-R", "u/p", "-t", "title", "--body=secret", "-b", "x"]
+    assert broker.redacted(argv) == [
+        "issue",
+        "create",
+        "-R",
+        "u/p",
+        "-t",
+        "<text>",
+        "--body=<text>",
+        "-b",
+        "<text>",
+    ]
