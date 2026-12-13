@@ -892,9 +892,11 @@ before such a post in a hardened or a supervised session, so you see it
 first. That is policy, not a boundary: the broker takes the post at every
 level, and what holds at every level is the checks above. An unattended
 session posts without asking, at most `WORKBENCH_GH_UPSTREAM_DAILY` times in
-24 hours (default 3, counted by the broker since it started; a post that
-fails keeps its count, since GitHub may have taken it); past that the post
-is refused and left for a person. Every other write outside the owners
+24 hours (default 3, counted in `${XDG_RUNTIME_DIR}/workbench-gh-state`,
+which only the broker mounts, so the count outlives a broker the host
+removes and starts again, until the host restarts; a post that fails keeps
+its count, since GitHub may have taken it); past that the post is refused
+and left for a person. Every other write outside the owners
 stays refused.
 
 **What the unattended level adds.** `allowlist.unattended.json` adds `gh

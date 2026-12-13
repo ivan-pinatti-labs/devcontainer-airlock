@@ -69,6 +69,7 @@ refute "and leave the running broker alone" "podman rm -f -t 5 gh-broker"
 # WORKBENCH_GH_UPSTREAM_SECRET: the token for issue posts outside the owners,
 # with the cap and the words a post may never hold.
 gone gh-broker
+stub uname 'echo lab-host'
 run "${wb}" restart-broker
 check "without the upstream token the broker gets none" 0 out "workbench: gh broker restarted"
 refute "nor its limits" "GH_BROKER_UPSTREAM_DAILY"
@@ -78,11 +79,11 @@ touch "${PODMAN_STATE}/secret/gh-upstream"
 WORKBENCH_GH_UPSTREAM_SECRET=gh-upstream WORKBENCH_GH_PRIVATE_TERMS=lab-one,Project-X \
   run "${wb}" restart-broker # pragma: allowlist secret
 check "the upstream token goes in with its cap and this host's name" 0 calls \
-  "-v ${WORKBENCH_ROOT}:${WORKBENCH_ROOT}:ro --secret gh-upstream,type=env,target=GH_UPSTREAM_TOKEN -e GH_BROKER_UPSTREAM_DAILY=3 -e GH_BROKER_PRIVATE_TERMS=lab-one,Project-X,$(uname -n) "
+  "-v ${WORKBENCH_ROOT}:${WORKBENCH_ROOT}:ro --secret gh-upstream,type=env,target=GH_UPSTREAM_TOKEN -e GH_BROKER_UPSTREAM_DAILY=3 -e GH_BROKER_PRIVATE_TERMS=lab-one,Project-X,lab-host -v ${XDG_RUNTIME_DIR}/workbench-gh-state:/var/lib/gh-broker:Z -e GH_BROKER_STATE=/var/lib/gh-broker/upstream-posts "
 
 WORKBENCH_GH_UPSTREAM_SECRET=gh-upstream WORKBENCH_GH_UPSTREAM_DAILY=0 run "${wb}" restart-broker # pragma: allowlist secret
 check "a cap of 0 posts nothing unattended" 0 calls \
-  "-e GH_BROKER_UPSTREAM_DAILY=0 -e GH_BROKER_PRIVATE_TERMS=$(uname -n) "
+  "-e GH_BROKER_UPSTREAM_DAILY=0 -e GH_BROKER_PRIVATE_TERMS=lab-host "
 
 container gh-broker running
 WORKBENCH_GH_UPSTREAM_SECRET=gh-gone run "${wb}" restart-broker # pragma: allowlist secret

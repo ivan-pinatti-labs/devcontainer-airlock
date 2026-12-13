@@ -2535,6 +2535,53 @@ def test_a_short_password_in_a_log_line_is_a_credential(broker):
     assert "a credential" in broker.private_content("db password=12345 rejected")
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Authorization: Basic " + "YWxpY2U6c2VjcmV0",  # pragma: allowlist secret
+        "curl -H 'authorization: bearer " + "abc123'",  # pragma: allowlist secret
+        "sent Bearer " + "eyJhbGciOi1",  # pragma: allowlist secret
+    ],
+)
+def test_an_http_authorization_is_a_credential(broker, text):  # cspell:ignore Vjcm
+    assert "a credential" in broker.private_content(text)
+
+
+def test_basic_and_bearer_as_words_pass(broker):
+    assert broker.private_content("basic configuration and bearer tokens work") == []
+
+
+def test_a_long_line_is_scanned_quickly(broker):
+    import time
+
+    start = time.monotonic()
+    broker.private_content("a" * 65536)
+    assert time.monotonic() - start < 2
+
+
+def test_a_post_longer_than_github_takes_is_refused(upstream):
+    reply = upstream.post_upstream(
+        ["issue", "comment", "4", "-R", "upstream/project", "--body-file", "-"],
+        "unattended",
+        "x" * 65537,
+    )
+    assert reply["rc"] == 126 and "65536 characters" in reply["err"]
+    assert posts(upstream) == []
+
+
+def test_the_count_outlives_the_broker(upstream, monkeypatch, tmp_path):
+    state = tmp_path / "upstream-posts"
+    monkeypatch.setattr(upstream, "UPSTREAM_STATE", str(state))
+    for t in (0, 1, 2):
+        assert upstream.take_post_slot(t) == t
+    # A new broker: nothing in memory, the file holds the count.
+    monkeypatch.setattr(upstream, "_upstream_posts", [])
+    assert upstream.take_post_slot(3) is None
+    assert upstream.take_post_slot(upstream.UPSTREAM_DAY + 1) is not None
+    state.write_text("not json")
+    assert upstream.take_post_slot(upstream.UPSTREAM_DAY * 3) is None
+
+
 def test_a_gh_that_cannot_start_answers_and_gives_the_slot_back(upstream, monkeypatch):
     run = upstream.subprocess.run
 
@@ -2595,3 +2642,16 @@ def test_redacted(broker):
         "-b",
         "<text>",
     ]
+
+
+def test_a_separate_value_shaped_like_flag_equals_is_all_text(broker):
+    argv = [
+        "issue",
+        "comment",
+        "4",
+        "-R",
+        "u/p",
+        "--body",
+        "---\nin /home/alice\nstatus=failed",
+    ]
+    assert broker.redacted(argv)[-1] == "<text>"

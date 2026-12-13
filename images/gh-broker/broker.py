@@ -1038,10 +1038,14 @@ UPSTREAM_USAGE = (
 )
 UPSTREAM_DAY = 86400
 UPSTREAM_POST_TIMEOUT = 200
+UPSTREAM_MAX = 65536
 # Set by main() as the broker starts.
 UPSTREAM_TOKEN = None
 UPSTREAM_DAILY = 3
 PRIVATE_TERMS = ()
+# The file the unattended count is kept in (GH_BROKER_STATE), or None to
+# keep it in memory.
+UPSTREAM_STATE = None
 
 
 def upstream_args(argv):
@@ -1127,6 +1131,9 @@ CREDENTIAL = re.compile("|".join([
     r"\bglpat-[A-Za-z0-9_-]{20,}",
     r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY",
+    # An HTTP authorization header, or its scheme and value anywhere.
+    r"(?i:\b(?:authorization|proxy-authorization)[\"']?[ \t]*[:=][ \t]*[\"']?(?:basic|bearer|token|digest)?[ \t]*[^\s\"'<]{4,})",
+    r"(?i:\b(?:basic|bearer)[ \t]+(?=[A-Za-z0-9+/=._~-]*[0-9+/=])[A-Za-z0-9+/=._~-]{8,})",
     r"\bxox[abposr]-[A-Za-z0-9-]{10,}",
     r"\bAIza[0-9A-Za-z_-]{35}",
     r"\bsk-[A-Za-z0-9_-]{20,}",
@@ -1137,7 +1144,7 @@ CREDENTIAL = re.compile("|".join([
     r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@",  # pragma: allowlist secret
     # name = value for a secret's name, unless the value is a placeholder
     # (***, xxx, <...>, $VAR, {...}).
-    r"(?i:[a-z0-9_.-]*(?:password|passwd|pwd|passphrase|api[_-]?key|secret[_-]?key|access[_-]?key"
+    r"(?i:(?:password|passwd|pwd|passphrase|api[_-]?key|secret[_-]?key|access[_-]?key"
     r"|client[_-]?secret|auth[_-]?token|access[_-]?token|private[_-]?key)[\"']?[ \t]*(?::=|:|=)[ \t]*"
     r"[\"']?(?![*]{3}|[xX]{3}|<|\$|\{)[^\s\"'<>]{4,})",
     # A password hash: bcrypt, sha256crypt or sha512crypt, argon2.
@@ -1147,7 +1154,7 @@ CREDENTIAL = re.compile("|".join([
 # the shape of a generated key. Hex (digests, commits) is left alone, and so
 # is a name joined by `-` or `_` (a test, a package), each part on its own.
 RANDOM_RUN = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{32,}(?![A-Za-z0-9])")
-EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
 # The mail domains a post may name: GitHub's noreply ones, and the ones
 # reserved for examples; and git@github.com, which is ssh, not a person.
 MAIL_DOMAINS = ("users.noreply.github.com", "noreply.github.com",
@@ -1240,23 +1247,57 @@ _upstream_lock = threading.Lock()
 _upstream_posts = []
 
 
+def _load_posts():
+    """The times of the posts counted, from UPSTREAM_STATE when the host
+    gave one (a file no session mounts, so a broker the host removes and
+    starts again keeps the count), else from memory. None when the file
+    cannot be read: no post is counted, so none is made."""
+    if not UPSTREAM_STATE:
+        return list(_upstream_posts)
+    try:
+        with open(UPSTREAM_STATE, encoding="utf-8") as handle:
+            return [float(t) for t in json.load(handle)]
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _save_posts(posts):
+    """Keep `posts`; False when the file cannot be written."""
+    _upstream_posts[:] = posts
+    if not UPSTREAM_STATE:
+        return True
+    try:
+        with open(UPSTREAM_STATE + ".new", "w", encoding="utf-8") as handle:
+            json.dump(posts, handle)
+        os.replace(UPSTREAM_STATE + ".new", UPSTREAM_STATE)
+    except OSError:
+        return False
+    return True
+
+
 def take_post_slot(now):
     """Count an unattended post at `now` (seconds), or None when
-    UPSTREAM_DAILY were made in the last 24 hours. The count lives as long
-    as the broker: a restart, which only the host makes, starts it again."""
+    UPSTREAM_DAILY were made in the last 24 hours, or the count cannot be
+    kept."""
     with _upstream_lock:
-        _upstream_posts[:] = [t for t in _upstream_posts if now - t < UPSTREAM_DAY]
-        if len(_upstream_posts) >= UPSTREAM_DAILY:
+        posts = _load_posts()
+        if posts is None:
             return None
-        _upstream_posts.append(now)
+        posts = [t for t in posts if now - t < UPSTREAM_DAY]
+        if len(posts) >= UPSTREAM_DAILY or not _save_posts([*posts, now]):
+            return None
         return now
 
 
 def give_back_slot(slot):
     """Uncount a post gh never sent, so it does not use up the day."""
     with _upstream_lock:
-        if slot in _upstream_posts:
-            _upstream_posts.remove(slot)
+        posts = _load_posts()
+        if posts is not None and slot in posts:
+            posts.remove(slot)
+            _save_posts(posts)
 
 
 def upstream_account():
@@ -1311,6 +1352,9 @@ def post_upstream(argv, level, stdin, clock=time.time):
     body = str(stdin or "") if on_stdin else ""
     if on_stdin and not body.strip():
         return refused("the body given on stdin is empty")
+    # GitHub takes no longer body, and the scan below stays quick.
+    if max(len(title or ""), len(inline or ""), len(body)) > UPSTREAM_MAX:
+        return refused(f"a title or body is longer than {UPSTREAM_MAX} characters, more than GitHub takes")
     # The values as parsed too, so a line of the body starts a line here
     # whatever form gave it (`--body=Co-Authored-By: ...`).
     found = private_content("\n".join([*argv[2:], title or "", inline or "", body]))
@@ -1362,8 +1406,14 @@ def redacted(argv):
     """argv with every free text value (a title, a body) left out, for the
     log of a command that may post upstream."""
     text = free_text(argv)
+    # A value given as the argument after its flag: all of it is text, even
+    # one that starts with -- and holds an = (`--body '--- a=b'`).
+    separate = {i for i in text if i > 0 and i - 1 not in text and argv[i - 1].startswith("-")
+                and "=" not in argv[i - 1]}
 
     def shown(i, a):
+        if i in separate:
+            return "<text>"
         if i in text:
             return a.split("=", 1)[0] + "=<text>" if a.startswith("--") and "=" in a else "<text>"
         if len(a) > 2 and a[0] == "-" and a[1].isalpha():
@@ -1664,7 +1714,8 @@ def read_upstream(environ):
 
 
 def main():
-    global DEFAULT_TOKEN, OWNER_TOKENS, BASE_ENV, UPSTREAM_TOKEN, UPSTREAM_DAILY, PRIVATE_TERMS
+    global DEFAULT_TOKEN, OWNER_TOKENS, BASE_ENV, UPSTREAM_TOKEN, UPSTREAM_DAILY, PRIVATE_TERMS, UPSTREAM_STATE
+    UPSTREAM_STATE = os.environ.get("GH_BROKER_STATE") or None
     if not OWNERS or len(OWNERS) != len(_OWNER_NAMES):
         print("gh-broker: set GH_BROKER_OWNERS to the GitHub owners it may act on, comma separated (host: WORKBENCH_GH_OWNERS)", file=sys.stderr)
         sys.exit(1)

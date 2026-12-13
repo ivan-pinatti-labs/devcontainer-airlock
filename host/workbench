@@ -558,6 +558,8 @@ RUN="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}"
 GH_DIR="${RUN}/workbench/gh"
 # The gh broker sockets of the levels past hardened, a folder each (gh_dir).
 GH_LEVELS="${RUN}/workbench-gh"
+# What the gh broker keeps between its runs (the upstream post count).
+GH_STATE="${RUN}/workbench-gh-state"
 # The workspaces the egress proxy serves, one file each, which it reads.
 EGRESS_DIR="${RUN}/workbench/egress"
 # A copy of each registration as the proxy last reloaded it, outside the
@@ -1818,10 +1820,15 @@ broker_tokens() {
     fedora | ubuntu | debian | localhost | localhost.localdomain | archlinux | raspberrypi) ;;
     *) terms="${terms:+${terms},}${host}" ;;
     esac
+    # The daily count, in a folder only the broker mounts, so a broker
+    # removed when the last session ends and started again keeps it.
+    mkdir -p "${GH_STATE}"
+    chmod 700 "${GH_STATE}"
     BROKER_UPSTREAM=(
       --secret "${GH_UPSTREAM_SECRET},type=env,target=GH_UPSTREAM_TOKEN"
       -e "GH_BROKER_UPSTREAM_DAILY=${GH_UPSTREAM_DAILY}"
       -e "GH_BROKER_PRIVATE_TERMS=${terms}"
+      -v "${GH_STATE}:/var/lib/gh-broker:Z" -e GH_BROKER_STATE=/var/lib/gh-broker/upstream-posts
     )
   fi
 }
