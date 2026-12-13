@@ -72,7 +72,7 @@ FROM ${BASE_IMAGE} AS agent-policy
 # hadolint ignore=DL3002
 USER 0:0
 # renovate: datasource=github-tags depName=ivan-pinatti-labs/agent-policy
-ARG AGENT_POLICY_REF=v1.3.0@703356407efd6a0a9b9ca4112e7bd2155d0da139
+ARG AGENT_POLICY_REF=v1.3.2@16929fd655a36ab4c2adfb5dfb22d49d208dcc63
 COPY claude/managed-settings.json /tmp/managed-settings.json
 COPY agent-policy/ /tmp/overlay/
 # The overlay's rule files join agent-policy's own before the render (which
