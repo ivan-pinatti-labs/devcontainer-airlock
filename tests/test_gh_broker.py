@@ -2140,7 +2140,6 @@ def upstream(broker, monkeypatch):
     answered: the token's scopes and account, an issue's author, a post."""
     monkeypatch.setattr(broker, "UPSTREAM_TOKEN", UPSTREAM_TOKEN)
     monkeypatch.setattr(broker, "_upstream_posts", [])
-    monkeypatch.setattr(broker, "_upstream_account", {})
     calls = []
     answers = {"scopes": SCOPES_OK, "author": "me", "post_rc": 0}
 
@@ -2315,6 +2314,14 @@ PRIVATE = [
     ("public 81.2.69.160 answered", "a specific IP address"),
     ("host 192.168.1.20/32", "a specific IP address"),
     ("link local fe80::1c2b:3aff:fe4d:5e6f", "a specific IP address"),
+    ("my box is 192.168.1.20/24", "a specific IP address"),
+    (
+        "inet6 2601:1c0:4a00:5e30:1a2b:3c4d:5e6f:7a8b/64 scope global",
+        "a specific IP address",
+    ),
+    ("contact jane@github.com", "an email address"),
+    ("in /mnt/c/Users/jane/project", "a home or session folder path"),
+    ("read /root/.config/x", "a home or session folder path"),
     ("card 3c:22:fb:12:34:56", "a MAC address"),
     ("Co-Authored-By: Claude <noreply@anthropic.com>", "an AI attribution line"),
     ("Generated with [Claude Code](https://claude.ai/code)", "an AI attribution line"),
@@ -2327,6 +2334,8 @@ CLEAN = [
     "reported by 12345+someone@users.noreply.github.com, see git@github.com:o/r.git",
     "mail admin@example.com",
     "/config/app/app.conf and /etc/s6-overlay/s6-rc.d/svc-app/run",
+    "fails in test_ParseConfigWithIPv4Address_fails and some-long-Package-Name-2024-release-candidate",
+    "/rooted/x and /var/root-ca stay",
     "image sha256:" + "ab" * 32 + " commit 0123456789abcdef0123456789abcdef01234567",
     "version 1.2.3.4.5 and v10.0.19041.1, at 12:34:56",
     "APP_PASSWORD=<your password> or APP_PASSWORD=${PASS} or password: ***",
@@ -2430,14 +2439,33 @@ def test_a_token_other_than_public_repo_alone_is_not_used(upstream, scopes):
     assert posts(upstream) == []
 
 
-def test_the_token_check_is_kept_once_it_passes(upstream):
-    for _ in range(2):
-        upstream.post_upstream(
-            ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"],
-            "hardened",
-            "",
-        )
-    assert len([a for a, _ in upstream.calls if a[1:3] == ["api", "-i"]]) == 1
+def test_the_token_is_checked_on_every_post(upstream):
+    command = ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"]
+    assert upstream.post_upstream(command, "hardened", "")["rc"] == 0
+    # Its scopes widened since: the next post finds out.
+    upstream.answers["scopes"] = (
+        "HTTP/2.0 200 OK\nX-Oauth-Scopes: public_repo, repo\n\n"
+    )
+    reply = upstream.post_upstream(command, "hardened", "")
+    assert reply["rc"] == 126 and "public_repo scope alone" in reply["err"]
+    assert len(posts(upstream)) == 1
+
+
+def test_a_body_given_as_flag_equals_value_is_scanned_by_its_lines(upstream):
+    reply = upstream.post_upstream(
+        [
+            "issue",
+            "comment",
+            "4",
+            "-R",
+            "upstream/project",
+            "--body=Co-Authored-By: Claude",
+        ],
+        "unattended",
+        "",
+    )
+    assert reply["rc"] == 126 and "an AI attribution line" in reply["err"]
+    assert posts(upstream) == []
 
 
 def test_only_an_issue_the_account_opened_is_edited(upstream):
@@ -2476,6 +2504,24 @@ def test_a_post_github_refuses_does_not_use_up_the_day(upstream):
     command = ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"]
     for _ in range(5):
         upstream.post_upstream(command, "unattended", "")
+    assert upstream._upstream_posts == []
+
+
+def test_a_gh_that_cannot_start_answers_and_gives_the_slot_back(upstream, monkeypatch):
+    run = upstream.subprocess.run
+
+    def fail_posts(argv, **kwargs):
+        if argv[1] == "issue":
+            raise OSError("no gh")
+        return run(argv, **kwargs)
+
+    monkeypatch.setattr(upstream.subprocess, "run", fail_posts)
+    reply = upstream.post_upstream(
+        ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"],
+        "unattended",
+        "",
+    )
+    assert reply["rc"] == 1 and "nothing was posted" in reply["err"]
     assert upstream._upstream_posts == []
 
 

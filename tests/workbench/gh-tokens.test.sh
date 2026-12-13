@@ -95,4 +95,9 @@ check "the cap is a number" 1 err \
   "workbench: WORKBENCH_GH_UPSTREAM_DAILY: 'three' is not a number of posts"
 refute "checked before the running broker is removed" "podman rm -f -t 5 gh-broker"
 
+stub uname 'echo Fedora'
+WORKBENCH_GH_UPSTREAM_SECRET=gh-upstream WORKBENCH_GH_PRIVATE_TERMS=lab-one run "${wb}" restart-broker # pragma: allowlist secret
+check "a distribution's default host name is no private term" 0 calls \
+  "-e GH_BROKER_PRIVATE_TERMS=lab-one "
+
 finish

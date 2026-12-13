@@ -1140,19 +1140,21 @@ CREDENTIAL = re.compile("|".join([
     r"\$(?:2[abxy]\$[0-9]{2}\$[./A-Za-z0-9]{53}|[56]\$[./A-Za-z0-9$=]{20,}|argon2(?:id|i|d)\$)",
 ]))
 # A long run of letters and digits mixing upper case, lower case and digits,
-# the shape of a generated key. Hex (digests, commits) is left alone.
-RANDOM_RUN = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-])")
+# the shape of a generated key. Hex (digests, commits) is left alone, and so
+# is a name joined by `-` or `_` (a test, a package), each part on its own.
+RANDOM_RUN = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{32,}(?![A-Za-z0-9])")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
-# The mail domains a post may name: GitHub's own (noreply), and the ones
-# reserved for examples.
-MAIL_DOMAINS = ("users.noreply.github.com", "noreply.github.com", "github.com",
+# The mail domains a post may name: GitHub's noreply ones, and the ones
+# reserved for examples; and git@github.com, which is ssh, not a person.
+MAIL_DOMAINS = ("users.noreply.github.com", "noreply.github.com",
                 "example.com", "example.org", "example.net")
 MAIL_SUFFIXES = (".example", ".invalid", ".test", ".localhost")
-# A home folder (/home/NAME, /Users/NAME, C:\Users\NAME), a user's runtime
-# folder, and an agent session's own folders.
+MAIL_PLAIN = ("git@github.com",)
+# A home folder (/home/NAME, /Users/NAME, /mnt/c/Users/NAME, C:\Users\NAME,
+# /root), a user's runtime folder, and an agent session's own folders.
 HOME_PATH = re.compile(
-    r"(?<![\w.~-])/(?:home|Users|var/home)/[^/\s]+|/run/user/[0-9]+|(?i:\b[a-z]:\\users\\[^\\\s]+)"
-    r"|/tmp/claude-[0-9]+|\.claude/worktrees/"
+    r"(?<![\w.~-])/(?:home|Users|var/home|mnt/[A-Za-z]/Users)/[^/\s]+|(?<![\w.~-])/root(?![\w.-])"
+    r"|/run/user/[0-9]+|(?i:\b[a-z]:\\users\\[^\\\s]+)|/tmp/claude-[0-9]+|\.claude/worktrees/"
 )
 IPV4 = re.compile(r"(?<![\w.])((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?![\w]|\.[0-9])(/[0-9]{1,2}(?![0-9]))?")
 IPV6 = re.compile(r"(?<![\w:.])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(?![\w:])(/[0-9]{1,3}(?![0-9]))?")
@@ -1170,8 +1172,9 @@ ATTRIBUTION = re.compile(
 
 
 def specific_address(text):
-    """Whether `text` names one host's IP address: not a range (an address
-    with a prefix shorter than the whole address), and not one that
+    """Whether `text` names one host's IP address: not a range (a network
+    address with a prefix shorter than the whole address; one with host
+    bits set, as `ip addr` prints it, is still a host), and not one that
     identifies nothing (loopback, unspecified, multicast, reserved,
     documentation)."""
     for pattern, width in ((IPV4, 32), (IPV6, 128)):
@@ -1181,7 +1184,11 @@ def specific_address(text):
             except ValueError:
                 continue
             if m.group(2) and int(m.group(2)[1:]) < width:
-                continue
+                try:
+                    ipaddress.ip_network(m.group(1) + m.group(2), strict=True)
+                    continue
+                except ValueError:
+                    pass
             if (address.is_loopback or address.is_unspecified or address.is_multicast
                     or address.is_reserved or any(address in n for n in DOC_NETS)):
                 continue
@@ -1198,8 +1205,10 @@ def private_content(text):
         for w in RANDOM_RUN.findall(text)
     ):
         found.add("a credential")
-    for domain in EMAIL.findall(text):
-        domain = domain.lower()
+    for m in EMAIL.finditer(text):
+        domain = m.group(1).lower()
+        if m.group(0).lower() in MAIL_PLAIN:
+            continue
         if domain not in MAIL_DOMAINS and not domain.endswith(MAIL_SUFFIXES):
             found.add("an email address")
     if HOME_PATH.search(text):
@@ -1225,7 +1234,6 @@ def read_private_terms(value):
 
 _upstream_lock = threading.Lock()
 _upstream_posts = []
-_upstream_account = {}
 
 
 def take_post_slot(now):
@@ -1250,10 +1258,8 @@ def give_back_slot(slot):
 def upstream_account():
     """(the upstream token's account, None) once the token is checked to be
     a classic token with the public_repo scope and no other, else (None,
-    why). A good answer is kept for the broker's life."""
-    with _upstream_lock:
-        if "login" in _upstream_account:
-            return _upstream_account["login"], None
+    why). Asked on every post: a classic token's scopes can be widened
+    without the token changing."""
     try:
         p = gh(["api", "-i", "user"], token=UPSTREAM_TOKEN, capture_output=True, text=True, timeout=30)
     except (subprocess.TimeoutExpired, OSError):
@@ -1273,8 +1279,6 @@ def upstream_account():
         login = json.loads(body)["login"]
     except (ValueError, KeyError, TypeError):
         return None, "cannot read the upstream token's account"
-    with _upstream_lock:
-        _upstream_account["login"] = login
     return login, None
 
 
@@ -1299,11 +1303,13 @@ def post_upstream(argv, level, stdin, clock=time.time):
     """The reply to an allowed issue post upstream: posted with the upstream
     token, or refused for what it holds, whose issue it edits, or the
     unattended cap."""
-    command, repo, number, _title, _body, on_stdin = upstream_args(argv)
+    command, repo, number, title, inline, on_stdin = upstream_args(argv)
     body = str(stdin or "") if on_stdin else ""
     if on_stdin and not body.strip():
         return refused("the body given on stdin is empty")
-    found = private_content("\n".join([*argv[2:], body]))
+    # The values as parsed too, so a line of the body starts a line here
+    # whatever form gave it (`--body=Co-Authored-By: ...`).
+    found = private_content("\n".join([*argv[2:], title or "", inline or "", body]))
     if found:
         return refused(f"the post holds {', '.join(found)}; take it out and ask again")
     login, why = upstream_account()
@@ -1329,6 +1335,12 @@ def post_upstream(argv, level, stdin, clock=time.time):
         # It may have posted: the slot stays used.
         print("UPSTREAM", level, command, repo, number or "", "timed out", flush=True)
         return {"rc": 124, "out": "", "err": "gh-broker: timed out after 300s; look before asking again\n"}
+    except OSError:
+        # gh never started, so nothing was posted.
+        if slot is not None:
+            give_back_slot(slot)
+        print("UPSTREAM", level, command, repo, number or "", "gh did not start", flush=True)
+        return {"rc": 1, "out": "", "err": "gh-broker: gh could not be started; nothing was posted\n"}
     if p.returncode != 0 and slot is not None:
         give_back_slot(slot)
     posted = (p.stdout.strip().splitlines() or [""])[-1]

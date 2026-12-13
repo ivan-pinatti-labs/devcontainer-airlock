@@ -195,7 +195,8 @@
     WORKBENCH_GH_PRIVATE_TERMS
                           words those posts may never hold (host names,
                           private project names), comma separated, on top of
-                          this host's own name. Default: none
+                          this host's own name, unless it is a default one
+                          such as fedora. Default: none
     WORKBENCH_SSH_KEY     the private key the ssh-agent holds, best one made
                           for this alone. Default: ~/.ssh/devcontainer/id_ed25519
     WORKBENCH_ADB_SERIAL  the serial of the one Android device the adb broker
@@ -1808,10 +1809,19 @@ broker_tokens() {
   if [ -n "${GH_UPSTREAM_SECRET}" ]; then
     podman secret exists "${GH_UPSTREAM_SECRET}" ||
       die "no podman secret ${GH_UPSTREAM_SECRET} (the upstream token); create it: podman secret create ${GH_UPSTREAM_SECRET} <file holding the token>"
+    # A distribution's default host name names no one, and as a term it
+    # would refuse every report that names the distribution.
+    local host terms="${GH_PRIVATE_TERMS}"
+    host="$(uname -n)"
+    case "${host,,}" in
+    # cspell:ignore localdomain archlinux raspberrypi
+    fedora | ubuntu | debian | localhost | localhost.localdomain | archlinux | raspberrypi) ;;
+    *) terms="${terms:+${terms},}${host}" ;;
+    esac
     BROKER_UPSTREAM=(
       --secret "${GH_UPSTREAM_SECRET},type=env,target=GH_UPSTREAM_TOKEN"
       -e "GH_BROKER_UPSTREAM_DAILY=${GH_UPSTREAM_DAILY}"
-      -e "GH_BROKER_PRIVATE_TERMS=${GH_PRIVATE_TERMS:+${GH_PRIVATE_TERMS},}$(uname -n)"
+      -e "GH_BROKER_PRIVATE_TERMS=${terms}"
     )
   fi
 }
