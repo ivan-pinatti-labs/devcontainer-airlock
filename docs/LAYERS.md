@@ -829,8 +829,9 @@ it; with only per-owner tokens it needs the default one, or a checkout to
 pick an owner's.
 The broker asks GitHub (`repos/<owner>/<repo>`, with the token) and keeps
 the answer for ten minutes; anything private, missing, or not plain
-`owner/name` stays refused, and so does every write. GraphQL queries are
-not held to any repository by the broker; the token holds them. Being fine
+`owner/name` stays refused, and so does every write but the issue posts
+below. GraphQL queries are not held to any repository by the broker; the
+token holds them. Being fine
 grained for the organization, it reads the organization's private
 repositories and public ones elsewhere, nothing else. That boundary is the
 token's: a classic token, which reaches every repository its user can,
@@ -888,10 +889,13 @@ the text. Its log line leaves the title and the body out.
 
 The guard (agent-policy, with the owners from `WORKBENCH_GH_OWNERS`) asks
 before such a post in a hardened or a supervised session, so you see it
-first. An unattended session posts without asking, at most
-`WORKBENCH_GH_UPSTREAM_DAILY` times in 24 hours (default 3, counted by the
-broker since it started); past that the post is refused and left for a
-person. Every other write outside the owners stays refused.
+first. That is policy, not a boundary: the broker takes the post at every
+level, and what holds at every level is the checks above. An unattended
+session posts without asking, at most `WORKBENCH_GH_UPSTREAM_DAILY` times in
+24 hours (default 3, counted by the broker since it started; a post that
+fails keeps its count, since GitHub may have taken it); past that the post
+is refused and left for a person. Every other write outside the owners
+stays refused.
 
 **What the unattended level adds.** `allowlist.unattended.json` adds `gh
 workflow run`, `gh label create` and `edit`, and `gh pr review`, which is

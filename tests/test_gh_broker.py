@@ -445,7 +445,7 @@ def test_owners_come_from_the_environment(monkeypatch, owners, count):
         ("pr merge 25 --admin", "merge queue"),
         ("pr close 25 -d", "deleting its branch"),
         ("api -X DELETE repos/example-org/x", "gh api call"),
-        ("pr create -t t -dF -", "-dF is a short flag followed by more characters"),
+        ("pr create -t t -dF -", "-d is a short flag followed by more characters"),
         # The gh api refusals that read as a broker bug say what to do
         # instead, and only when that is what refused the call.
         ("api search/repositories?q=x", "gh search issues, prs, code"),
@@ -2360,7 +2360,8 @@ def test_private_terms_from_the_host(broker, monkeypatch):
         "PRIVATE_TERMS",
         broker.read_private_terms("Nas-Box, ab,\nsecret-project"),
     )
-    assert broker.PRIVATE_TERMS == ("nas-box", "secret-project")
+    assert broker.PRIVATE_TERMS == ("ab", "nas-box", "secret-project")
+    assert broker.private_content("the ab host") == ["a private term the host lists"]
     assert broker.private_content("seen on NAS-BOX today") == [
         "a private term the host lists"
     ]
@@ -2499,12 +2500,39 @@ def test_unattended_posts_are_capped_per_day(upstream):
     )
 
 
-def test_a_post_github_refuses_does_not_use_up_the_day(upstream):
+def test_a_failed_post_keeps_its_slot(upstream):
     upstream.answers["post_rc"] = 1
     command = ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"]
     for _ in range(5):
         upstream.post_upstream(command, "unattended", "")
-    assert upstream._upstream_posts == []
+    # GitHub may have taken one before the connection dropped.
+    assert len(upstream._upstream_posts) == 3
+    assert len(posts(upstream)) == 3
+
+
+def test_a_value_shaped_like_a_flag_is_a_body(upstream):
+    command = ["issue", "comment", "4", "-R", "upstream/project", "-b", "--color=auto"]
+    assert upstream.upstream_args(command)[4] == "--color=auto"
+
+
+def test_an_attached_body_is_neither_echoed_nor_logged(upstream, capsys):
+    request = {
+        "argv": [
+            "issue",
+            "comment",
+            "4",
+            "-R",
+            "upstream/project",
+            "-b" + "hidden words",
+        ]
+    }
+    reply = serve_request(upstream, json.dumps(request).encode() + b"\n", "hardened")
+    assert reply["rc"] != 0 and "hidden words" not in reply["err"]
+    assert "hidden words" not in capsys.readouterr().out
+
+
+def test_a_short_password_in_a_log_line_is_a_credential(broker):
+    assert "a credential" in broker.private_content("db password=12345 rejected")
 
 
 def test_a_gh_that_cannot_start_answers_and_gives_the_slot_back(upstream, monkeypatch):

@@ -1037,6 +1037,7 @@ UPSTREAM_USAGE = (
     " --title T and/or --body-file -; --body TEXT works for a body too, and no other flag is taken"
 )
 UPSTREAM_DAY = 86400
+UPSTREAM_POST_TIMEOUT = 200
 # Set by main() as the broker starts.
 UPSTREAM_TOKEN = None
 UPSTREAM_DAILY = 3
@@ -1050,13 +1051,16 @@ def upstream_args(argv):
     command = " ".join(argv[:2])
     if command not in UPSTREAM_COMMANDS:
         return None
-    args = []
-    for a in argv[2:]:
-        args += a.split("=", 1) if a.startswith("--") and "=" in a else [a]
+    args = argv[2:]
     target = repo = None
     text, stdin, i = {}, False, 0
     while i < len(args):
-        a, value = args[i], args[i + 1] if i + 1 < len(args) else None
+        # --flag=value is split where a flag stands, never in a value
+        # (`-b --color=auto` is a body).
+        if args[i].startswith("--") and "=" in args[i]:
+            (a, value), step = args[i].split("=", 1), 1
+        else:
+            a, value, step = args[i], args[i + 1] if i + 1 < len(args) else None, 2
         if a in REPO_FLAGS and value is not None and repo is None:
             repo = value
         elif a in UPSTREAM_TEXT and value is not None and UPSTREAM_TEXT[a] not in text:
@@ -1068,7 +1072,7 @@ def upstream_args(argv):
         else:
             target, i = a, i + 1
             continue
-        i += 2
+        i += step
     url = ISSUE_URL.match(target or "")
     if url:
         if repo is not None and repo.lower() != url.group(1).lower():
@@ -1135,7 +1139,7 @@ CREDENTIAL = re.compile("|".join([
     # (***, xxx, <...>, $VAR, {...}).
     r"(?i:[a-z0-9_.-]*(?:password|passwd|pwd|passphrase|api[_-]?key|secret[_-]?key|access[_-]?key"
     r"|client[_-]?secret|auth[_-]?token|access[_-]?token|private[_-]?key)[\"']?[ \t]*(?::=|:|=)[ \t]*"
-    r"[\"']?(?![*]{3}|[xX]{3}|<|\$|\{)[^\s\"'<>]{6,})",
+    r"[\"']?(?![*]{3}|[xX]{3}|<|\$|\{)[^\s\"'<>]{4,})",
     # A password hash: bcrypt, sha256crypt or sha512crypt, argon2.
     r"\$(?:2[abxy]\$[0-9]{2}\$[./A-Za-z0-9]{53}|[56]\$[./A-Za-z0-9$=]{20,}|argon2(?:id|i|d)\$)",
 ]))
@@ -1227,9 +1231,9 @@ def private_content(text):
 
 def read_private_terms(value):
     """The host's private terms (host names, project names, anything that
-    must not leave), comma or newline separated, case folded; shorter than
-    three characters a term would match too much, so it is dropped."""
-    return tuple(sorted({t.strip().casefold() for t in re.split(r"[,\n]", value) if len(t.strip()) >= 3}))
+    must not leave), comma or newline separated, case folded. Each is kept
+    however short: a term the host names is never dropped."""
+    return tuple(sorted({t.strip().casefold() for t in re.split(r"[,\n]", value) if t.strip()}))
 
 
 _upstream_lock = threading.Lock()
@@ -1249,7 +1253,7 @@ def take_post_slot(now):
 
 
 def give_back_slot(slot):
-    """Uncount a post that GitHub refused, so it does not use up the day."""
+    """Uncount a post gh never sent, so it does not use up the day."""
     with _upstream_lock:
         if slot in _upstream_posts:
             _upstream_posts.remove(slot)
@@ -1330,19 +1334,25 @@ def post_upstream(argv, level, stdin, clock=time.time):
                 f" {UPSTREAM_DAILY} times in 24 hours; leave this one for a person"
             )
     try:
-        p = gh(argv, token=UPSTREAM_TOKEN, cwd="/", input=body, capture_output=True, text=True, timeout=300)
+        # The checks before it take up to 30s each, and the workbench gh
+        # waits 330s in all: the post ends before the caller stops waiting.
+        p = gh(
+            argv, token=UPSTREAM_TOKEN, cwd="/", input=body, capture_output=True, text=True,
+            timeout=UPSTREAM_POST_TIMEOUT,
+        )
     except subprocess.TimeoutExpired:
         # It may have posted: the slot stays used.
         print("UPSTREAM", level, command, repo, number or "", "timed out", flush=True)
-        return {"rc": 124, "out": "", "err": "gh-broker: timed out after 300s; look before asking again\n"}
+        why = f"timed out after {UPSTREAM_POST_TIMEOUT}s; look before asking again"
+        return {"rc": 124, "out": "", "err": f"gh-broker: {why}\n"}
     except OSError:
         # gh never started, so nothing was posted.
         if slot is not None:
             give_back_slot(slot)
         print("UPSTREAM", level, command, repo, number or "", "gh did not start", flush=True)
         return {"rc": 1, "out": "", "err": "gh-broker: gh could not be started; nothing was posted\n"}
-    if p.returncode != 0 and slot is not None:
-        give_back_slot(slot)
+    # A failed post keeps its slot: GitHub may have taken it before the
+    # connection dropped, and the cap holds either way.
     posted = (p.stdout.strip().splitlines() or [""])[-1]
     print("UPSTREAM", level, command, repo, number or "", "rc", p.returncode, posted, flush=True)
     return {"rc": p.returncode, "out": p.stdout, "err": p.stderr}
@@ -1352,10 +1362,16 @@ def redacted(argv):
     """argv with every free text value (a title, a body) left out, for the
     log of a command that may post upstream."""
     text = free_text(argv)
-    return [
-        (a.split("=", 1)[0] + "=<text>" if a.startswith("--") and "=" in a else "<text>") if i in text else a
-        for i, a in enumerate(argv)
-    ]
+
+    def shown(i, a):
+        if i in text:
+            return a.split("=", 1)[0] + "=<text>" if a.startswith("--") and "=" in a else "<text>"
+        if len(a) > 2 and a[0] == "-" and a[1].isalpha():
+            # A value attached to a short flag (-bTEXT), which is refused.
+            return a[:2] + "<text>"
+        return a
+
+    return [shown(i, a) for i, a in enumerate(argv)]
 
 
 def allowed(argv, level="hardened"):
@@ -1376,7 +1392,8 @@ def refusal(argv, level="hardened"):
         return f"'gh {argv[0]}' handles credentials, and is never run here"
     group = grouped(argv)
     if group is not None:
-        return (f"{group} is a short flag followed by more characters, grouped flags"
+        # Only the flag is named: what follows it may be a body.
+        return (f"{group[:2]} is a short flag followed by more characters, grouped flags"
                 " (gh takes -dF as -d -F) or an attached value (-L5): give each flag"
                 " and each value as an argument of its own (-L 5), and a value that"
                 " starts with - as --flag=value, or inside a quoted query that starts"
