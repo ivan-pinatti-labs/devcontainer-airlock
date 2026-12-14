@@ -1140,11 +1140,12 @@ CREDENTIAL = re.compile("|".join([
     r"\bnpm_[A-Za-z0-9]{36}",
     r"\bhf_[A-Za-z0-9]{30,}",
     r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
-    # A password in a URL: a scheme, then a user and a password before an @.
+    # A password in a URL: a scheme, then a user and a password before an @,
+    # all in the authority (a query or a fragment holds none).
     # The scheme is tried only from the start of a run of the characters it
     # may hold, so a long line of them (a.a.a...) is read once, not again
     # from each.
-    r"(?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]+://[^\s/:@]+:[^\s/@]+@",  # pragma: allowlist secret
+    r"(?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]+://[^\s/:@?#]+:[^\s/@?#]+@",  # pragma: allowlist secret
     # name = value for a secret's name, unless the value is a placeholder
     # (a value of only * or x, <...>, $VAR, {...}). Three characters are
     # enough to be one.
