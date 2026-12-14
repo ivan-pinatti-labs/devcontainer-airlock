@@ -2351,7 +2351,8 @@ CLEAN = [
     "reported by 12345+someone@users.noreply.github.com, see git@github.com:o/r.git",
     "mail admin" + "@example.com",
     "https://example.org?next=user:"
-    + "hunter2@example.com and https://example.org#user:"
+    + "hunter2"
+    + "@example.com and https://example.org#user:"
     + "hunter2@x",
     "/config/app/app.conf and /etc/s6-overlay/s6-rc.d/svc-app/run",
     "fails in test_ParseConfigWithIPv4Address_fails and some-long-Package-Name-2024-release-candidate",
