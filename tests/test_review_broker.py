@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import select
 import signal
 import socket
 import stat
@@ -319,25 +320,20 @@ def test_a_timeout_kills_what_the_reviewer_started(env, monkeypatch):
 
 
 def gone(pid, wait=2.0):
-    """Whether process pid has exited (or is a zombie), looking for wait
-    seconds at most. Signal 0 asks this PID namespace. /proc can belong to
-    another one (a container a rootless engine nested in a container starts
-    gets the engine's), where the same number is an unrelated process, so it
-    is read for the zombie state only when it is this namespace's."""
-    ours = os.readlink("/proc/self") == str(os.getpid())
-    end = time.monotonic() + wait
-    while True:
-        try:
-            os.kill(pid, 0)
-            if ours:
-                with open(f"/proc/{pid}/stat") as f:
-                    if f.read().rsplit(")", 1)[1].split()[0] == "Z":
-                        return True
-        except ProcessLookupError, FileNotFoundError:
-            return True
-        if time.monotonic() >= end:
-            return False
-        time.sleep(0.05)
+    """Whether process pid has exited (a zombie counts), waiting wait seconds
+    at most. A pidfd, not /proc: /proc can belong to another PID namespace
+    (a container a rootless engine nested in a container starts gets the
+    engine's), where the same number is an unrelated process. pidfd_open
+    looks the number up in this namespace, and the descriptor turns
+    readable once the process exits, whether or not anything reaps it."""
+    try:
+        fd = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return True
+    try:
+        return bool(select.select([fd], [], [], wait)[0])
+    finally:
+        os.close(fd)
 
 
 def test_a_timeout_saves_the_login_after_the_kill(env, monkeypatch):
