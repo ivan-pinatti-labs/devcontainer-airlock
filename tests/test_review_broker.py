@@ -322,16 +322,19 @@ def test_a_timeout_kills_what_the_reviewer_started(env, monkeypatch):
 def gone(pid, wait=2.0):
     """Whether process pid has exited (a zombie counts), waiting wait seconds
     at most. A pidfd, not /proc: /proc can belong to another PID namespace
-    (a container a rootless engine nested in a container starts gets the
+    than this process (in a container the L2 engine starts it is the
     engine's), where the same number is an unrelated process. pidfd_open
     looks the number up in this namespace, and the descriptor turns
-    readable once the process exits, whether or not anything reaps it."""
+    readable once the process exits, whether or not anything reaps it.
+    poll rather than select, which refuses a descriptor of 1024 or more."""
     try:
         fd = os.pidfd_open(pid)
     except ProcessLookupError:
         return True
     try:
-        return bool(select.select([fd], [], [], wait)[0])
+        poller = select.poll()
+        poller.register(fd, select.POLLIN)
+        return bool(poller.poll(wait * 1000))
     finally:
         os.close(fd)
 

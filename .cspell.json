@@ -251,6 +251,7 @@
     "pipestatus",
     "pipewire",
     "Pipfile",
+    "POLLIN",
     "popen",
     "powercap",
     "ppid",
