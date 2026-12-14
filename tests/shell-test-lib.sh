@@ -16,7 +16,7 @@ __scratch="$(mktemp -d)"
 # on its own schedule) can write into the scratch directory while it is being
 # removed, and rm then fails on a directory no longer empty. Retried, so that
 # does not fail a suite whose checks all passed; never slept between tries,
-# since sleep may be a stub.
+# since sleep may be a stub. tests/test_shell_test_lib.py tests it.
 trap 'for _ in 1 2 3 4 5; do rm -rf "${__scratch}" 2>/dev/null && break; done' EXIT
 __failures=0
 __status=0
