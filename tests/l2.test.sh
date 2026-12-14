@@ -405,8 +405,11 @@ IMAGE_GONE=1 LISTED=$'sha256:dbg ghcr.io/example/l2:1-debug\nsha256:abc ghcr.io/
 check "an L2 image podman lists but cannot find by name (#422) runs by ID" 0 calls \
   "--network=none --http-proxy=false abc ls"
 refute "the ID listed under its exact name, not a longer tag's" "--http-proxy=false dbg ls"
-IMAGE_GONE=1 LISTED="sha256:abc other:2" GIT_TOP="" run "${l2}" --image other:2 ls
+IMAGE_GONE=1 LISTED="sha256:abc localhost/other:2" GIT_TOP="" run "${l2}" --image localhost/other:2 ls
 check "and so does one named with --image" 0 calls "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 LISTED="sha256:abc localhost/other:2" GIT_TOP="" run "${l2}" --image other:2 ls
+check "a short name matches the local image podman lists under localhost/" 0 calls \
+  "--network=none --http-proxy=false abc ls"
 IMAGE_GONE=1 LISTED="sha256:dbg ghcr.io/example/l2:1-debug" GIT_TOP="" run "${l2}" ls
 check "one listed only under a longer tag is not taken for it" 0 calls \
   "--network=none --http-proxy=false ghcr.io/example/l2:1 ls"

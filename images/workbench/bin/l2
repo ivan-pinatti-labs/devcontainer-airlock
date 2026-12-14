@@ -166,7 +166,8 @@ args=(run --rm --interactive --user 0:0 --cap-drop=all --cap-add=setuid --cap-ad
 # own store (a repository's L2 Dockerfile builds on the published one, by
 # digest), the name resolves to that copy, which carries none of the shared
 # copy's tags (#422). The list is searched for the name exactly, since its
-# reference filter also matches longer tags. Printed as `image inspect`
+# reference filter also matches longer tags, or for a short name as podman
+# lists a local image of that name, under localhost/. Printed as `image inspect`
 # prints it, with no sha256: in front, so a build's hash of it does not
 # change with the route taken.
 image_id() {
@@ -176,7 +177,7 @@ image_id() {
     return
   fi
   while read -r id name; do
-    if [[ "${name}" = "$1" ]]; then
+    if [[ "${name}" = "$1" || "${name}" = "localhost/$1" ]]; then
       echo "${id#sha256:}"
       return
     fi
