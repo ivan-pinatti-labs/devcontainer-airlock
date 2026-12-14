@@ -1824,12 +1824,9 @@ broker_tokens() {
     # removed when the last session ends and started again keeps it.
     mkdir -p "${GH_STATE}"
     chmod 700 "${GH_STATE}"
-    BROKER_UPSTREAM=(
-      --secret "${GH_UPSTREAM_SECRET},type=env,target=GH_UPSTREAM_TOKEN"
-      -e "GH_BROKER_UPSTREAM_DAILY=${GH_UPSTREAM_DAILY}"
-      -e "GH_BROKER_PRIVATE_TERMS=${terms}"
-      -v "${GH_STATE}:/var/lib/gh-broker:Z" -e GH_BROKER_STATE=/var/lib/gh-broker/upstream-posts
-    )
+    BROKER_UPSTREAM=(--secret "${GH_UPSTREAM_SECRET},type=env,target=GH_UPSTREAM_TOKEN")
+    BROKER_UPSTREAM+=(-e "GH_BROKER_UPSTREAM_DAILY=${GH_UPSTREAM_DAILY}" -e "GH_BROKER_PRIVATE_TERMS=${terms}")
+    BROKER_UPSTREAM+=(-v "${GH_STATE}:/var/lib/gh-broker:Z" -e GH_BROKER_STATE=/var/lib/gh-broker/upstream-posts)
   fi
 }
 
