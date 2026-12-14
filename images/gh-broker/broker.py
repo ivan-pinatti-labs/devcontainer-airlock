@@ -35,6 +35,7 @@ allows everything the one before it does. The refusals written in the code
 below (owners, files, --admin, --delete-branch, api writes) hold at every
 level.
 """
+import ipaddress
 import json
 import os
 import re
@@ -52,8 +53,11 @@ ALLOW = json.load(open("/etc/gh-broker/allowlist.json"))
 LEVELS = ("hardened", "supervised", "unattended")
 # The lists a level's override may add to, and the broker's own commands,
 # the only ones broker_commands may name.
-LIST_KEYS = ("commands", "public_reads", "broker_commands", "graphql_mutations")
+LIST_KEYS = ("commands", "public_reads", "broker_commands", "graphql_mutations", "upstream_issues")
 OWN_COMMANDS = frozenset({"wait pr"})
+# The commands that may post to a repository outside the owners (see
+# upstream_args below).
+UPSTREAM_COMMANDS = frozenset({"issue create", "issue comment", "issue edit"})
 COMMAND_NAME = re.compile(r"^[a-z][a-z-]*( [a-z][a-z-]*)?$")
 # The gh commands that print, set or plant a credential (`gh auth token`
 # prints the broker's own), refused here at every level, whatever a list
@@ -101,6 +105,7 @@ def level_policies():
         "public_reads": ALLOW.get("public_reads", []),
         "broker_commands": ALLOW.get("broker_commands", []),
         "graphql_mutations": ALLOW["api"].get("graphql_mutations", []),
+        "upstream_issues": ALLOW.get("upstream_issues", []),
     }
     policies, current = {}, {key: frozenset(lists[key]) for key in LIST_KEYS}
     for level in LEVELS:
@@ -116,6 +121,10 @@ def level_policies():
             raise ValueError(f"{level}: a public read is a {' or '.join(sorted(READ_VERBS))} or search command")
         if not current["broker_commands"] <= OWN_COMMANDS:
             raise ValueError(f"{level}: broker_commands names only {', '.join(sorted(OWN_COMMANDS))}")
+        # An issue post upstream is one of the commands the level takes at all.
+        if not current["upstream_issues"] <= UPSTREAM_COMMANDS & current["commands"]:
+            names = ", ".join(sorted(UPSTREAM_COMMANDS))
+            raise ValueError(f"{level}: upstream_issues names only {names}, each among its commands")
         policies[level] = current
     return policies
 
@@ -162,7 +171,8 @@ def without_tokens(environ):
     the one token it needs."""
     return {
         k: v for k, v in environ.items()
-        if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_BROKER_TOKENS") and not k.startswith("GH_TOKEN_")
+        if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_BROKER_TOKENS", "GH_UPSTREAM_TOKEN")
+        and not k.startswith("GH_TOKEN_")
     }
 
 
@@ -1008,6 +1018,428 @@ def api_refusal(argv, policy):
     return API_REFUSED
 
 
+# Issues posted upstream: `gh issue create`, `comment` and `edit` on a public
+# repository outside the owners, the way a bug found in someone else's
+# project is reported. Taken only at a level whose upstream_issues lists the
+# command, only with the token kept for it alone (GH_UPSTREAM_TOKEN: a classic
+# token with the public_repo scope and nothing else, since a fine grained one
+# cannot write outside its own owner), only in the one form UPSTREAM_USAGE
+# gives, only when the post holds nothing private (private_content), an edit
+# only of an issue that token's account opened, and from an unattended session
+# at most UPSTREAM_DAILY posts in any 24 hours. At the other levels the agent
+# policy asks a person before each one.
+ISSUE_URL = re.compile(r"^https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/issues/([0-9]{1,9})$")
+UPSTREAM_TEXT = {"-t": "title", "--title": "title", "-b": "body", "--body": "body"}
+UPSTREAM_USAGE = (
+    "a post to a public repository outside the allowed owners is an issue post in one form:"
+    " gh issue create -R OWNER/REPO --title T --body-file -, gh issue comment N -R OWNER/REPO"
+    " --body-file - (or the issue's URL for N -R), or gh issue edit N -R OWNER/REPO with"
+    " --title T and/or --body-file -; --body TEXT works for a body too, and no other flag is taken"
+)
+UPSTREAM_DAY = 86400
+UPSTREAM_POST_TIMEOUT = 200
+UPSTREAM_MAX = 65536
+# Set by main() as the broker starts.
+UPSTREAM_TOKEN = None
+UPSTREAM_DAILY = 3
+PRIVATE_TERMS = ()
+# The file the unattended count is kept in (GH_BROKER_STATE), or None to
+# keep it in memory.
+UPSTREAM_STATE = None
+
+
+def upstream_args(argv):
+    """(command, repo, number, title, body, body_on_stdin) for an upstream
+    issue post in the form UPSTREAM_USAGE gives, or None for any other form.
+    number is None for a new issue; title and body are None when not given."""
+    command = " ".join(argv[:2])
+    if command not in UPSTREAM_COMMANDS:
+        return None
+    args = argv[2:]
+    target = repo = None
+    text, stdin, i = {}, False, 0
+    while i < len(args):
+        # --flag=value is split where a flag stands, never in a value
+        # (`-b --color=auto` is a body).
+        if args[i].startswith("--") and "=" in args[i]:
+            (a, value), step = args[i].split("=", 1), 1
+        else:
+            a, value, step = args[i], args[i + 1] if i + 1 < len(args) else None, 2
+        if a in REPO_FLAGS and value is not None and repo is None:
+            repo = value
+        elif a in UPSTREAM_TEXT and value is not None and UPSTREAM_TEXT[a] not in text:
+            text[UPSTREAM_TEXT[a]] = value
+        elif a in ("--body-file", "-F") and value == "-" and not stdin:
+            stdin = True
+        elif a.startswith("-") or target is not None:
+            return None
+        else:
+            target, i = a, i + 1
+            continue
+        i += step
+    url = ISSUE_URL.match(target or "")
+    if url:
+        if repo is not None and repo.lower() != url.group(1).lower():
+            return None
+        repo, target = url.group(1), url.group(2)
+    if repo is None or not plain_repo(repo) or ("body" in text and stdin):
+        return None
+    has_body = "body" in text or stdin
+    if command == "issue create":
+        if target is not None or "title" not in text or not has_body:
+            return None
+        return command, repo, None, text["title"], text.get("body"), stdin
+    if not DIGITS.fullmatch(target or ""):
+        return None
+    if command == "issue comment" and ("title" in text or not has_body):
+        return None
+    if command == "issue edit" and not (text or stdin):
+        return None
+    return command, repo, int(target), text.get("title"), text.get("body"), stdin
+
+
+def upstream_refusal(argv):
+    """Why an issue post that names a repository outside the owners is
+    refused, or None for one in the form taken, to a public repository, on a
+    broker holding an upstream token."""
+    args = upstream_args(argv)
+    if args is None:
+        return UPSTREAM_USAGE
+    repo = args[1]
+    if repo.lower().startswith(OWNERS):
+        # Its own repository, with another one named elsewhere on the line.
+        return "the repository is not under an allowed owner"
+    if not is_public(repo):
+        return f"{repo} is not a public repository, and only a public one is posted to"
+    if not UPSTREAM_TOKEN:
+        return ("posting outside the allowed owners needs the upstream token, which this host"
+                " has not set (host/workbench help, WORKBENCH_GH_UPSTREAM_SECRET)")
+    return None
+
+
+def upstream_post(argv, level):
+    """Whether an allowed request is an issue post upstream."""
+    return " ".join(argv[:2]) in POLICIES[level]["upstream_issues"] and not repos_ok(argv)
+
+
+# What a post upstream may not hold, each under the category a refusal names.
+# The text matched is never repeated, in the reply or in the log.
+# cspell:ignore bglpat AKIA bxox abposr abxy netmasks
+CREDENTIAL = re.compile("|".join([
+    r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}",
+    r"\bgithub_pat_[A-Za-z0-9_]{30,}",
+    r"\bglpat-[A-Za-z0-9_-]{20,}",
+    r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY",
+    # An HTTP authorization header, or its scheme and value anywhere.
+    r"(?i:\b(?:authorization|proxy-authorization)[\"']?[ \t]*[:=][ \t]*[\"']?(?:basic|bearer|token|digest)?[ \t]*[^\s\"'<]{4,})",
+    r"(?i:\b(?:basic|bearer)[ \t]+(?=[A-Za-z0-9+/=._~-]*[0-9+/=])[A-Za-z0-9+/=._~-]{8,})",
+    r"\bxox[abposr]-[A-Za-z0-9-]{10,}",
+    r"\bAIza[0-9A-Za-z_-]{35}",
+    r"\bsk-[A-Za-z0-9_-]{20,}",
+    r"\bnpm_[A-Za-z0-9]{36}",
+    r"\bhf_[A-Za-z0-9]{30,}",
+    r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+    # A password in a URL: a scheme, then a user and a password before an @,
+    # all in the authority (a query or a fragment holds none).
+    # The scheme is tried only from the start of a run of the characters it
+    # may hold, so a long line of them (a.a.a...) is read once, not again
+    # from each.
+    r"(?<![A-Za-z0-9+.-])[A-Za-z0-9+.-]+://[^\s/:@?#]+:[^\s/@?#]+@",  # pragma: allowlist secret
+    # name = value for a secret's name, unless the value is a placeholder
+    # (a value of only * or x, <...>, $VAR, {...}). Three characters are
+    # enough to be one.
+    r"(?i:(?:password|passwd|pwd|passphrase|api[_-]?key|secret[_-]?key|access[_-]?key"
+    r"|client[_-]?secret|token|private[_-]?key)[\"']?[ \t]*(?::=|:|=)[ \t]*"
+    r"[\"']?(?![*]+(?:[\s\"'<>]|$)|x+(?:[\s\"'<>]|$)|<|\$|\{)[^\s\"'<>]{3,})",
+    # A password hash: bcrypt, sha256crypt or sha512crypt, argon2.
+    r"\$(?:2[abxy]\$[0-9]{2}\$[./A-Za-z0-9]{53}|[56]\$[./A-Za-z0-9$=]{20,}|argon2(?:id|i|d)\$)",
+]))
+# A long run of letters and digits mixing upper case, lower case and digits,
+# the shape of a generated key. Hex (digests, commits) is left alone, and so
+# is a name joined by `-` or `_` (a test, a package), each part on its own.
+RANDOM_RUN = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{32,}(?![A-Za-z0-9])")
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
+# The mail domains a post may name: GitHub's noreply ones, and the ones
+# reserved for examples; and git@github.com, which is ssh, not a person.
+MAIL_DOMAINS = ("users.noreply.github.com", "noreply.github.com",
+                "example.com", "example.org", "example.net")
+MAIL_SUFFIXES = (".example", ".invalid", ".test", ".localhost")
+MAIL_PLAIN = ("git@github.com",)
+# A home folder (/home/NAME, /Users/NAME, /mnt/c/Users/NAME, C:\Users\NAME,
+# /root), a user's runtime folder, and an agent session's own folders.
+HOME_PATH = re.compile(
+    r"(?<![\w.~-])/(?:home|Users|var/home|mnt/[A-Za-z]/Users)/[^/\s]+|(?<![\w.~-])/root(?![\w.-])"
+    r"|/run/user/[0-9]+|(?i:\b[a-z]:\\users\\[^\\\s]+)|/tmp/claude-[0-9]+|\.claude/worktrees/"
+)
+IPV4 = re.compile(r"(?<![\w.])((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?![\w]|\.[0-9])(/[0-9]{1,2}(?![0-9]))?")
+IPV6 = re.compile(r"(?<![\w:.])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(?![\w:])(/[0-9]{1,3}(?![0-9]))?")
+# Addresses that identify nothing: loopback, unspecified, multicast and
+# reserved ones (netmasks), and the ranges set aside for documentation.
+DOC_NETS = tuple(ipaddress.ip_network(n) for n in (
+    "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32"))
+MAC = re.compile(r"(?<![\w:-])[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}(?![\w:-])")
+# The MACs that identify no device, and the block set aside for documentation.
+MAC_PLAIN = re.compile(r"^(?:00[:-]?){5}00$|^(?:ff[:-]?){5}ff$|^00[:-]00[:-]5e[:-]00[:-]53[:-]", re.I)
+ATTRIBUTION = re.compile(
+    r"(?im)^[ \t]*co-authored-by:[^\n]*(?:claude|anthropic|codex|openai|chatgpt|copilot|gemini)"
+    r"|generated (?:with|by) \[?(?:claude|codex|chatgpt|copilot|gemini)|claude\.ai/code|\U0001F916\s*generated"
+)
+
+
+def specific_address(text):
+    """Whether `text` names one host's IP address: not a range (a network
+    address with a prefix shorter than the whole address; one with host
+    bits set, as `ip addr` prints it, is still a host), and not one that
+    identifies nothing (loopback, unspecified, multicast, reserved,
+    documentation)."""
+    for pattern, width in ((IPV4, 32), (IPV6, 128)):
+        for m in pattern.finditer(text):
+            try:
+                address = ipaddress.ip_address(m.group(1))
+            except ValueError:
+                continue
+            if m.group(2) and int(m.group(2)[1:]) < width:
+                try:
+                    ipaddress.ip_network(m.group(1) + m.group(2), strict=True)
+                    continue
+                except ValueError:
+                    pass
+            if (address.is_loopback or address.is_unspecified or address.is_multicast
+                    or address.is_reserved or any(address in n for n in DOC_NETS)):
+                continue
+            return True
+    return False
+
+
+def private_content(text):
+    """The categories of private content in `text`, sorted, or [] when it
+    holds none: what a refusal names, never the text itself."""
+    found = set()
+    if CREDENTIAL.search(text) or any(
+        re.search("[A-Z]", w) and re.search("[a-z]", w) and re.search("[0-9]", w)
+        for w in RANDOM_RUN.findall(text)
+    ):
+        found.add("a credential")
+    for m in EMAIL.finditer(text):
+        domain = m.group(1).lower()
+        if m.group(0).lower() in MAIL_PLAIN:
+            continue
+        if domain not in MAIL_DOMAINS and not domain.endswith(MAIL_SUFFIXES):
+            found.add("an email address")
+    if HOME_PATH.search(text):
+        found.add("a home or session folder path")
+    if specific_address(text):
+        found.add("a specific IP address")
+    if any(not MAC_PLAIN.match(m.group(0)) for m in MAC.finditer(text)):
+        found.add("a MAC address")
+    if ATTRIBUTION.search(text):
+        found.add("an AI attribution line")
+    folded = text.casefold()
+    if any(re.search(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])", folded) for t in PRIVATE_TERMS):
+        found.add("a private term the host lists")
+    return sorted(found)
+
+
+def read_private_terms(value):
+    """The host's private terms (host names, project names, anything that
+    must not leave), comma or newline separated, case folded. Each is kept
+    however short: a term the host names is never dropped."""
+    return tuple(sorted({t.strip().casefold() for t in re.split(r"[,\n]", value) if t.strip()}))
+
+
+_upstream_lock = threading.Lock()
+_upstream_posts = []
+
+
+def _load_posts():
+    """The times of the posts counted, from UPSTREAM_STATE when the host
+    gave one (a file no session mounts, so a broker the host removes and
+    starts again keeps the count), else from memory. None when the file
+    cannot be read: no post is counted, so none is made."""
+    if not UPSTREAM_STATE:
+        return list(_upstream_posts)
+    try:
+        with open(UPSTREAM_STATE, encoding="utf-8") as handle:
+            return [float(t) for t in json.load(handle)]
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _save_posts(posts):
+    """Keep `posts`; False when the file cannot be written."""
+    _upstream_posts[:] = posts
+    if not UPSTREAM_STATE:
+        return True
+    try:
+        with open(UPSTREAM_STATE + ".new", "w", encoding="utf-8") as handle:
+            json.dump(posts, handle)
+        os.replace(UPSTREAM_STATE + ".new", UPSTREAM_STATE)
+    except OSError:
+        return False
+    return True
+
+
+def take_post_slot(now):
+    """Count an unattended post at `now` (seconds), or None when
+    UPSTREAM_DAILY were made in the last 24 hours, or the count cannot be
+    kept."""
+    with _upstream_lock:
+        posts = _load_posts()
+        if posts is None:
+            return None
+        posts = [t for t in posts if now - t < UPSTREAM_DAY]
+        if len(posts) >= UPSTREAM_DAILY or not _save_posts([*posts, now]):
+            return None
+        return now
+
+
+def give_back_slot(slot):
+    """Uncount a post gh never sent, so it does not use up the day."""
+    with _upstream_lock:
+        posts = _load_posts()
+        if posts is not None and slot in posts:
+            posts.remove(slot)
+            _save_posts(posts)
+
+
+def upstream_account():
+    """(the upstream token's account, None) once the token is checked to be
+    a classic token with the public_repo scope and no other, else (None,
+    why). Asked on every post: a classic token's scopes can be widened
+    without the token changing."""
+    try:
+        p = gh(["api", "-i", "user"], token=UPSTREAM_TOKEN, capture_output=True, text=True, timeout=30)
+    except (subprocess.TimeoutExpired, OSError):
+        return None, "cannot reach GitHub to check the upstream token; ask again later"
+    if p.returncode != 0:
+        return None, "GitHub refused the upstream token; the host replaces it"
+    head, _, body = p.stdout.replace("\r\n", "\n").partition("\n\n")
+    scopes = None
+    for line in head.splitlines()[1:]:
+        name, _, value = line.partition(":")
+        if name.strip().lower() == "x-oauth-scopes":
+            scopes = {s.strip() for s in value.split(",") if s.strip()}
+    if scopes != {"public_repo"}:
+        return None, ("the upstream token is not a classic token with the public_repo scope"
+                      " alone, so it is not used; the host replaces it")
+    try:
+        login = json.loads(body)["login"]
+    except (ValueError, KeyError, TypeError):
+        return None, "cannot read the upstream token's account"
+    return login, None
+
+
+def issue_record(repo, number):
+    """Whether `number` of `repo` is a pull request, and the login that
+    opened it, read with the upstream token, or None when it cannot be
+    read. GitHub numbers issues and pull requests alike, and gh comments on
+    and edits either."""
+    try:
+        p = gh(
+            [
+                "api", f"repos/{repo}/issues/{number}", "--jq",
+                '(if .pull_request then "pull" else "issue" end) + " " + .user.login',
+            ],
+            token=UPSTREAM_TOKEN, capture_output=True, text=True, timeout=30,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    kind, _, login = p.stdout.strip().partition(" ")
+    if p.returncode != 0 or kind not in ("issue", "pull") or not login:
+        return None
+    return kind == "pull", login
+
+
+def refused(why):
+    return {"rc": 126, "out": "", "err": f"gh-broker: refused: {why} (nothing was posted)\n"}
+
+
+def post_upstream(argv, level, stdin, clock=time.time):
+    """The reply to an allowed issue post upstream: posted with the upstream
+    token, or refused for what it holds, whose issue it edits, or the
+    unattended cap."""
+    command, repo, number, title, inline, on_stdin = upstream_args(argv)
+    body = str(stdin or "") if on_stdin else ""
+    if on_stdin and not body.strip():
+        return refused("the body given on stdin is empty")
+    # GitHub takes no longer body, and the scan below stays quick.
+    if max(len(title or ""), len(inline or ""), len(body)) > UPSTREAM_MAX:
+        return refused(f"a title or body is longer than {UPSTREAM_MAX} characters, more than GitHub takes")
+    # The values as parsed too, so a line of the body starts a line here
+    # whatever form gave it (`--body=Co-Authored-By: ...`).
+    found = private_content("\n".join([*argv[2:], title or "", inline or "", body]))
+    if found:
+        return refused(f"the post holds {', '.join(found)}; take it out and ask again")
+    login, why = upstream_account()
+    if why is not None:
+        return refused(why)
+    if number is not None:
+        record = issue_record(repo, number)
+        if record is None:
+            return {"rc": 1, "out": "", "err": f"gh-broker: cannot read {repo}#{number}\n"}
+        pull, author = record
+        if pull:
+            return refused(f"{repo}#{number} is a pull request; only issues are posted to")
+        if command == "issue edit" and author.lower() != login.lower():
+            return refused(f"{repo}#{number} was opened by {author}; only an issue {login} opened is edited")
+    slot = None
+    if level == "unattended":
+        slot = take_post_slot(clock())
+        if slot is None:
+            return refused(
+                "an unattended session posts outside the allowed owners at most"
+                f" {UPSTREAM_DAILY} times in 24 hours; leave this one for a person"
+            )
+    try:
+        # The checks before it take up to 30s each, and the workbench gh
+        # waits 330s in all: the post ends before the caller stops waiting.
+        p = gh(
+            argv, token=UPSTREAM_TOKEN, cwd="/", input=body, capture_output=True, text=True,
+            timeout=UPSTREAM_POST_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        # It may have posted: the slot stays used.
+        print("UPSTREAM", level, command, repo, number or "", "timed out", flush=True)
+        why = f"timed out after {UPSTREAM_POST_TIMEOUT}s; look before asking again"
+        return {"rc": 124, "out": "", "err": f"gh-broker: {why}\n"}
+    except OSError:
+        # gh never started, so nothing was posted.
+        if slot is not None:
+            give_back_slot(slot)
+        print("UPSTREAM", level, command, repo, number or "", "gh did not start", flush=True)
+        return {"rc": 1, "out": "", "err": "gh-broker: gh could not be started; nothing was posted\n"}
+    # A failed post keeps its slot: GitHub may have taken it before the
+    # connection dropped, and the cap holds either way.
+    posted = (p.stdout.strip().splitlines() or [""])[-1]
+    print("UPSTREAM", level, command, repo, number or "", "rc", p.returncode, posted, flush=True)
+    return {"rc": p.returncode, "out": p.stdout, "err": p.stderr}
+
+
+def redacted(argv):
+    """argv with every free text value (a title, a body) left out, for the
+    log of a command that may post upstream."""
+    text = free_text(argv)
+    # A value given as the argument after its flag: all of it is text, even
+    # one that starts with -- and holds an = (`--body '--- a=b'`).
+    separate = {i for i in text if i > 0 and i - 1 not in text and argv[i - 1].startswith("-")
+                and "=" not in argv[i - 1]}
+
+    def shown(i, a):
+        if i in separate:
+            return "<text>"
+        if i in text:
+            return a.split("=", 1)[0] + "=<text>" if a.startswith("--") and "=" in a else "<text>"
+        if len(a) > 2 and a[0] == "-" and a[1].isalpha():
+            # A value attached to a short flag (-bTEXT), which is refused.
+            return a[:2] + "<text>"
+        return a
+
+    return [shown(i, a) for i, a in enumerate(argv)]
+
+
 def allowed(argv, level="hardened"):
     return refusal(argv, level) is None
 
@@ -1026,7 +1458,8 @@ def refusal(argv, level="hardened"):
         return f"'gh {argv[0]}' handles credentials, and is never run here"
     group = grouped(argv)
     if group is not None:
-        return (f"{group} is a short flag followed by more characters, grouped flags"
+        # Only the flag is named: what follows it may be a body.
+        return (f"{group[:2]} is a short flag followed by more characters, grouped flags"
                 " (gh takes -dF as -d -F) or an attached value (-L5): give each flag"
                 " and each value as an argument of its own (-L 5), and a value that"
                 " starts with - as --flag=value, or inside a quoted query that starts"
@@ -1036,12 +1469,17 @@ def refusal(argv, level="hardened"):
     if " ".join(argv[:2]) not in policy["commands"]:
         return f"'gh {' '.join(argv[:2])}' is not on the allowlist at the {level} level"
     if not repos_ok(argv) and not public_read_ok(argv, policy):
-        if " ".join(argv[:2]) in policy["public_reads"]:
+        if " ".join(argv[:2]) in policy["upstream_issues"]:
+            why = upstream_refusal(argv)
+            if why is not None:
+                return why
+        elif " ".join(argv[:2]) in policy["public_reads"]:
             if argv[0] == "search":
                 return ("a search may name a repository outside the allowed owners only when it"
                         " is public, and an owner outside them (--owner, org:, user:) never")
             return "the repository is not under an allowed owner, and not public"
-        return "the repository is not under an allowed owner"
+        else:
+            return "the repository is not under an allowed owner"
     if not files_ok(argv):
         return ("a file named on the command line would be read here, beside the"
                 " token; pass the body on stdin (--body-file -), which the"
@@ -1208,20 +1646,29 @@ def serve(conn, level):
             conn.sendall(b'{"rc":2,"out":"","err":"gh-broker: malformed request\\n"}')
             return
         why = refusal(argv, level)
+        # The text of what may be an issue post upstream stays out of the log.
+        logged = json.dumps(redacted(argv) if " ".join(argv[:2]) in UPSTREAM_COMMANDS else argv)
         if why is not None:
-            print("REFUSE", level, json.dumps(argv), flush=True)
+            print("REFUSE", level, logged, flush=True)
             files = "allowlist.json" if level == "hardened" else f"allowlist.json, allowlist.{level}.json"
             msg = f"gh-broker: refused: {why} (images/gh-broker/{files})\n"
             conn.sendall(json.dumps({"rc": 126, "out": "", "err": msg}).encode())
+            return
+        if upstream_post(argv, level):
+            print("RUN", level, logged, "upstream", flush=True)
+            reply = post_upstream(argv, level, req.get("stdin"))
+            if reply["rc"] == 126:
+                print("REFUSE", level, logged, reply["err"].strip(), flush=True)
+            conn.sendall(json.dumps(reply).encode())
             return
         cwd = req.get("cwd")
         cwd = cwd if isinstance(cwd, str) and os.path.isdir(cwd) else "/"
         token, why = request_token(argv, cwd)
         if why is not None:
-            print("REFUSE", level, json.dumps(argv), why, flush=True)
+            print("REFUSE", level, logged, why, flush=True)
             conn.sendall(json.dumps({"rc": 126, "out": "", "err": f"gh-broker: refused: {why}\n"}).encode())
             return
-        print("RUN", level, json.dumps(argv), "in", req.get("cwd"), flush=True)
+        print("RUN", level, logged, "in", req.get("cwd"), flush=True)
         if " ".join(argv[:2]) in POLICIES[level]["broker_commands"]:
             conn.sendall(json.dumps(wait_pr(*wait_args(argv))).encode())
             return
@@ -1272,8 +1719,19 @@ def on_stop(_sig, _frame):
     sys.exit(0)
 
 
+def read_upstream(environ):
+    """(the upstream token or None, the unattended daily cap, the private
+    terms) from `environ`, or ValueError saying what is wrong."""
+    daily = environ.get("GH_BROKER_UPSTREAM_DAILY", "3").strip()
+    if not DIGITS.fullmatch(daily):
+        raise ValueError("GH_BROKER_UPSTREAM_DAILY is a number of posts (0 for none)")
+    return (environ.get("GH_UPSTREAM_TOKEN") or None, int(daily),
+            read_private_terms(environ.get("GH_BROKER_PRIVATE_TERMS", "")))
+
+
 def main():
-    global DEFAULT_TOKEN, OWNER_TOKENS, BASE_ENV
+    global DEFAULT_TOKEN, OWNER_TOKENS, BASE_ENV, UPSTREAM_TOKEN, UPSTREAM_DAILY, PRIVATE_TERMS, UPSTREAM_STATE
+    UPSTREAM_STATE = os.environ.get("GH_BROKER_STATE") or None
     if not OWNERS or len(OWNERS) != len(_OWNER_NAMES):
         print("gh-broker: set GH_BROKER_OWNERS to the GitHub owners it may act on, comma separated (host: WORKBENCH_GH_OWNERS)", file=sys.stderr)
         sys.exit(1)
@@ -1282,7 +1740,14 @@ def main():
     except ValueError as e:
         print(f"gh-broker: GH_BROKER_TOKENS: {e}", file=sys.stderr)
         sys.exit(1)
+    try:
+        UPSTREAM_TOKEN, UPSTREAM_DAILY, PRIVATE_TERMS = read_upstream(os.environ)
+    except ValueError as e:
+        print(f"gh-broker: {e}", file=sys.stderr)
+        sys.exit(1)
     BASE_ENV = without_tokens(os.environ)
+    print(f"gh-broker: issue posts outside the owners {'on' if UPSTREAM_TOKEN else 'off (no upstream token)'},"
+          f" unattended at most {UPSTREAM_DAILY} in 24 hours, {len(PRIVATE_TERMS)} private terms", flush=True)
     left = [o.rstrip("/") for o in OWNERS if o not in OWNER_TOKENS]
     if left and not DEFAULT_TOKEN:
         print(f"gh-broker: GH_TOKEN is not set, and {', '.join(left)} has no token of its own;"

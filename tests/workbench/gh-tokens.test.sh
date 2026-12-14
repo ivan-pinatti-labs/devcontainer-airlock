@@ -66,4 +66,50 @@ check "commas and spaces alone name no owner" 1 err \
   "workbench: WORKBENCH_GH_OWNERS names no GitHub user or organization"
 refute "and leave the running broker alone" "podman rm -f -t 5 gh-broker"
 
+# WORKBENCH_GH_UPSTREAM_SECRET: the token for issue posts outside the owners,
+# with the cap and the words a post may never hold.
+gone gh-broker
+stub uname 'echo lab-host'
+run "${wb}" restart-broker
+check "without the upstream token the broker gets none" 0 out "workbench: gh broker restarted"
+refute "nor its limits" "GH_BROKER_UPSTREAM_DAILY"
+refute "nor the private terms" "GH_BROKER_PRIVATE_TERMS"
+
+touch "${PODMAN_STATE}/secret/gh-upstream"
+WORKBENCH_GH_UPSTREAM_SECRET=gh-upstream WORKBENCH_GH_PRIVATE_TERMS=lab-one,Project-X \
+  run "${wb}" restart-broker # pragma: allowlist secret
+check "the upstream token goes in with its cap and this host's name" 0 calls \
+  "-v ${WORKBENCH_ROOT}:${WORKBENCH_ROOT}:ro --secret gh-upstream,type=env,target=GH_UPSTREAM_TOKEN -e GH_BROKER_UPSTREAM_DAILY=3 -e GH_BROKER_PRIVATE_TERMS=lab-one,Project-X,lab-host -v ${XDG_RUNTIME_DIR}/workbench-gh-state:/var/lib/gh-broker:Z -e GH_BROKER_STATE=/var/lib/gh-broker/upstream-posts "
+
+WORKBENCH_GH_UPSTREAM_SECRET=gh-upstream WORKBENCH_GH_UPSTREAM_DAILY=0 run "${wb}" restart-broker # pragma: allowlist secret
+check "a cap of 0 posts nothing unattended" 0 calls \
+  "-e GH_BROKER_UPSTREAM_DAILY=0 -e GH_BROKER_PRIVATE_TERMS=lab-host "
+
+container gh-broker running
+WORKBENCH_GH_UPSTREAM_SECRET=gh-gone run "${wb}" restart-broker # pragma: allowlist secret
+check "the upstream secret must exist" 1 err \
+  "workbench: no podman secret gh-gone (the upstream token); create it: podman secret create gh-gone <file holding the token>"
+refute "checked before the running broker is removed" "podman rm -f -t 5 gh-broker"
+
+WORKBENCH_GH_UPSTREAM_DAILY=three run "${wb}" restart-broker
+check "the cap is a number" 1 err \
+  "workbench: WORKBENCH_GH_UPSTREAM_DAILY: 'three' is not a number of posts"
+refute "checked before the running broker is removed" "podman rm -f -t 5 gh-broker"
+
+stub uname 'echo Fedora'
+WORKBENCH_GH_UPSTREAM_SECRET=gh-upstream WORKBENCH_GH_PRIVATE_TERMS=lab-one run "${wb}" restart-broker # pragma: allowlist secret
+check "a distribution's default host name is no private term" 0 calls \
+  "-e GH_BROKER_PRIVATE_TERMS=lab-one "
+
+# The same three settings, from the host's config file.
+stub uname 'echo lab-host'
+mkdir -p "${HOME}/.config/workbench"
+assert "no config file of the test's own is overwritten" test ! -e "${HOME}/.config/workbench/config"
+printf '%s\n' WORKBENCH_GH_UPSTREAM_SECRET=gh-upstream WORKBENCH_GH_UPSTREAM_DAILY=5 \
+  WORKBENCH_GH_PRIVATE_TERMS=lab-one >"${HOME}/.config/workbench/config" # pragma: allowlist secret
+run "${wb}" restart-broker
+check "the config file sets them too" 0 calls \
+  "--secret gh-upstream,type=env,target=GH_UPSTREAM_TOKEN -e GH_BROKER_UPSTREAM_DAILY=5 -e GH_BROKER_PRIVATE_TERMS=lab-one,lab-host "
+rm "${HOME}/.config/workbench/config"
+
 finish

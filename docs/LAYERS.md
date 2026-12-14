@@ -829,8 +829,9 @@ it; with only per-owner tokens it needs the default one, or a checkout to
 pick an owner's.
 The broker asks GitHub (`repos/<owner>/<repo>`, with the token) and keeps
 the answer for ten minutes; anything private, missing, or not plain
-`owner/name` stays refused, and so does every write. GraphQL queries are
-not held to any repository by the broker; the token holds them. Being fine
+`owner/name` stays refused, and so does every write but the issue posts
+below. GraphQL queries are not held to any repository by the broker; the
+token holds them. Being fine
 grained for the organization, it reads the organization's private
 repositories and public ones elsewhere, nothing else. That boundary is the
 token's: a classic token, which reaches every repository its user can,
@@ -865,6 +866,44 @@ Claude Code runs that call with the sandbox off for it, or as `l2 --net --
 curl ...` (`l2` leaves the sandbox, and an L2 run with `--net` goes through
 the same proxy). A private
 repository's page needs a browser.
+
+**Issues posted upstream.** Reporting a bug found in another project's
+code means an issue in that project's public repository, outside
+`WORKBENCH_GH_OWNERS`. The broker posts one only with a token kept for that
+alone: a classic token with the `public_repo` scope and no other, in the
+podman secret `WORKBENCH_GH_UPSTREAM_SECRET` names (`host/workbench help`).
+Without that setting nothing is posted outside the owners. The broker checks
+the token's scopes with GitHub before each post and refuses one that holds
+any other scope. The commands are the ones `upstream_issues` lists in
+`allowlist.json`, `gh issue create`, `comment` and `edit`, each with
+`-R OWNER/REPO` (or the issue's URL) on a public repository, the body
+inline or as `--body-file -`. `comment` and `edit` go to an issue, never a
+pull request (gh takes either by its number), and `edit` changes only an
+issue the token's own account opened. Before posting, the broker reads the
+title and the body and refuses a post holding any of these: a token, key or
+password; an email address other than a GitHub noreply one or one in a
+domain kept for examples (`example.com`, `.test`, `.invalid`); a home or
+session folder path (`/home/NAME`, `/Users/NAME`, `/root`, `/run/user/UID`,
+an agent's worktree); a specific IP address (a range, a loopback address
+and the documentation ranges are fine); a MAC address; an agent attribution
+line; this host's name, unless it is a distribution's default such as
+`fedora` or `localhost`; or any of the words `WORKBENCH_GH_PRIVATE_TERMS`
+lists. Those are patterns, not a reading of the post: a project name, a
+folder outside a home or another detail of your own passes unless you list
+it, so read what an agent posts. A refusal names what it found, never the
+text. Its log line leaves the title and the body out.
+
+The guard (agent-policy, with the owners from `WORKBENCH_GH_OWNERS`) asks
+before such a post in a hardened or a supervised session, so you see it
+first. That is policy, not a boundary: the broker takes the post at every
+level, and what holds at every level is the checks above. An unattended
+session posts without asking, at most `WORKBENCH_GH_UPSTREAM_DAILY` times in
+24 hours (default 3, counted in `${XDG_RUNTIME_DIR}/workbench-gh-state`,
+which only the broker mounts, so the count outlives a broker the host
+removes and starts again, until the host restarts; a post that fails keeps
+its count, since GitHub may have taken it); past that the post is refused
+and left for a person. Every other write outside the owners
+stays refused.
 
 **What the unattended level adds.** `allowlist.unattended.json` adds `gh
 workflow run`, `gh label create` and `edit`, and `gh pr review`, which is

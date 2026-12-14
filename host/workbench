@@ -182,6 +182,21 @@
                           a podman secret (a fine grained token reaches one
                           owner). The others use WORKBENCH_GH_SECRET, which
                           is then needed only while one is left. Default: none
+    WORKBENCH_GH_UPSTREAM_SECRET
+                          the podman secret holding a classic GitHub token
+                          with the public_repo scope alone, which the broker
+                          posts issues with to public repositories outside
+                          WORKBENCH_GH_OWNERS, once it has checked that they
+                          hold nothing private. docs/LAYERS.md, GitHub
+                          access. Default: none, and no such post is made
+    WORKBENCH_GH_UPSTREAM_DAILY
+                          how many of those an unattended session may post
+                          in 24 hours. Default: 3
+    WORKBENCH_GH_PRIVATE_TERMS
+                          words those posts may never hold (host names,
+                          private project names), comma separated, on top of
+                          this host's own name, unless it is a default one
+                          such as fedora. Default: none
     WORKBENCH_SSH_KEY     the private key the ssh-agent holds, best one made
                           for this alone. Default: ~/.ssh/devcontainer/id_ed25519
     WORKBENCH_ADB_SERIAL  the serial of the one Android device the adb broker
@@ -316,7 +331,7 @@ load_config() {
     # Turned off the scan at session end, which no longer runs: a config
     # that still sets it goes on working.
     WORKBENCH_SCRUB) continue ;;
-    WORKBENCH_ROOT | WORKBENCH_TAG | WORKBENCH_TZ | WORKBENCH_VOICE | WORKBENCH_STATUS_COLORS | WORKBENCH_AGENTS | WORKBENCH_ACCOUNTS | WORKBENCH_HISTORY | WORKBENCH_GH_OWNERS | WORKBENCH_GH_SECRET | WORKBENCH_GH_SECRETS | WORKBENCH_SSH_KEY | WORKBENCH_ADB_SERIAL | WORKBENCH_ADB_PACKAGES | WORKBENCH_REGISTRY | WORKBENCH_MIRROR | WORKBENCH_MIRROR_MIN_AGE | WORKBENCH_MIRROR_HEAP | WORKBENCH_DNS | WORKBENCH_SCRUB_HOMES | WORKBENCH_SCRUB_SECRETS | WORKBENCH_SCRUB_QUIET) ;;
+    WORKBENCH_ROOT | WORKBENCH_TAG | WORKBENCH_TZ | WORKBENCH_VOICE | WORKBENCH_STATUS_COLORS | WORKBENCH_AGENTS | WORKBENCH_ACCOUNTS | WORKBENCH_HISTORY | WORKBENCH_GH_OWNERS | WORKBENCH_GH_SECRET | WORKBENCH_GH_SECRETS | WORKBENCH_GH_UPSTREAM_SECRET | WORKBENCH_GH_UPSTREAM_DAILY | WORKBENCH_GH_PRIVATE_TERMS | WORKBENCH_SSH_KEY | WORKBENCH_ADB_SERIAL | WORKBENCH_ADB_PACKAGES | WORKBENCH_REGISTRY | WORKBENCH_MIRROR | WORKBENCH_MIRROR_MIN_AGE | WORKBENCH_MIRROR_HEAP | WORKBENCH_DNS | WORKBENCH_SCRUB_HOMES | WORKBENCH_SCRUB_SECRETS | WORKBENCH_SCRUB_QUIET) ;;
     *) die "unknown setting '${key}' in ${CONFIG}" ;;
     esac
     # Set in the environment, even to nothing, wins over the file.
@@ -543,6 +558,8 @@ RUN="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}"
 GH_DIR="${RUN}/workbench/gh"
 # The gh broker sockets of the levels past hardened, a folder each (gh_dir).
 GH_LEVELS="${RUN}/workbench-gh"
+# What the gh broker keeps between its runs (the upstream post count).
+GH_STATE="${RUN}/workbench-gh-state"
 # The workspaces the egress proxy serves, one file each, which it reads.
 EGRESS_DIR="${RUN}/workbench/egress"
 # A copy of each registration as the proxy last reloaded it, outside the
@@ -565,6 +582,10 @@ REVIEW_LOGIN="${DATA}/review/codex"
 SSH_KEY="${WORKBENCH_SSH_KEY:-${HOME}/.ssh/devcontainer/id_ed25519}"
 GH_SECRET="${WORKBENCH_GH_SECRET:-gh-devcontainer}"
 GH_SECRETS="${WORKBENCH_GH_SECRETS:-}"
+# The token for issue posts outside the owners, if any, and what limits them.
+GH_UPSTREAM_SECRET="${WORKBENCH_GH_UPSTREAM_SECRET:-}"
+GH_UPSTREAM_DAILY="${WORKBENCH_GH_UPSTREAM_DAILY:-3}"
+GH_PRIVATE_TERMS="${WORKBENCH_GH_PRIVATE_TERMS:-}"
 GH_OWNERS="${WORKBENCH_GH_OWNERS:-}"
 # The adb broker's device and the packages it may install; no serial, no
 # broker. Its sockets, a folder per level (adb_dir).
@@ -1781,6 +1802,32 @@ broker_tokens() {
       ;;
     esac
   done
+  # The upstream token, and with it what limits its posts: the daily cap of
+  # an unattended session and the words a post may never hold, this host's
+  # name among them. Without it the broker posts nothing outside the owners.
+  BROKER_UPSTREAM=()
+  [[ "${GH_UPSTREAM_DAILY}" =~ ^[0-9]{1,6}$ ]] ||
+    die "WORKBENCH_GH_UPSTREAM_DAILY: '${GH_UPSTREAM_DAILY}' is not a number of posts"
+  if [ -n "${GH_UPSTREAM_SECRET}" ]; then
+    podman secret exists "${GH_UPSTREAM_SECRET}" ||
+      die "no podman secret ${GH_UPSTREAM_SECRET} (the upstream token); create it: podman secret create ${GH_UPSTREAM_SECRET} <file holding the token>"
+    # A distribution's default host name names no one, and as a term it
+    # would refuse every report that names the distribution.
+    local host terms="${GH_PRIVATE_TERMS}"
+    host="$(uname -n)"
+    case "${host,,}" in
+    # cspell:ignore localdomain archlinux raspberrypi
+    fedora | ubuntu | debian | localhost | localhost.localdomain | archlinux | raspberrypi) ;;
+    *) terms="${terms:+${terms},}${host}" ;;
+    esac
+    # The daily count, in a folder only the broker mounts, so a broker
+    # removed when the last session ends and started again keeps it.
+    mkdir -p "${GH_STATE}"
+    chmod 700 "${GH_STATE}"
+    BROKER_UPSTREAM=(--secret "${GH_UPSTREAM_SECRET},type=env,target=GH_UPSTREAM_TOKEN")
+    BROKER_UPSTREAM+=(-e "GH_BROKER_UPSTREAM_DAILY=${GH_UPSTREAM_DAILY}" -e "GH_BROKER_PRIVATE_TERMS=${terms}")
+    BROKER_UPSTREAM+=(-v "${GH_STATE}:/var/lib/gh-broker:Z" -e GH_BROKER_STATE=/var/lib/gh-broker/upstream-posts)
+  fi
 }
 
 start_broker() {
@@ -1812,7 +1859,7 @@ start_broker() {
     --cap-drop=all --security-opt no-new-privileges --read-only --tmpfs /tmp \
     "${BROKER_SECRETS[@]}" -e GH_BROKER_OWNERS="${GH_OWNERS}" ${BROKER_TOKENS:+-e "GH_BROKER_TOKENS=${BROKER_TOKENS}"} \
     "${mounts[@]}" \
-    -v "${ROOT}:${ROOT}:ro" \
+    -v "${ROOT}:${ROOT}:ro" "${BROKER_UPSTREAM[@]}" \
     "${BROKER_IMAGE}" >/dev/null
 }
 
@@ -2255,6 +2302,7 @@ start_workbench() {
     -v "${KEY_DIR}:/run/workbench-key:ro,z" \
     -v "$(engine_dir "${ws}"):/run/l2-engine" \
     "${voice[@]}" "${level[@]}" \
+    -e AGENT_POLICY_GH_OWNERS="${GH_OWNERS}" \
     -e AGENT_POLICY_MODE="${S_LEVEL:-hardened}" \
     -w "${ws}" \
     --entrypoint catatonit "$(wb_image "$(agent_of "${agent}")")" -- workbench-init >/dev/null

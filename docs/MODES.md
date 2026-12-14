@@ -46,7 +46,9 @@ auto mode (`--permission-mode auto`), as for unattended (below).
 - **Still asks:** what needs a judgment. A release, discarding work,
   pushing straight to `main`, applying infrastructure, `gh api` PUT and
   DELETE, `curl` or `wget` sending data, `git push --tags`, a `kubeseal`
-  argument the guard cannot read, and the `aws s3` writes.
+  argument the guard cannot read, the `aws s3` writes, and any `gh` write
+  to a repository outside your own owners, an issue posted upstream
+  included, as in hardened.
 - **Refused:** whatever hardened refuses. A refusal written beside a part of
   the line the guard cannot read is still a refusal.
 
@@ -84,6 +86,15 @@ would only stall the run, so nothing asks:
   say what it verified; the broker only refuses a blank one. GitHub
   already refuses an approval of the token owner's own pull request, so an
   agent never approves its own work.
+- **Allowed, and checked by the gh broker:** an issue in a public repository
+  outside your own owners (`gh issue create`, `comment` or `edit`), to
+  report a bug found upstream, when the host has set an upstream token. The
+  broker refuses a post holding a credential, an email address, a home or
+  session folder path, a specific IP or MAC address, an attribution line,
+  the host's name or a word you listed, and takes at most
+  `WORKBENCH_GH_UPSTREAM_DAILY` (3) in 24 hours. Those are patterns, so
+  read what an agent posts; docs/LAYERS.md ("GitHub access") says what each
+  covers. Any other write outside your owners is refused.
 - **Refused:** everything else that would ask under hardened. Discarding
   work (`git reset --hard`, `restore`, `clean`), `git worktree remove
   --force`, deleting a tag, pushing straight to `main`, `find -exec`, a
