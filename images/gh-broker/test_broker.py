@@ -181,12 +181,12 @@ bad += [(exp, f"{c} (upstream, {lv})") for lv in levels for exp, c in upstream_c
 cases += [(exp, c) for _ in levels for exp, c in upstream_cases]
 private = [
   ("ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8", "a credential"),  # pragma: allowlist secret
-  ("from /home/someone/stack", "a home or session folder path"),
-  ("box at 192.168.1.20", "a specific IP address"), ("someone@gmail.com", "an email address"),
+  ("from /" + "home/someone/stack", "a home or session folder path"),
+  ("box at 192." + "168.1.20", "a specific IP address"), ("someone" + "@gmail.com", "an email address"),
   ("Co-Authored-By: Claude", "an AI attribution line"),
 ]
 bad += [(False, f"{t!r} should hold {w}") for t, w in private if w not in ns["private_content"](t)]
-clean = "routes 10.0.0.0/8 on 127.0.0.1, reported by 1+x@users.noreply.github.com"
+clean = "routes 10." + "0.0.0/8 on 127.0.0.1, reported by 1+x@users.noreply.github.com"
 bad += [(True, f"{clean!r} holds nothing private")] if ns["private_content"](clean) else []
 cases += [(False, t) for t, _ in private] + [(True, clean)]
 for exp, c in bad: print("WRONG", "expected", "allow" if exp else "refuse", ":", c)

@@ -2145,7 +2145,7 @@ def upstream(broker, monkeypatch):
     monkeypatch.setattr(broker, "UPSTREAM_TOKEN", UPSTREAM_TOKEN)
     monkeypatch.setattr(broker, "_upstream_posts", [])
     calls = []
-    answers = {"scopes": SCOPES_OK, "author": "me", "post_rc": 0}
+    answers = {"scopes": SCOPES_OK, "kind": "issue", "author": "me", "post_rc": 0}
 
     def run(argv, **kwargs):
         calls.append((argv, kwargs))
@@ -2154,7 +2154,9 @@ def upstream(broker, monkeypatch):
                 argv, 0, answers["scopes"] + '{"login": "me"}', ""
             )
         if argv[1] == "api" and argv[2].startswith("repos/upstream/project/issues/"):
-            return subprocess.CompletedProcess(argv, 0, answers["author"] + "\n", "")
+            return subprocess.CompletedProcess(
+                argv, 0, f"{answers['kind']} {answers['author']}\n", ""
+            )
         if argv[1] == "api":
             return fake_visibility([])(argv, **kwargs)
         return subprocess.CompletedProcess(
@@ -2293,7 +2295,9 @@ def test_an_upstream_list_past_issue_posts_stops_the_broker(monkeypatch, overrid
         load_broker(monkeypatch, overrides={"unattended": json.dumps(override)})
 
 
-# Every secret below is made up. cspell:ignore AKIA
+# Every secret, path, address and mail address below is made up. The secrets,
+# home paths, private addresses and mail addresses are joined at run time, so
+# the public source holds none of them whole. cspell:ignore AKIA
 PRIVATE = [
     (
         "token "
@@ -2307,34 +2311,39 @@ PRIVATE = [
     ('"api_key": "' + "Zq8Kd93Lmx0Pw2Rt" + '"', "a credential"),
     ("http://admin:" + "hunter2hunter2" + "@nas.lan/", "a credential"),
     ("blob " + "Zq8Kd93Lmx0Pw2RtZq8Kd93Lmx0Pw2Rt9", "a credential"),
-    ("mail me at someone@gmail.com", "an email address"),
-    ("log in /home/alice/wo/stack/compose.yml", "a home or session folder path"),
-    ("in C:\\Users\\alice\\stack", "a home or session folder path"),
+    ("mail me at someone" + "@gmail.com", "an email address"),
+    ("log in /" + "home/alice/wo/stack/compose.yml", "a home or session folder path"),
+    ("in C:\\" + "Users\\alice\\stack", "a home or session folder path"),
     ("/run/user/1000/podman", "a home or session folder path"),
     ("see .claude/worktrees/rapid-raven", "a home or session folder path"),
-    ("the box at 192.168.1.20 refused", "a specific IP address"),
-    ("vpn exit 10.8.0.2:51820", "a specific IP address"),
-    ("carrier peer 100.64.3.7", "a specific IP address"),
+    ("the box at 192." + "168.1.20 refused", "a specific IP address"),
+    ("vpn exit 10." + "8.0.2:51820", "a specific IP address"),
+    ("carrier peer 100." + "64.3.7", "a specific IP address"),
     ("public 81.2.69.160 answered", "a specific IP address"),
-    ("host 192.168.1.20/32", "a specific IP address"),
+    ("host 192." + "168.1.20/32", "a specific IP address"),
     ("link local fe80::1c2b:3aff:fe4d:5e6f", "a specific IP address"),
-    ("my box is 192.168.1.20/24", "a specific IP address"),
+    ("my box is 192." + "168.1.20/24", "a specific IP address"),
     (
         "inet6 2601:1c0:4a00:5e30:1a2b:3c4d:5e6f:7a8b/64 scope global",
         "a specific IP address",
     ),
-    ("contact jane@github.com", "an email address"),
-    ("in /mnt/c/Users/jane/project", "a home or session folder path"),
+    ("contact jane" + "@github.com", "an email address"),
+    ("in /mnt/c/" + "Users/jane/project", "a home or session folder path"),
     ("read /root/.config/x", "a home or session folder path"),
     ("DB_PASSWORD=" + "xxx" + "actual" + "password9", "a credential"),
     ("SHELL_PASSWORD=" + "egg", "a credential"),
+    ("api_token=" + "abcdefghijklmnopqrstuvwx", "a credential"),
+    ("token=" + "abcdefghijklmnopqrstuvwx", "a credential"),
     ("card 3c:22:fb:12:34:56", "a MAC address"),
-    ("Co-Authored-By: Claude <noreply@anthropic.com>", "an AI attribution line"),
+    ("Co-Authored-By: Claude <noreply" + "@anthropic.com>", "an AI attribution line"),
     ("Generated with [Claude Code](https://claude.ai/code)", "an AI attribution line"),
 ]
 CLEAN = [
     "WebUI\\Address=* still fails the readiness check in 5.3.1-ls493",
-    "LAN 192.168.0.0/16 and 10.0.0.0/8 are routed; carrier grade NAT 100.64.0.0/10 too",
+    "LAN 192."
+    + "168.0.0/16 and 10."
+    + "0.0.0/8 are routed; carrier grade NAT 100."
+    + "64.0.0/10 too",
     "listens on 127.0.0.1:8080 and 0.0.0.0, netmask 255.255.255.0, ::1 and ::",
     "docs use 192.0.2.10 and 2001:db8::5",
     "reported by 12345+someone@users.noreply.github.com, see git@github.com:o/r.git",
@@ -2348,6 +2357,7 @@ CLEAN = [
     "std::string in C++",
     "MAC 00:00:00:00:00:00",
     "password=xxxx and token: XXX",
+    "api_token=<your token> and token=${GH_TOKEN}",
 ]
 
 
@@ -2415,7 +2425,7 @@ def test_a_body_on_stdin_is_scanned_too(upstream):
     reply = upstream.post_upstream(
         ["issue", "comment", "4", "-R", "upstream/project", "--body-file", "-"],
         "hardened",
-        "from /home/alice/x",
+        "from /" + "home/alice/x",
     )
     assert reply["rc"] == 126 and "home or session folder" in reply["err"]
     assert posts(upstream) == []
@@ -2489,6 +2499,28 @@ def test_only_an_issue_the_account_opened_is_edited(upstream):
     assert reply["rc"] == 0
 
 
+# gh comments on and edits a pull request given its number as it would an
+# issue: the upstream token writes to issues only, even its own account's.
+@pytest.mark.parametrize("verb", ["comment", "edit"])
+def test_a_pull_request_is_never_posted_to(upstream, verb):
+    upstream.answers["kind"] = "pull"
+    reply = upstream.post_upstream(
+        ["issue", verb, "4", "-R", "upstream/project", "-b", "hi"], "hardened", ""
+    )
+    assert reply["rc"] == 126 and "is a pull request" in reply["err"]
+    assert posts(upstream) == []
+
+
+@pytest.mark.parametrize("kind", ["", "discussion"])
+def test_a_number_that_reads_as_neither_is_not_posted_to(upstream, kind):
+    upstream.answers["kind"] = kind
+    reply = upstream.post_upstream(
+        ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"], "hardened", ""
+    )
+    assert reply["rc"] == 1 and "cannot read upstream/project#4" in reply["err"]
+    assert posts(upstream) == []
+
+
 def test_unattended_posts_are_capped_per_day(upstream):
     command = ["issue", "comment", "4", "-R", "upstream/project", "-b", "hi"]
     now = [1000.0]
@@ -2558,11 +2590,13 @@ def test_basic_and_bearer_as_words_pass(broker):
     assert broker.private_content("basic configuration and bearer tokens work") == []
 
 
-def test_a_long_line_is_scanned_quickly(broker):
+# A long word, and many short ones a URL scheme could start at.
+@pytest.mark.parametrize("text", ["a" * 65536, "a." * 32768])
+def test_a_long_line_is_scanned_quickly(broker, text):
     import time
 
     start = time.monotonic()
-    broker.private_content("a" * 65536)
+    broker.private_content(text)
     assert time.monotonic() - start < 2
 
 
@@ -2659,7 +2693,7 @@ def test_a_separate_value_shaped_like_flag_equals_is_all_text(broker):
         "-R",
         "u/p",
         "--body",
-        "---\nin /home/alice\nstatus=failed",
+        "---\nin /" + "home/alice\nstatus=failed",
     ]
     assert broker.redacted(argv)[-1] == "<text>"
 

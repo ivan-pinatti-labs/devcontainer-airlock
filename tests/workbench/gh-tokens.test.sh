@@ -101,4 +101,15 @@ WORKBENCH_GH_UPSTREAM_SECRET=gh-upstream WORKBENCH_GH_PRIVATE_TERMS=lab-one run 
 check "a distribution's default host name is no private term" 0 calls \
   "-e GH_BROKER_PRIVATE_TERMS=lab-one "
 
+# The same three settings, from the host's config file.
+stub uname 'echo lab-host'
+mkdir -p "${HOME}/.config/workbench"
+assert "no config file of the test's own is overwritten" test ! -e "${HOME}/.config/workbench/config"
+printf '%s\n' WORKBENCH_GH_UPSTREAM_SECRET=gh-upstream WORKBENCH_GH_UPSTREAM_DAILY=5 \
+  WORKBENCH_GH_PRIVATE_TERMS=lab-one >"${HOME}/.config/workbench/config" # pragma: allowlist secret
+run "${wb}" restart-broker
+check "the config file sets them too" 0 calls \
+  "--secret gh-upstream,type=env,target=GH_UPSTREAM_TOKEN -e GH_BROKER_UPSTREAM_DAILY=5 -e GH_BROKER_PRIVATE_TERMS=lab-one,lab-host "
+rm "${HOME}/.config/workbench/config"
+
 finish

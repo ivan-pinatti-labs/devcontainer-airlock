@@ -877,15 +877,21 @@ the token's scopes with GitHub before each post and refuses one that holds
 any other scope. The commands are the ones `upstream_issues` lists in
 `allowlist.json`, `gh issue create`, `comment` and `edit`, each with
 `-R OWNER/REPO` (or the issue's URL) on a public repository, the body
-inline or as `--body-file -`. `edit` changes only an issue the token's own
-account opened. Before posting, the broker reads the title and the body
-and refuses a post holding anything that could identify a person or a
-machine: a token, key or password, an email address other than a GitHub
-noreply one, a home folder path, a specific IP address (a range, a loopback
-address and the documentation ranges are fine), a MAC address, an agent
-attribution line, this host's name, or any of the words
-`WORKBENCH_GH_PRIVATE_TERMS` lists. A refusal names what it found, never
-the text. Its log line leaves the title and the body out.
+inline or as `--body-file -`. `comment` and `edit` go to an issue, never a
+pull request (gh takes either by its number), and `edit` changes only an
+issue the token's own account opened. Before posting, the broker reads the
+title and the body and refuses a post holding any of these: a token, key or
+password; an email address other than a GitHub noreply one or one in a
+domain kept for examples (`example.com`, `.test`, `.invalid`); a home or
+session folder path (`/home/NAME`, `/Users/NAME`, `/root`, `/run/user/UID`,
+an agent's worktree); a specific IP address (a range, a loopback address
+and the documentation ranges are fine); a MAC address; an agent attribution
+line; this host's name, unless it is a distribution's default such as
+`fedora` or `localhost`; or any of the words `WORKBENCH_GH_PRIVATE_TERMS`
+lists. Those are patterns, not a reading of the post: a project name, a
+folder outside a home or another detail of your own passes unless you list
+it, so read what an agent posts. A refusal names what it found, never the
+text. Its log line leaves the title and the body out.
 
 The guard (agent-policy, with the owners from `WORKBENCH_GH_OWNERS`) asks
 before such a post in a hardened or a supervised session, so you see it

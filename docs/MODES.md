@@ -89,10 +89,12 @@ would only stall the run, so nothing asks:
 - **Allowed, and checked by the gh broker:** an issue in a public repository
   outside your own owners (`gh issue create`, `comment` or `edit`), to
   report a bug found upstream, when the host has set an upstream token. The
-  broker refuses a post holding a secret, a personal detail, a path, a
-  specific IP address or a word you listed, and takes at most
-  `WORKBENCH_GH_UPSTREAM_DAILY` (3) in 24 hours (docs/LAYERS.md, "GitHub
-  access"). Any other write outside your owners is refused.
+  broker refuses a post holding a credential, an email address, a home or
+  session folder path, a specific IP or MAC address, an attribution line,
+  the host's name or a word you listed, and takes at most
+  `WORKBENCH_GH_UPSTREAM_DAILY` (3) in 24 hours. Those are patterns, so
+  read what an agent posts; docs/LAYERS.md ("GitHub access") says what each
+  covers. Any other write outside your owners is refused.
 - **Refused:** everything else that would ask under hardened. Discarding
   work (`git reset --hard`, `restore`, `clean`), `git worktree remove
   --force`, deleting a tag, pushing straight to `main`, `find -exec`, a

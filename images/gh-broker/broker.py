@@ -1141,12 +1141,12 @@ CREDENTIAL = re.compile("|".join([
     r"\bhf_[A-Za-z0-9]{30,}",
     r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
     # A password in a URL: a scheme, then a user and a password before an @.
-    r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@",  # pragma: allowlist secret
+    r"\b[A-Za-z][A-Za-z0-9+.-]{0,31}://[^\s/:@]+:[^\s/@]+@",  # pragma: allowlist secret
     # name = value for a secret's name, unless the value is a placeholder
     # (a value of only * or x, <...>, $VAR, {...}). Three characters are
     # enough to be one.
     r"(?i:(?:password|passwd|pwd|passphrase|api[_-]?key|secret[_-]?key|access[_-]?key"
-    r"|client[_-]?secret|auth[_-]?token|access[_-]?token|private[_-]?key)[\"']?[ \t]*(?::=|:|=)[ \t]*"
+    r"|client[_-]?secret|token|private[_-]?key)[\"']?[ \t]*(?::=|:|=)[ \t]*"
     r"[\"']?(?![*]+(?:[\s\"'<>]|$)|x+(?:[\s\"'<>]|$)|<|\$|\{)[^\s\"'<>]{3,})",
     # A password hash: bcrypt, sha256crypt or sha512crypt, argon2.
     r"\$(?:2[abxy]\$[0-9]{2}\$[./A-Za-z0-9]{53}|[56]\$[./A-Za-z0-9$=]{20,}|argon2(?:id|i|d)\$)",
@@ -1328,17 +1328,25 @@ def upstream_account():
     return login, None
 
 
-def issue_author(repo, number):
-    """The login that opened issue `number` of `repo`, read with the
-    upstream token, or None when it cannot be read."""
+def issue_record(repo, number):
+    """Whether `number` of `repo` is a pull request, and the login that
+    opened it, read with the upstream token, or None when it cannot be
+    read. GitHub numbers issues and pull requests alike, and gh comments on
+    and edits either."""
     try:
         p = gh(
-            ["api", f"repos/{repo}/issues/{number}", "--jq", ".user.login"],
+            [
+                "api", f"repos/{repo}/issues/{number}", "--jq",
+                '(if .pull_request then "pull" else "issue" end) + " " + .user.login',
+            ],
             token=UPSTREAM_TOKEN, capture_output=True, text=True, timeout=30,
         )
     except (subprocess.TimeoutExpired, OSError):
         return None
-    return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
+    kind, _, login = p.stdout.strip().partition(" ")
+    if p.returncode != 0 or kind not in ("issue", "pull") or not login:
+        return None
+    return kind == "pull", login
 
 
 def refused(why):
@@ -1364,11 +1372,14 @@ def post_upstream(argv, level, stdin, clock=time.time):
     login, why = upstream_account()
     if why is not None:
         return refused(why)
-    if command == "issue edit":
-        author = issue_author(repo, number)
-        if author is None:
+    if number is not None:
+        record = issue_record(repo, number)
+        if record is None:
             return {"rc": 1, "out": "", "err": f"gh-broker: cannot read {repo}#{number}\n"}
-        if author.lower() != login.lower():
+        pull, author = record
+        if pull:
+            return refused(f"{repo}#{number} is a pull request; only issues are posted to")
+        if command == "issue edit" and author.lower() != login.lower():
             return refused(f"{repo}#{number} was opened by {author}; only an issue {login} opened is edited")
     slot = None
     if level == "unattended":
