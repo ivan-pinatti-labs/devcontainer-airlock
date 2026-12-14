@@ -165,22 +165,29 @@ args=(run --rm --interactive --user 0:0 --cap-drop=all --cap-add=setuid --cap-ad
 # find it by that name: when the engine has pulled the same image into its
 # own store (a repository's L2 Dockerfile builds on the published one, by
 # digest), the name resolves to that copy, which carries none of the shared
-# copy's tags (#422). The list is searched for the name exactly, since its
-# reference filter also matches longer tags, or for a short name as podman
-# lists a local image of that name, under localhost/. Printed as `image inspect`
+# copy's tags (#422). The list is searched for the name as podman lists it,
+# not with its reference filter alone, which also matches longer tags: with
+# :latest when it has no tag, and under localhost/ when it names no
+# registry, as a local image of that name is. Printed as `image inspect`
 # prints it, with no sha256: in front, so a build's hash of it does not
 # change with the route taken.
 image_id() {
-  local id name
+  local id name w want=("$1") first="${1%%/*}"
+  [[ "${1##*/}" == *[:@]* ]] || want=("$1:latest")
+  if [[ "$1" != */* ]] || [[ "${first}" != *[.:]* && "${first}" != localhost ]]; then
+    want+=("${want[@]/#/localhost/}")
+  fi
   if id="$(podman image inspect --format '{{.Id}}' "$1" 2>/dev/null)"; then
     echo "${id}"
     return
   fi
   while read -r id name; do
-    if [[ "${name}" = "$1" || "${name}" = "localhost/$1" ]]; then
-      echo "${id#sha256:}"
-      return
-    fi
+    for w in "${want[@]}"; do
+      if [[ "${name}" = "${w}" ]]; then
+        echo "${id#sha256:}"
+        return
+      fi
+    done
   done < <(podman images --no-trunc --filter "reference=$1" --format '{{.ID}} {{.Repository}}:{{.Tag}}' 2>/dev/null || true)
   return 1
 }

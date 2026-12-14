@@ -410,6 +410,15 @@ check "and so does one named with --image" 0 calls "--network=none --http-proxy=
 IMAGE_GONE=1 LISTED="sha256:abc localhost/other:2" GIT_TOP="" run "${l2}" --image other:2 ls
 check "a short name matches the local image podman lists under localhost/" 0 calls \
   "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 LISTED="sha256:abc localhost/ghcr.io/example/l2:1" GIT_TOP="" run "${l2}" ls
+check "a name with a registry does not match a local image under localhost/" 0 calls \
+  "--network=none --http-proxy=false ghcr.io/example/l2:1 ls"
+IMAGE_GONE=1 LISTED="sha256:abc localhost/example/l2:latest" GIT_TOP="" run "${l2}" --image localhost/example/l2 ls
+check "a name with no tag matches :latest" 0 calls "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 LISTED="sha256:abc localhost/other:latest" GIT_TOP="" run "${l2}" --image other ls
+check "and a short one, under localhost/" 0 calls "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 LISTED="sha256:abc localhost:5000/other:2" GIT_TOP="" run "${l2}" --image localhost:5000/other:2 ls
+check "a registry with a port is a registry" 0 calls "--network=none --http-proxy=false abc ls"
 IMAGE_GONE=1 LISTED="sha256:dbg ghcr.io/example/l2:1-debug" GIT_TOP="" run "${l2}" ls
 check "one listed only under a longer tag is not taken for it" 0 calls \
   "--network=none --http-proxy=false ghcr.io/example/l2:1 ls"
