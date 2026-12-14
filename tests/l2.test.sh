@@ -4,8 +4,9 @@
 # for a scratch repository (GIT_TOP, GIT_COMMON, GIT_DIR_OF; no GIT_TOP is
 # no repository), and podman logs each call, answers `image inspect` from
 # BASE_ID and HAVE_LABEL, `image exists` as false when IMAGE_GONE is set,
-# lists LISTED_ID as the image list's ID, fails a build when BUILD_FAILS is
-# set, and in a run does whatever RUN_DOES says, exiting RUN_STATUS.
+# lists LISTED ("ID NAME" lines) as the image list, fails a build when
+# BUILD_FAILS is set, and in a run does whatever RUN_DOES says, exiting
+# RUN_STATUS.
 # shellcheck source=tests/shell-test-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/shell-test-lib.sh"
 
@@ -38,7 +39,7 @@ case "$1 $2" in
       *) [ -n "${HAVE_LABEL:-}" ] || exit 125; echo "${HAVE_LABEL}" ;;
     esac ;;
   "image exists") [ -z "${IMAGE_GONE:-}" ] ;;
-  "images --no-trunc") [ -z "${LISTED_ID:-}" ] || echo "${LISTED_ID}" ;;
+  "images --no-trunc") [ -z "${LISTED:-}" ] || printf "%s\n" "${LISTED}" ;;
   "build "*) [ -z "${BUILD_FAILS:-}" ] || exit 1 ;;
   "run "*) eval "${RUN_DOES:-}"; exit "${RUN_STATUS:-0}" ;;
 esac'
@@ -144,10 +145,12 @@ check "a build without the base fails, saying where to get it" 1 err \
   "l2: ghcr.io/example/l2:1 is not in the engine; on the host, host/workbench load-l2 copies it in"
 BASE_ID=abc BUILD_FAILS=1 run "${l2}" true
 check "any other failed build fails" 1 calls "podman build"
-LISTED_ID=sha256:abc HAVE_LABEL="${want}" run "${l2}" true
-refute "a base only the image list has (#422) is the same base" "podman build"
-LISTED_ID=sha256:abc BUILD_FAILS=1 run "${l2}" true
-assert "and is no missing base" sh -c '! grep -qF "load-l2" "$1"' _ "${__scratch}/err"
+LISTED="sha256:abc ghcr.io/example/l2:1" HAVE_LABEL="${want}" RUN_STATUS=5 run "${l2}" true
+check "a base only the image list has (#422) is the same base, and the run goes on" 5 calls "${own} true"
+refute "not built again" "podman build"
+LISTED="sha256:abc ghcr.io/example/l2:1" BUILD_FAILS=1 run "${l2}" true
+check "a failed build on such a base still fails" 1 calls "podman build"
+assert "and does not call the base missing" sh -c '! grep -qF "load-l2" "$1"' _ "${__scratch}/err"
 refute "before running" "podman run"
 rm -r "${repo}/.devcontainer/l2"
 
@@ -398,9 +401,15 @@ GIT_TOP="" RUN_STATUS=6 run "${l2}" ls
 check "outside a repository, the current directory is the tree" 6 calls \
   "-v ${__scratch}/work:${__scratch}/work:rw -v l2-home-work:/root -w ${__scratch}/work"
 
-IMAGE_GONE=1 LISTED_ID=sha256:abc GIT_TOP="" run "${l2}" ls
+IMAGE_GONE=1 LISTED=$'sha256:dbg ghcr.io/example/l2:1-debug\nsha256:abc ghcr.io/example/l2:1' GIT_TOP="" run "${l2}" ls
 check "an L2 image podman lists but cannot find by name (#422) runs by ID" 0 calls \
   "--network=none --http-proxy=false abc ls"
+refute "the ID listed under its exact name, not a longer tag's" "--http-proxy=false dbg ls"
+IMAGE_GONE=1 LISTED="sha256:abc other:2" GIT_TOP="" run "${l2}" --image other:2 ls
+check "and so does one named with --image" 0 calls "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 LISTED="sha256:dbg ghcr.io/example/l2:1-debug" GIT_TOP="" run "${l2}" ls
+check "one listed only under a longer tag is not taken for it" 0 calls \
+  "--network=none --http-proxy=false ghcr.io/example/l2:1 ls"
 IMAGE_GONE=1 GIT_TOP="" run "${l2}" ls
 check "and one it has nowhere by name, for podman to say so" 0 calls \
   "--network=none --http-proxy=false ghcr.io/example/l2:1 ls"
