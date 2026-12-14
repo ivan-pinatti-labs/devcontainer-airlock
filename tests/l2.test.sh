@@ -3,8 +3,9 @@
 # Tests for images/workbench/bin/l2. git and podman are stubs: git answers
 # for a scratch repository (GIT_TOP, GIT_COMMON, GIT_DIR_OF; no GIT_TOP is
 # no repository), and podman logs each call, answers `image inspect` from
-# BASE_ID and HAVE_LABEL, fails a build when BUILD_FAILS is set, and in a
-# run does whatever RUN_DOES says, exiting RUN_STATUS.
+# BASE_ID and HAVE_LABEL, `image exists` as false when IMAGE_GONE is set,
+# lists LISTED_ID as the image list's ID, fails a build when BUILD_FAILS is
+# set, and in a run does whatever RUN_DOES says, exiting RUN_STATUS.
 # shellcheck source=tests/shell-test-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/shell-test-lib.sh"
 
@@ -36,6 +37,8 @@ case "$1 $2" in
       *.Id*) [ -n "${BASE_ID:-}" ] || exit 125; echo "${BASE_ID}" ;;
       *) [ -n "${HAVE_LABEL:-}" ] || exit 125; echo "${HAVE_LABEL}" ;;
     esac ;;
+  "image exists") [ -z "${IMAGE_GONE:-}" ] ;;
+  "images --no-trunc") [ -z "${LISTED_ID:-}" ] || echo "${LISTED_ID}" ;;
   "build "*) [ -z "${BUILD_FAILS:-}" ] || exit 1 ;;
   "run "*) eval "${RUN_DOES:-}"; exit "${RUN_STATUS:-0}" ;;
 esac'
@@ -141,6 +144,10 @@ check "a build without the base fails, saying where to get it" 1 err \
   "l2: ghcr.io/example/l2:1 is not in the engine; on the host, host/workbench load-l2 copies it in"
 BASE_ID=abc BUILD_FAILS=1 run "${l2}" true
 check "any other failed build fails" 1 calls "podman build"
+LISTED_ID=sha256:abc HAVE_LABEL="${want}" run "${l2}" true
+refute "a base only the image list has (#422) is the same base" "podman build"
+LISTED_ID=sha256:abc BUILD_FAILS=1 run "${l2}" true
+assert "and is no missing base" sh -c '! grep -qF "load-l2" "$1"' _ "${__scratch}/err"
 refute "before running" "podman run"
 rm -r "${repo}/.devcontainer/l2"
 
@@ -390,6 +397,15 @@ cd "${__scratch}/work"
 GIT_TOP="" RUN_STATUS=6 run "${l2}" ls
 check "outside a repository, the current directory is the tree" 6 calls \
   "-v ${__scratch}/work:${__scratch}/work:rw -v l2-home-work:/root -w ${__scratch}/work"
+
+IMAGE_GONE=1 LISTED_ID=sha256:abc GIT_TOP="" run "${l2}" ls
+check "an L2 image podman lists but cannot find by name (#422) runs by ID" 0 calls \
+  "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 GIT_TOP="" run "${l2}" ls
+check "and one it has nowhere by name, for podman to say so" 0 calls \
+  "--network=none --http-proxy=false ghcr.io/example/l2:1 ls"
+GIT_TOP="" run "${l2}" ls
+refute "one it finds by name is not looked for in the list" "podman images"
 
 GIT_TOP="" L2_IMAGE="" run "${l2}" ls
 check "and with no image anywhere it says so" 1 err "l2: no image, set L2_IMAGE or .devcontainer/l2-image"
