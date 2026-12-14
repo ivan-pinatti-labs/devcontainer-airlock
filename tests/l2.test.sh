@@ -4,7 +4,8 @@
 # for a scratch repository (GIT_TOP, GIT_COMMON, GIT_DIR_OF; no GIT_TOP is
 # no repository), and podman logs each call, answers `image inspect` from
 # BASE_ID and HAVE_LABEL, `image exists` as false when IMAGE_GONE is set,
-# lists LISTED ("ID NAME" lines) as the image list, fails a build when
+# lists LISTED ("ID NAME" lines) as the image list (failing it when
+# LIST_FAILS is set), fails a build when
 # BUILD_FAILS is set, and in a run does whatever RUN_DOES says, exiting
 # RUN_STATUS.
 # shellcheck source=tests/shell-test-lib.sh
@@ -39,7 +40,9 @@ case "$1 $2" in
       *) [ -n "${HAVE_LABEL:-}" ] || exit 125; echo "${HAVE_LABEL}" ;;
     esac ;;
   "image exists") [ -z "${IMAGE_GONE:-}" ] ;;
-  "images --no-trunc") [ -z "${LISTED:-}" ] || printf "%s\n" "${LISTED}" ;;
+  "images --no-trunc")
+    [ -z "${LIST_FAILS:-}" ] || exit 125
+    [ -z "${LISTED:-}" ] || printf "%s\n" "${LISTED}" ;;
   "build "*) [ -z "${BUILD_FAILS:-}" ] || exit 1 ;;
   "run "*) eval "${RUN_DOES:-}"; exit "${RUN_STATUS:-0}" ;;
 esac'
@@ -145,13 +148,18 @@ check "a build without the base fails, saying where to get it" 1 err \
   "l2: ghcr.io/example/l2:1 is not in the engine; on the host, host/workbench load-l2 copies it in"
 BASE_ID=abc BUILD_FAILS=1 run "${l2}" true
 check "any other failed build fails" 1 calls "podman build"
+refute "before running" "podman run"
 LISTED="sha256:abc ghcr.io/example/l2:1" HAVE_LABEL="${want}" RUN_STATUS=5 run "${l2}" true
 check "a base only the image list has (#422) is the same base, and the run goes on" 5 calls "${own} true"
 refute "not built again" "podman build"
 LISTED="sha256:abc ghcr.io/example/l2:1" BUILD_FAILS=1 run "${l2}" true
 check "a failed build on such a base still fails" 1 calls "podman build"
 assert "and does not call the base missing" sh -c '! grep -qF "load-l2" "$1"' _ "${__scratch}/err"
-refute "before running" "podman run"
+refute "nor runs" "podman run"
+L2_IMAGE="" RUN_STATUS=5 run "${l2}" true
+check "with no L2_IMAGE, a repository's own image is still built" 5 calls "podman build"
+check "and run" 5 calls "${own} true"
+refute "with no base looked for" "podman images"
 rm -r "${repo}/.devcontainer/l2"
 
 run "${l2}" --engine true
@@ -410,6 +418,12 @@ check "and so does one named with --image" 0 calls "--network=none --http-proxy=
 IMAGE_GONE=1 LISTED="sha256:abc localhost/other:2" GIT_TOP="" run "${l2}" --image other:2 ls
 check "a short name matches the local image podman lists under localhost/" 0 calls \
   "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 LISTED="sha256:abc localhost/example/l2:2" GIT_TOP="" run "${l2}" --image example/l2:2 ls
+check "so does a namespaced one, whose first part is no registry" 0 calls \
+  "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 LIST_FAILS=1 GIT_TOP="" run "${l2}" ls
+check "an image list that fails leaves the name, for podman to say why" 0 calls \
+  "--network=none --http-proxy=false ghcr.io/example/l2:1 ls"
 IMAGE_GONE=1 LISTED="sha256:abc localhost/ghcr.io/example/l2:1" GIT_TOP="" run "${l2}" ls
 check "a name with a registry does not match a local image under localhost/" 0 calls \
   "--network=none --http-proxy=false ghcr.io/example/l2:1 ls"
