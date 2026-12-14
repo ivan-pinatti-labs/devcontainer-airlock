@@ -144,6 +144,7 @@
     "getent",
     "getheader",
     "getheaders",
+    "getpid",
     "getresponse",
     "GHSA",
     "gitdir",

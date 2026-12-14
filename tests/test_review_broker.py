@@ -320,14 +320,20 @@ def test_a_timeout_kills_what_the_reviewer_started(env, monkeypatch):
 
 def gone(pid, wait=2.0):
     """Whether process pid has exited (or is a zombie), looking for wait
-    seconds at most."""
+    seconds at most. Signal 0 asks this PID namespace. /proc can belong to
+    another one (a container a rootless engine nested in a container starts
+    gets the engine's), where the same number is an unrelated process, so it
+    is read for the zombie state only when it is this namespace's."""
+    ours = os.readlink("/proc/self") == str(os.getpid())
     end = time.monotonic() + wait
     while True:
         try:
-            with open(f"/proc/{pid}/stat") as f:
-                if f.read().rsplit(")", 1)[1].split()[0] == "Z":
-                    return True
-        except FileNotFoundError:
+            os.kill(pid, 0)
+            if ours:
+                with open(f"/proc/{pid}/stat") as f:
+                    if f.read().rsplit(")", 1)[1].split()[0] == "Z":
+                        return True
+        except ProcessLookupError, FileNotFoundError:
             return True
         if time.monotonic() >= end:
             return False
