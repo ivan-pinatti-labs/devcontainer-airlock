@@ -84,6 +84,25 @@ run "${wb}" restart-proxy
 check "a proxy slow to accept connections is waited for" 0 out "workbench: egress proxy restarted"
 assert "looking again until it does" test "$(grep -c 'podman logs egress-proxy' "${STUB_LOG}")" -eq 3
 unrule
+# One whose log goes on well past the line, more than a pipe holds: read
+# through a pipe to grep -q, that failed every look, under pipefail.
+rule 'logs egress-proxy' 'echo "Accepting HTTP Socket connections"; head -c 1048576 /dev/zero | tr "\0" x; echo'
+run "${wb}" restart-proxy
+check "a proxy whose log goes on past the line is seen to accept" 0 out "workbench: egress proxy restarted"
+assert "at the first look" test "$(grep -c 'podman logs egress-proxy' "${STUB_LOG}")" -eq 1
+unrule
+# A log read that fails is no answer, whatever it printed before failing.
+rm -f "${PODMAN_STATE}/looks"
+# shellcheck disable=SC2016 # expanded when the rule runs
+rule 'logs egress-proxy' '
+n="$(cat "${PODMAN_STATE}/looks" 2>/dev/null || echo 0)"
+echo $((n + 1)) >"${PODMAN_STATE}/looks"
+echo "Accepting HTTP Socket connections"
+[ "${n}" -ge 1 ]'
+run "${wb}" restart-proxy
+check "a log read that fails is looked at again" 0 out "workbench: egress proxy restarted"
+assert "not taken at its word" test "$(grep -c 'podman logs egress-proxy' "${STUB_LOG}")" -eq 2
+unrule
 rm "${PODMAN_STATE}/start-logs/egress-proxy" "${PODMAN_STATE}/looks"
 run "${wb}" restart-proxy
 check "with no workspace, it serves nothing yet" 0 out "workbench: egress proxy restarted, serving: nothing yet"

@@ -166,30 +166,58 @@ args=(run --rm --interactive --user 0:0 --cap-drop=all --cap-add=setuid --cap-ad
 # own store (a repository's L2 Dockerfile builds on the published one, by
 # digest), the name resolves to that copy, which carries none of the shared
 # copy's tags (#422). The list is searched for the name as podman lists it,
-# not with its reference filter alone, which also matches longer tags: with
-# :latest when it has no tag, and under localhost/ when it names no
-# registry, as a local image of that name is. Printed as `image inspect`
-# prints it, with no sha256: in front, so a build's hash of it does not
-# change with the route taken.
+# not with its reference filter alone, which also matches longer tags and
+# other registries: with :latest when it has no tag, and Docker Hub's under
+# library/ when it is a single name (debian:13 is docker.io/library/debian:13,
+# however Docker Hub is named). A name with no registry is one podman
+# resolves through its short-name aliases first (debian is Docker Hub's,
+# measured), then under localhost/, and l2 cannot read those aliases: so
+# it is taken only when every image listed under its last name, whatever
+# the registry or namespace, is the same one, and that one is listed under
+# it locally or as Docker Hub's. Where they differ, the choice is podman's,
+# and the name is left to it. Printed as
+# `image inspect` prints it, with no sha256: in front, so a build's hash of
+# it does not change with the route taken.
 image_id() {
-  local id name w want=("$1") first="${1%%/*}"
-  [[ "${1##*/}" == *[:@]* ]] || want=("$1:latest")
+  local id name reg rest filter listing want="$1" first="${1%%/*}" short="" ids="" known=""
+  [[ "${1##*/}" == *[:@]* ]] || want="$1:latest"
   if [[ "$1" != */* ]] || [[ "${first}" != *[.:]* && "${first}" != localhost ]]; then
-    want+=("${want[@]/#/localhost/}")
+    short=1
+  elif [[ "${first}" = docker.io ]]; then
+    want="${want#docker.io/}"
   fi
   if id="$(podman image inspect --format '{{.Id}}' "$1" 2>/dev/null)"; then
     echo "${id}"
     return
   fi
+  # Whole, or not at all: a listing cut short could hide the image that
+  # makes a short name ambiguous. A short name is listed by its last name:
+  # podman's filter on example/l2 leaves out quay.io/acme/l2 (measured).
+  filter="$1"
+  [[ -z "${short}" ]] || filter="${1##*/}"
+  listing="$(podman images --no-trunc --filter "reference=${filter}" --format '{{.ID}} {{.Repository}}:{{.Tag}}' 2>/dev/null)" ||
+    return 1
   while read -r id name; do
-    for w in "${want[@]}"; do
-      if [[ "${name}" = "${w}" ]]; then
-        echo "${id#sha256:}"
-        return
-      fi
-    done
-  done < <(podman images --no-trunc --filter "reference=$1" --format '{{.ID}} {{.Repository}}:{{.Tag}}' 2>/dev/null || true)
-  return 1
+    [[ -n "${name}" ]] || continue
+    reg="${name%%/*}"
+    rest="${name#*/}"
+    [[ "${reg}" != docker.io || "${want}" == */* ]] || rest="${rest#library/}"
+    if [[ -n "${short}" ]]; then
+      # Every image under the same last name has a say, whatever its
+      # registry or namespace: an alias can lead podman to any of them.
+      [[ "${name##*/}" = "${want##*/}" ]] || continue
+      if [[ "${rest}" = "${want}" ]] && [[ "${reg}" = localhost || "${reg}" = docker.io ]]; then known=1; fi
+    elif [[ "${first}" = docker.io ]]; then
+      [[ "${reg}" = docker.io && "${rest}" = "${want}" ]] || continue
+      known=1
+    else
+      [[ "${name}" = "${want}" ]] || continue
+      known=1
+    fi
+    [[ " ${ids} " == *" ${id} "* ]] || ids="${ids:+${ids} }${id}"
+  done <<<"${listing}"
+  [[ -n "${known}" && "${ids}" != *" "* ]] || return 1
+  echo "${ids#sha256:}"
 }
 
 if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
