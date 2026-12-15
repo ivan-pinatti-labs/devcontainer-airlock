@@ -179,7 +179,7 @@ args=(run --rm --interactive --user 0:0 --cap-drop=all --cap-add=setuid --cap-ad
 # `image inspect` prints it, with no sha256: in front, so a build's hash of
 # it does not change with the route taken.
 image_id() {
-  local id name reg rest listing want="$1" first="${1%%/*}" short="" ids="" known=""
+  local id name reg rest filter listing want="$1" first="${1%%/*}" short="" ids="" known=""
   [[ "${1##*/}" == *[:@]* ]] || want="$1:latest"
   if [[ "$1" != */* ]] || [[ "${first}" != *[.:]* && "${first}" != localhost ]]; then
     short=1
@@ -191,8 +191,11 @@ image_id() {
     return
   fi
   # Whole, or not at all: a listing cut short could hide the image that
-  # makes a short name ambiguous.
-  listing="$(podman images --no-trunc --filter "reference=$1" --format '{{.ID}} {{.Repository}}:{{.Tag}}' 2>/dev/null)" ||
+  # makes a short name ambiguous. A short name is listed by its last name:
+  # podman's filter on example/l2 leaves out quay.io/acme/l2 (measured).
+  filter="$1"
+  [[ -z "${short}" ]] || filter="${1##*/}"
+  listing="$(podman images --no-trunc --filter "reference=${filter}" --format '{{.ID}} {{.Repository}}:{{.Tag}}' 2>/dev/null)" ||
     return 1
   while read -r id name; do
     [[ -n "${name}" ]] || continue

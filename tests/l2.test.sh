@@ -429,9 +429,21 @@ check "a single short name matches Docker Hub's, under library/" 0 calls \
 IMAGE_GONE=1 LISTED="sha256:abc docker.io/example/l2:2" GIT_TOP="" run "${l2}" --image example/l2:2 ls
 check "a namespaced one, Docker Hub's under its namespace" 0 calls \
   "--network=none --http-proxy=false abc ls"
+# podman's filter on example/l2:2 would leave out quay.io/acme/l2:2.
+check "listed by its last name, so every namespace shows" 0 calls \
+  "podman images --no-trunc --filter reference=l2:2"
+IMAGE_GONE=1 LISTED=$'sha256:abc docker.io/library/debian:13-slim\nsha256:xyz localhost/other:latest' GIT_TOP="" \
+  run "${l2}" --image debian:13-slim ls
+check "short names ignore different final names" 0 calls "--network=none --http-proxy=false abc ls"
 IMAGE_GONE=1 LISTED="sha256:abc docker.io/library/debian:latest" GIT_TOP="" run "${l2}" --image docker.io/debian ls
 check "Docker Hub named without library/ is listed with it" 0 calls \
   "--network=none --http-proxy=false abc ls"
+check "a name with a registry is listed by that name" 0 calls \
+  "podman images --no-trunc --filter reference=docker.io/debian"
+IMAGE_GONE=1 GIT_TOP="" \
+  LISTED=$'sha256:ghc ghcr.io/library/debian:latest\nsha256:oth docker.io/library/other:latest\nsha256:abc docker.io/library/debian:latest' \
+  run "${l2}" --image docker.io/debian ls
+check "qualified Docker Hub names pass over rows of other names" 0 calls "--network=none --http-proxy=false abc ls"
 IMAGE_GONE=1 LISTED=$'sha256:abc docker.io/library/other:2\nsha256:abc localhost/other:2' GIT_TOP="" \
   run "${l2}" --image other:2 ls
 check "a short name listed local and Docker Hub's, one image, is that image" 0 calls \
