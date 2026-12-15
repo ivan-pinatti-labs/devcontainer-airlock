@@ -5,7 +5,8 @@
 # no repository), and podman logs each call, answers `image inspect` from
 # BASE_ID and HAVE_LABEL, `image exists` as false when IMAGE_GONE is set,
 # lists LISTED ("ID NAME" lines) as the image list (failing it when
-# LIST_FAILS is set), fails a build when
+# LIST_FAILS is set, or after listing it when LIST_FAILS_LATE is), fails
+# a build when
 # BUILD_FAILS is set, and in a run does whatever RUN_DOES says, exiting
 # RUN_STATUS.
 # shellcheck source=tests/shell-test-lib.sh
@@ -42,7 +43,8 @@ case "$1 $2" in
   "image exists") [ -z "${IMAGE_GONE:-}" ] ;;
   "images --no-trunc")
     [ -z "${LIST_FAILS:-}" ] || exit 125
-    [ -z "${LISTED:-}" ] || printf "%s\n" "${LISTED}" ;;
+    [ -z "${LISTED:-}" ] || printf "%s\n" "${LISTED}"
+    [ -z "${LIST_FAILS_LATE:-}" ] || exit 125 ;;
   "build "*) [ -z "${BUILD_FAILS:-}" ] || exit 1 ;;
   "run "*) eval "${RUN_DOES:-}"; exit "${RUN_STATUS:-0}" ;;
 esac'
@@ -445,6 +447,14 @@ check "a different one under another registry too" 0 calls \
   "--network=none --http-proxy=false other:2 ls"
 IMAGE_GONE=1 LISTED="sha256:qua quay.io/other:2" GIT_TOP="" run "${l2}" --image other:2 ls
 check "one only under another registry, which only an alias could reach, is not taken" 0 calls \
+  "--network=none --http-proxy=false other:2 ls"
+IMAGE_GONE=1 LISTED=$'sha256:abc docker.io/library/tools:1\nsha256:qua quay.io/acme/tools:1' GIT_TOP="" \
+  run "${l2}" --image tools:1 ls
+check "nor one with another image under the same last name in another namespace" 0 calls \
+  "--network=none --http-proxy=false tools:1 ls"
+IMAGE_GONE=1 LIST_FAILS_LATE=1 LISTED="sha256:abc docker.io/library/other:2" GIT_TOP="" \
+  run "${l2}" --image other:2 ls
+check "nor one from a listing that failed partway" 0 calls \
   "--network=none --http-proxy=false other:2 ls"
 IMAGE_GONE=1 LISTED="sha256:abc docker.io/example/l2:2" GIT_TOP="" run "${l2}" --image docker.io/example/l2:2 ls
 check "Docker Hub named with a namespace is that name" 0 calls \
