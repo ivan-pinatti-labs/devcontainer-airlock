@@ -375,7 +375,8 @@ created from `ivan-pinatti-labs/github-template` has all of this already.
 A repository adds what its hooks and tests need on top of the shared L2
 image in `.devcontainer/l2/Dockerfile`. `l2` builds that image in the engine
 (behind the egress proxy) the first time it is needed, and again whenever the
-file changes, so there is no build step to remember. It opts in to more for its engine in
+file or the shared L2 image it builds on changes, so there is no build step to
+remember. It opts in to more for its engine in
 `.devcontainer/workbench-profile`, one name per line, from a fixed list
 (`host/workbench --help`): `nested-network` for tests whose containers talk
 to each other, `hooks-engine` for hooks that build or start containers,
@@ -505,6 +506,17 @@ outlive their engines, may hold containers and images that still need its
 layers. To reclaim the space, with every workspace down, remove the
 `l2-store` volume together with the `l2-engine-*` volumes; the next `up`
 fills the store again and repository L2 images are rebuilt on first use.
+
+An engine can hold the same image twice: a repository's L2 Dockerfile
+builds on the published L2 image by digest, so the engine pulls it into its
+own store, and when that digest is the image the host tagged, the shared
+copy and the engine's own have one ID. podman then resolves the name to
+the engine's copy, which has none of the shared tags, and answers "image
+not known" for `localhost/airlock-l2:local` while still listing it. `l2`
+falls back to the image list in that case and runs the image by its ID,
+for the image a run uses and for the base a repository build hashes (#422).
+A repository L2 image built while the tag could not be found hashed no
+base, so it is rebuilt once, on its next use after that fix.
 
 ### pre-commit
 

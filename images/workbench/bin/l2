@@ -160,6 +160,38 @@ name="l2-$(od -An -N8 -tx8 /dev/urandom | tr -d ' ')"
 args=(run --rm --interactive --user 0:0 --cap-drop=all --cap-add=setuid --cap-add=setgid --security-opt no-new-privileges --name "${name}")
 [[ -t 0 ]] && [[ -t 1 ]] && args+=(--tty)
 
+# The ID of image $1, by name or else from the image list. An engine that
+# shares the L2 store can list a shared image under its tag and still not
+# find it by that name: when the engine has pulled the same image into its
+# own store (a repository's L2 Dockerfile builds on the published one, by
+# digest), the name resolves to that copy, which carries none of the shared
+# copy's tags (#422). The list is searched for the name as podman lists it,
+# not with its reference filter alone, which also matches longer tags: with
+# :latest when it has no tag, and under localhost/ when it names no
+# registry, as a local image of that name is. Printed as `image inspect`
+# prints it, with no sha256: in front, so a build's hash of it does not
+# change with the route taken.
+image_id() {
+  local id name w want=("$1") first="${1%%/*}"
+  [[ "${1##*/}" == *[:@]* ]] || want=("$1:latest")
+  if [[ "$1" != */* ]] || [[ "${first}" != *[.:]* && "${first}" != localhost ]]; then
+    want+=("${want[@]/#/localhost/}")
+  fi
+  if id="$(podman image inspect --format '{{.Id}}' "$1" 2>/dev/null)"; then
+    echo "${id}"
+    return
+  fi
+  while read -r id name; do
+    for w in "${want[@]}"; do
+      if [[ "${name}" = "${w}" ]]; then
+        echo "${id#sha256:}"
+        return
+      fi
+    done
+  done < <(podman images --no-trunc --filter "reference=$1" --format '{{.ID}} {{.Repository}}:{{.Tag}}' 2>/dev/null || true)
+  return 1
+}
+
 if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   common="$(git rev-parse --path-format=absolute --git-common-dir)"
   gitdir="$(git rev-parse --path-format=absolute --git-dir)"
@@ -247,7 +279,8 @@ if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
   # it builds on has changed since.
   dockerfile="${top}/.devcontainer/l2/Dockerfile"
   if [[ -n "${image}" ]] && [[ -f "${dockerfile}" ]] && [[ "${image}" = "localhost/airlock-l2-${key//[^A-Za-z0-9_.-]/_}:local" ]]; then
-    base_id="$(podman image inspect --format '{{.Id}}' "${L2_IMAGE:-}" 2>/dev/null || true)"
+    base_id=""
+    [[ -z "${L2_IMAGE:-}" ]] || base_id="$(image_id "${L2_IMAGE}" || true)"
     want="$({
       cat "${dockerfile}"
       echo "${base_id}"
@@ -268,6 +301,12 @@ else
   key="$(basename "${top}")"
 fi
 image="${image:-${L2_IMAGE:?l2: no image, set L2_IMAGE or .devcontainer/l2-image}}"
+# By name while podman finds it by name, so a run shows which image it used;
+# by ID when only the list has it, whichever way it was named. Missing from
+# both, the name again, for podman to pull or say so.
+if ! podman image exists "${image}" 2>/dev/null; then
+  id="$(image_id "${image}")" && image="${id}"
+fi
 
 args+=(-v "l2-home-${key//[^A-Za-z0-9_.-]/_}:/root" -w "${PWD}")
 
