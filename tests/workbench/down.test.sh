@@ -147,6 +147,37 @@ check "and the ones after it still are" 1 calls \
   "podman exec l2-engine-s-one podman untag sha256:old localhost/airlock-l2:local"
 gone l2-engine-s-broken l2-engine-s-closing
 
+# Each other step that fails is named too, and ends that engine's turn
+# there, with a second image still to do (so a later success cannot hide
+# it): reading its mounts, dropping the tag of its own copy, and copying into an
+# engine from before the shared store.
+image localhost/airlock-l2-extra:local sha256:extra
+for e in l2-engine-s-blind l2-engine-s-held; do
+  mkdir -p "${PODMAN_STATE}/ctr/${e}"
+  echo l2-store >"${PODMAN_STATE}/ctr/${e}/mounts"
+  printf '%s\n' 'false sha256:old localhost/airlock-l2:local' 'false sha256:older localhost/airlock-l2-extra:local' \
+    >"${PODMAN_STATE}/ctr/${e}/own-images"
+  container "${e}" running workbench.engine="${app}"
+done
+container l2-engine-s-aged running workbench.engine="${app}"
+rule 'inspect --format *Mounts* l2-engine-s-blind' 'exit 125'
+rule 'exec l2-engine-s-held podman untag *' 'exit 125'
+rule 'exec -i l2-engine-s-aged podman load*' 'exit 125'
+L2_EXTRA_IMAGES=localhost/airlock-l2-extra:local run "${wb}" load-l2 "${app}"
+unrule
+check "an engine whose mounts, untag or copy fails is named" 1 err \
+  "workbench: the shared L2 store is filled, but these L2 engines could not be brought in line with it:"
+assert "each of them" grep -qxF \
+  "workbench: the shared L2 store is filled, but these L2 engines could not be brought in line with it: l2-engine-s-aged l2-engine-s-blind l2-engine-s-held" \
+  "${__scratch}/err"
+refute "one whose mounts cannot be read is not taken for an older one" "podman exec -i l2-engine-s-blind"
+refute "a failed untag ends its turn" "podman exec l2-engine-s-held podman untag sha256:older"
+refute "and so does a failed copy" \
+  "podman exec l2-engine-s-aged podman image inspect --format {{.Id}} localhost/airlock-l2-extra:local"
+check "and the engines after them are still brought in line" 1 calls \
+  "podman exec l2-engine-s-one podman untag sha256:old localhost/airlock-l2:local"
+gone l2-engine-s-aged l2-engine-s-blind l2-engine-s-held
+
 run "${wb}" load-l2 "${app}"
 refute "and nothing when it is there" "podman save"
 
