@@ -2817,7 +2817,7 @@ cmd_remote() {
 # engine of the workspace in line with it: the one `up` starts and each
 # session's (both labeled with the workspace).
 cmd_load_l2() {
-  local ws engines name state found=""
+  local ws engines name state found="" failed=""
   ws="$(workspace "${1:-}")"
   lock_state
   fill_l2_store
@@ -2825,15 +2825,30 @@ cmd_load_l2() {
     die "the shared L2 store is filled, but the L2 engines could not be listed to bring them in line"
   while read -r name state _; do
     [ "${state}" = running ] || continue
-    # Asked again just before: a session's engine stops with its session,
-    # and one gone since the listing would look like an engine from before
-    # the shared store, whose copy then fails and stops the rest.
-    running_now "${name}" || continue
-    sync_l2_engine "${name}"
+    # A session's engine stops with its session, at any time: one stopped
+    # or gone since the listing is passed over, before its turn or during
+    # it, and one still running that fails is named once the rest are done.
+    stopped "${name}" && continue
     found=1
+    sync_l2_engine "${name}" && continue
+    stopped "${name}" || failed="${failed} ${name}"
   done <<<"${engines}"
   [ -n "${found}" ] || echo "workbench: no L2 engine running for ${ws}; the next one started reads the shared store"
+  [ -z "${failed}" ] || die "the shared L2 store is filled, but these L2 engines could not be brought in line with it:${failed}"
   unlock_state
+}
+
+# Whether container $1 has stopped or is gone, as podman says now. A podman
+# that cannot say counts as neither, so a running engine is never passed
+# over on a guess.
+stopped() {
+  local state rc=0
+  if state="$(command podman inspect -f '{{.State.Running}}' "$1" 2>/dev/null)"; then
+    [ "${state}" = false ]
+    return
+  fi
+  command podman container exists "$1" || rc=$?
+  [ "${rc}" -eq 1 ]
 }
 
 # The L2 images every engine shares: one podman image store, on a volume this
@@ -2863,14 +2878,6 @@ ensure_l2_store() {
   l2_store images >/dev/null
 }
 
-# Whether engine $1 mounts the shared store; one started by an older
-# host/workbench does not, and gets its own copy, as before.
-engine_shares_store() {
-  local mounts
-  mounts="$(podman inspect --format '{{range .Mounts}}{{.Name}} {{end}}' "$1" 2>/dev/null)" || return 1
-  has_word "${L2_STORE}" "${mounts}"
-}
-
 # Put the host's L2 images in the shared store when they are missing there or
 # older, so a rebuilt L2 image reaches every workspace on its next `up`
 # without anyone remembering load-l2.
@@ -2897,22 +2904,27 @@ sync_l2() { sync_l2_engine "$(engine_name "$1")"; }
 
 # Engine $1 and the L2 images: an engine that shares the store drops any
 # copy of its own that would hide the shared image behind the same tag (from
-# before it shared one); an older engine gets its own copy.
+# before it shared one); an older engine gets its own copy. Whether it shares
+# the store is read from its mounts, which one started by an older
+# host/workbench lacks; an engine that cannot be inspected is not taken for
+# one. Each step returns on failure, so a caller that goes on to the next
+# engine (load-l2) still learns of it.
 sync_l2_engine() {
-  local name="$1" image mine theirs id
+  local name="$1" image mine theirs id mounts
+  mounts="$(podman inspect --format '{{range .Mounts}}{{.Name}} {{end}}' "${name}")" || return 1
   for image in "${L2_IMAGE}" ${L2_EXTRA_IMAGES:-}; do
     mine="$(podman image inspect --format '{{.Id}}' "${image}" 2>/dev/null)" || continue
-    if engine_shares_store "${name}"; then
-      id="$(podman exec "${name}" podman images --format '{{.ReadOnly}} {{.ID}} {{.Repository}}:{{.Tag}}' | awk -v want="${image}" '$1 == "false" && $3 == want {print $2}')"
+    if has_word "${L2_STORE}" "${mounts}"; then
+      id="$(podman exec "${name}" podman images --format '{{.ReadOnly}} {{.ID}} {{.Repository}}:{{.Tag}}' | awk -v want="${image}" '$1 == "false" && $3 == want {print $2}')" || return 1
       if [ -n "${id}" ]; then
-        podman exec "${name}" podman untag "${id}" "${image}" >/dev/null
+        podman exec "${name}" podman untag "${id}" "${image}" >/dev/null || return 1
       fi
       continue
     fi
     theirs="$(podman exec "${name}" podman image inspect --format '{{.Id}}' "${image}" 2>/dev/null || true)"
     if [ "${mine}" != "${theirs}" ]; then
       echo "workbench: copying ${image} into the L2 engine"
-      podman save "${image}" | podman exec -i "${name}" podman load --quiet >/dev/null
+      podman save "${image}" | podman exec -i "${name}" podman load --quiet >/dev/null || return 1
     fi
   done
 }

@@ -341,6 +341,10 @@ case "$1" in
     esac ;;
   rm)
     for n in $(plain "${@:2}"); do rm -rf "${C:?}/${n}"; done ;;
+  container)
+    case "$2" in
+      exists) [ -d "${C}/$3" ] ;;
+    esac ;;
   network)
     case "$2" in
       exists) [ -f "${S}/net/$3" ] ;;

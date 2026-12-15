@@ -93,7 +93,7 @@ run "${wb}" up "${app}"
 image localhost/airlock-l2:local sha256:l2new
 # A session's engine for the same workspace, holding a copy of its own that
 # hides the shared tag; a stopped one; and another workspace's.
-for e in l2-engine-s-one l2-engine-s-stopped l2-engine-s-other; do
+for e in l2-engine-s-one l2-engine-s-stopped l2-engine-s-other l2-engine-s-quiet l2-engine-s-broken l2-engine-s-closing; do
   mkdir -p "${PODMAN_STATE}/ctr/${e}"
   echo l2-store >"${PODMAN_STATE}/ctr/${e}/mounts"
   printf '%s\n' 'false sha256:old localhost/airlock-l2:local' >"${PODMAN_STATE}/ctr/${e}/own-images"
@@ -101,12 +101,21 @@ done
 container l2-engine-s-one running workbench.engine="${app}"
 container l2-engine-s-stopped workbench.engine="${app}"
 container l2-engine-s-other running workbench.engine="${other}"
-# One more that stops between the listing and its turn.
+# One more that stops between the listing and its turn, one gone by then,
+# and one whose state podman cannot tell.
 container l2-engine-s-ending running workbench.engine="${app}"
 rule 'inspect -f {{.State.Running}} l2-engine-s-ending' 'echo false'
+container l2-engine-s-gone running workbench.engine="${app}"
+rule 'inspect -f {{.State.Running}} l2-engine-s-gone' 'exit 125'
+rule 'container exists l2-engine-s-gone' 'exit 1'
+container l2-engine-s-quiet running workbench.engine="${app}"
+rule 'inspect -f {{.State.Running}} l2-engine-s-quiet' 'exit 125'
 run "${wb}" load-l2 "${app}"
 unrule
 refute "one stopped since the listing is passed over" "podman exec l2-engine-s-ending"
+refute "and one gone since" "podman exec l2-engine-s-gone"
+check "but not one podman cannot tell the state of" 0 calls \
+  "podman exec l2-engine-s-quiet podman untag sha256:old localhost/airlock-l2:local"
 check "load-l2 copies a changed image into the shared store" 0 out \
   "workbench: copying localhost/airlock-l2:local into the shared L2 store"
 check "through the engine image, on the store's volume" 0 calls \
@@ -118,7 +127,22 @@ check "and a session's, its own copy untagged" 0 calls \
 refute "not a stopped one" "podman exec l2-engine-s-stopped"
 refute "nor another workspace's" "podman exec l2-engine-s-other"
 assert "and no word of a missing engine" sh -c '! grep -qF "no L2 engine running" "$1"' _ "${__scratch}/out"
-gone l2-engine-s-ending
+gone l2-engine-s-ending l2-engine-s-gone
+
+# One that fails while it still runs is named once the rest are done; one
+# that stops during its turn is passed over.
+container l2-engine-s-broken running workbench.engine="${app}"
+rule 'exec l2-engine-s-broken podman images*' 'exit 125'
+container l2-engine-s-closing running workbench.engine="${app}"
+rule 'exec l2-engine-s-closing podman images*' 'rm -f "${S}/ctr/l2-engine-s-closing/running"; exit 125'
+run "${wb}" load-l2 "${app}"
+unrule
+check "an engine that fails while running is named" 1 err \
+  "workbench: the shared L2 store is filled, but these L2 engines could not be brought in line with it: l2-engine-s-broken"
+check "and the ones after it still are" 1 calls \
+  "podman exec l2-engine-s-one podman untag sha256:old localhost/airlock-l2:local"
+gone l2-engine-s-broken l2-engine-s-closing
+
 run "${wb}" load-l2 "${app}"
 refute "and nothing when it is there" "podman save"
 
