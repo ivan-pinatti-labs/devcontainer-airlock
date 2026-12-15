@@ -139,6 +139,10 @@ run "${wb}" load-l2 "${app}"
 unrule
 check "an engine that fails while running is named" 1 err \
   "workbench: the shared L2 store is filled, but these L2 engines could not be brought in line with it: l2-engine-s-broken"
+check "the one that stopped during its turn was tried" 1 calls "podman exec l2-engine-s-closing podman images"
+assert "but is not named" grep -qxF \
+  "workbench: the shared L2 store is filled, but these L2 engines could not be brought in line with it: l2-engine-s-broken" \
+  "${__scratch}/err"
 check "and the ones after it still are" 1 calls \
   "podman exec l2-engine-s-one podman untag sha256:old localhost/airlock-l2:local"
 gone l2-engine-s-broken l2-engine-s-closing
