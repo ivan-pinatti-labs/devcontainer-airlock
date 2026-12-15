@@ -1379,7 +1379,7 @@ start_proxy() {
   # before squid starts. It returns as soon as squid accepts.
   local deadline=$((SECONDS + 120))
   while [ "${SECONDS}" -lt "${deadline}" ]; do
-    podman logs "${PROXY}" 2>&1 | grep -q 'Accepting HTTP' && return
+    logged "${PROXY}" 'Accepting HTTP' && return
     running_now "${PROXY}" || break
     sleep 0.05
   done
@@ -1472,6 +1472,16 @@ proxy_register() {
 # has output to write, and tr writes once for each read, so a listing that
 # arrived in two parts was enough.
 has_word() { [[ " $2 " == *" $1 "* ]]; }
+
+# Whether container $1 has logged text $2. Read whole, for the same reason:
+# a log that goes on past the line looked for would fail `podman logs | grep
+# -q` every time, and a wait for that line would run out with the container
+# serving.
+logged() {
+  local logs
+  logs="$(podman logs "$1" 2>&1)" || return 1
+  [[ "${logs}" == *"$2"* ]]
+}
 
 # Whether container $1 is on network $2.
 on_net() {
@@ -1669,7 +1679,7 @@ start_mirror() {
     -e MIN_AGE_DAYS="${WORKBENCH_MIRROR_MIN_AGE:-0}" \
     "${GATE_IMAGE}" >/dev/null
   for _ in $(seq 1 200); do
-    podman logs mirror-gate 2>&1 | grep -q 'listening on 8081' && return
+    logged mirror-gate 'listening on 8081' && return
     running_now mirror-gate || break
     sleep 0.05
   done
@@ -2074,7 +2084,7 @@ start_adb_broker() {
     die "the adb broker could not start; on an SELinux host, install its policy once: sudo semodule -i ${HERE}/host/selinux/devcontainer_adb_broker.cil"
   # Started is not serving: it stops at once on a setting it refuses.
   for _ in $(seq 1 50); do
-    podman logs adb-broker 2>&1 | grep -q 'listening on' && return 0
+    logged adb-broker 'listening on' && return 0
     running_now adb-broker || break
     sleep 0.1
   done
@@ -2129,7 +2139,7 @@ start_review_broker() {
     -v "${REVIEW_DIR}:/run/review-broker:Z" \
     "${REVIEW_IMAGE}" >/dev/null
   for _ in $(seq 1 50); do
-    [ -S "${REVIEW_DIR}/review.sock" ] && podman logs review-broker 2>&1 | grep -q 'listening on' && return 0
+    [ -S "${REVIEW_DIR}/review.sock" ] && logged review-broker 'listening on' && return 0
     running_now review-broker || break
     sleep 0.2
   done

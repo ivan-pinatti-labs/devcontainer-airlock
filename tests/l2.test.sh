@@ -421,6 +421,25 @@ check "a short name matches the local image podman lists under localhost/" 0 cal
 IMAGE_GONE=1 LISTED="sha256:abc localhost/example/l2:2" GIT_TOP="" run "${l2}" --image example/l2:2 ls
 check "so does a namespaced one, whose first part is no registry" 0 calls \
   "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 LISTED="sha256:abc docker.io/library/debian:13-slim" GIT_TOP="" run "${l2}" --image debian:13-slim ls
+check "a single short name matches Docker Hub's, under library/" 0 calls \
+  "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 LISTED="sha256:abc docker.io/example/l2:2" GIT_TOP="" run "${l2}" --image example/l2:2 ls
+check "a namespaced one, Docker Hub's under its namespace" 0 calls \
+  "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 LISTED="sha256:abc docker.io/library/debian:latest" GIT_TOP="" run "${l2}" --image docker.io/debian ls
+check "Docker Hub named without library/ is listed with it" 0 calls \
+  "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 LISTED=$'sha256:hub docker.io/library/other:2\nsha256:abc localhost/other:2' GIT_TOP="" \
+  run "${l2}" --image other:2 ls
+check "a local image comes before Docker Hub's, as podman looks" 0 calls \
+  "--network=none --http-proxy=false abc ls"
+IMAGE_GONE=1 LISTED="sha256:abc docker.io/library/example/l2:2" GIT_TOP="" run "${l2}" --image example/l2:2 ls
+check "a namespaced name is not looked for under library/" 0 calls \
+  "--network=none --http-proxy=false example/l2:2 ls"
+IMAGE_GONE=1 LISTED="sha256:abc docker.io/library/l2:1" GIT_TOP="" run "${l2}" ls
+check "nor is one with a registry of its own" 0 calls \
+  "--network=none --http-proxy=false ghcr.io/example/l2:1 ls"
 IMAGE_GONE=1 LIST_FAILS=1 GIT_TOP="" run "${l2}" ls
 check "an image list that fails leaves the name, for podman to say why" 0 calls \
   "--network=none --http-proxy=false ghcr.io/example/l2:1 ls"
