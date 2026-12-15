@@ -494,8 +494,11 @@ from the repository's L2 image.
 
 Every engine on the host reads the L2 images from one shared store, the
 `l2-store` volume, mounted read only and listed in the engine's
-`storage.conf` as an additional image store. `host/workbench up` copies the
-host's L2 images into it when they change, so an engine keeps no copy of
+`storage.conf` as an additional image store. `host/workbench up` and a
+session's start copy the host's L2 images into it when they change, and
+`host/workbench load-l2` does it on demand, with or without an engine
+running; it then updates every running engine of the workspace, a
+session's included. So an engine keeps no copy of
 its own: measured 2026-10-01, an engine reached its socket in 0.16 seconds
 with 124 KB of disk, an L2 run from the store took 0.16 seconds, and
 filling the store with the 996 MB L2 image took 5.5 seconds, once for every

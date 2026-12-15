@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # host/workbench down, and load-l2: stopping a workspace (and the shared
-# services with the last one), and copying the L2 images to a running one.
+# services with the last one), and copying the L2 images into the shared
+# store and to the workspace's running engines.
 # shellcheck source=tests/workbench/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -71,16 +72,53 @@ check "a lock held too long stops it" 1 err \
   "workbench: another host/workbench has held ${XDG_RUNTIME_DIR}/workbench/state.lock for two minutes (fuser -v ${XDG_RUNTIME_DIR}/workbench/state.lock shows which)"
 refute "before anything is stopped" "podman rm"
 
-# load-l2
+# load-l2. With no engine running it still fills the store, which needs none.
+image localhost/airlock-l2:local sha256:l2first
 run "${wb}" load-l2 "${app}"
-check "load-l2 needs the engine" 1 err "workbench: no L2 engine running for ${app}; host/workbench up first"
+check "load-l2 fills the shared store with no engine running" 0 out \
+  "workbench: copying localhost/airlock-l2:local into the shared L2 store"
+check "and says the next engine reads it" 0 out \
+  "workbench: no L2 engine running for ${app}; the next one started reads the shared store"
+check "with the state locked" 0 calls "flock -w 120 9"
+check "looking for the workspace's engines by their label" 0 calls \
+  "podman ps -a --filter label=workbench.engine=${app} --format {{.Names}} {{.State}}"
+
+rule 'ps -a --filter label=workbench.engine=*' 'exit 125'
+run "${wb}" load-l2 "${app}"
+check "an engine listing that fails is said, not taken for none running" 1 err \
+  "workbench: the shared L2 store is filled, but the L2 engines could not be listed to bring them in line"
+unrule
+
 run "${wb}" up "${app}"
 image localhost/airlock-l2:local sha256:l2new
+# A session's engine for the same workspace, holding a copy of its own that
+# hides the shared tag; a stopped one; and another workspace's.
+for e in l2-engine-s-one l2-engine-s-stopped l2-engine-s-other; do
+  mkdir -p "${PODMAN_STATE}/ctr/${e}"
+  echo l2-store >"${PODMAN_STATE}/ctr/${e}/mounts"
+  printf '%s\n' 'false sha256:old localhost/airlock-l2:local' >"${PODMAN_STATE}/ctr/${e}/own-images"
+done
+container l2-engine-s-one running workbench.engine="${app}"
+container l2-engine-s-stopped workbench.engine="${app}"
+container l2-engine-s-other running workbench.engine="${other}"
+# One more that stops between the listing and its turn.
+container l2-engine-s-ending running workbench.engine="${app}"
+rule 'inspect -f {{.State.Running}} l2-engine-s-ending' 'echo false'
 run "${wb}" load-l2 "${app}"
+unrule
+refute "one stopped since the listing is passed over" "podman exec l2-engine-s-ending"
 check "load-l2 copies a changed image into the shared store" 0 out \
   "workbench: copying localhost/airlock-l2:local into the shared L2 store"
 check "through the engine image, on the store's volume" 0 calls \
   "-v l2-store:/home/dev/.local/share/containers --entrypoint podman localhost/airlock-l2-engine:local load --quiet"
+check "the workspace's engine is brought in line" 0 calls \
+  "podman exec l2-engine-app podman images --format {{.ReadOnly}} {{.ID}} {{.Repository}}:{{.Tag}}"
+check "and a session's, its own copy untagged" 0 calls \
+  "podman exec l2-engine-s-one podman untag sha256:old localhost/airlock-l2:local"
+refute "not a stopped one" "podman exec l2-engine-s-stopped"
+refute "nor another workspace's" "podman exec l2-engine-s-other"
+assert "and no word of a missing engine" sh -c '! grep -qF "no L2 engine running" "$1"' _ "${__scratch}/out"
+gone l2-engine-s-ending
 run "${wb}" load-l2 "${app}"
 refute "and nothing when it is there" "podman save"
 
