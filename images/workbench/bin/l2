@@ -167,40 +167,44 @@ args=(run --rm --interactive --user 0:0 --cap-drop=all --cap-add=setuid --cap-ad
 # digest), the name resolves to that copy, which carries none of the shared
 # copy's tags (#422). The list is searched for the name as podman lists it,
 # not with its reference filter alone, which also matches longer tags and
-# other registries: with :latest when it has no tag, and, when it names no
-# registry, in the order podman looks a short name up (the engine lists no
-# search registries): under localhost/, as a local image of that name is,
-# then as Docker Hub's, under library/ when it is a single name (debian:13
-# is listed as docker.io/library/debian:13). Docker Hub named without
-# library/ is listed with it too. Printed as `image inspect` prints it, with
-# no sha256: in front, so a build's hash of it does not change with the
-# route taken.
+# other registries: with :latest when it has no tag, and Docker Hub's under
+# library/ when it is a single name (debian:13 is docker.io/library/debian:13,
+# however Docker Hub is named). A name with no registry is one podman
+# resolves through its short-name aliases first (debian is Docker Hub's,
+# measured), then under localhost/, and l2 cannot read those aliases: so
+# it is matched under any registry, and taken only when every image listed
+# under it is the same one, one of them local or Docker Hub's. Where they
+# differ, the choice is podman's, and the name is left to it. Printed as
+# `image inspect` prints it, with no sha256: in front, so a build's hash of
+# it does not change with the route taken.
 image_id() {
-  local id line w want=("$1") first="${1%%/*}" hub listed=()
-  [[ "${1##*/}" == *[:@]* ]] || want=("$1:latest")
+  local id name reg rest want="$1" first="${1%%/*}" short="" ids="" known=""
+  [[ "${1##*/}" == *[:@]* ]] || want="$1:latest"
   if [[ "$1" != */* ]] || [[ "${first}" != *[.:]* && "${first}" != localhost ]]; then
-    hub="${want[0]}"
-    [[ "${hub}" == */* ]] || hub="library/${hub}"
-    want+=("localhost/${want[0]}" "docker.io/${hub}")
-  elif [[ "${first}" = docker.io && "${want[0]#docker.io/}" != */* ]]; then
-    want+=("docker.io/library/${want[0]#docker.io/}")
+    short=1
+  elif [[ "${first}" = docker.io ]]; then
+    want="${want#docker.io/}"
   fi
   if id="$(podman image inspect --format '{{.Id}}' "$1" 2>/dev/null)"; then
     echo "${id}"
     return
   fi
-  mapfile -t listed < <(podman images --no-trunc --filter "reference=$1" --format '{{.ID}} {{.Repository}}:{{.Tag}}' 2>/dev/null || true)
-  # The candidates in podman's order, whatever order the list is in.
-  for w in "${want[@]}"; do
-    for line in "${listed[@]}"; do
-      if [[ "${line#* }" = "${w}" ]]; then
-        id="${line%% *}"
-        echo "${id#sha256:}"
-        return
-      fi
-    done
-  done
-  return 1
+  while read -r id name; do
+    reg="${name%%/*}"
+    rest="${name#*/}"
+    [[ "${reg}" != docker.io || "${want}" == */* ]] || rest="${rest#library/}"
+    if [[ -n "${short}" ]]; then
+      [[ "${rest}" = "${want}" ]] || continue
+    elif [[ "${first}" = docker.io ]]; then
+      [[ "${reg}" = docker.io && "${rest}" = "${want}" ]] || continue
+    else
+      [[ "${name}" = "${want}" ]] || continue
+    fi
+    [[ " ${ids} " == *" ${id} "* ]] || ids="${ids:+${ids} }${id}"
+    if [[ -z "${short}" || "${reg}" = localhost || "${reg}" = docker.io ]]; then known=1; fi
+  done < <(podman images --no-trunc --filter "reference=$1" --format '{{.ID}} {{.Repository}}:{{.Tag}}' 2>/dev/null || true)
+  [[ -n "${known}" && -n "${ids}" && "${ids}" != *" "* ]] || return 1
+  echo "${ids#sha256:}"
 }
 
 if top="$(git rev-parse --show-toplevel 2>/dev/null)"; then

@@ -518,9 +518,12 @@ the engine's copy, which has none of the shared tags, and answers "image
 not known" for `localhost/airlock-l2:local` while still listing it. `l2`
 falls back to the image list in that case and runs the image by its ID,
 for the image a run uses and for the base a repository build hashes (#422).
-It reads the list for the name the way podman looks one up: a name with
-no registry under `localhost/` first, then as Docker Hub's (`debian:13`
-is listed as `docker.io/library/debian:13`).
+It reads the list for the name as podman lists it (`debian:13` is listed
+as `docker.io/library/debian:13`). A name with no registry is one podman
+resolves through short-name aliases `l2` cannot read, so `l2` takes it
+only when every image listed under it, whatever the registry, is the same
+one, local or Docker Hub's among them; otherwise it leaves the name to
+podman.
 A repository L2 image built while the tag could not be found hashed no
 base, so it is rebuilt once, on its next use after that fix.
 
