@@ -72,6 +72,18 @@ check "a lock held too long stops it" 1 err \
   "workbench: another host/workbench has held ${XDG_RUNTIME_DIR}/workbench/state.lock for two minutes (fuser -v ${XDG_RUNTIME_DIR}/workbench/state.lock shows which)"
 refute "before anything is stopped" "podman rm"
 
+# A workbench that would not go is named, and the workspace left up, so an
+# up after it (make workbench-update) does not take it for a new one.
+run "${wb}" up "${app}"
+rule 'rm -f -t 5 workbench-claude-app workbench-codex-app' 'exit 1'
+run "${wb}" down "${app}"
+check "a workbench that would not go fails down" 1 err \
+  "workbench: could not remove workbench-claude-app workbench-codex-app, so the workspace is left up; podman rm -f workbench-claude-app workbench-codex-app"
+refute "its network is kept" "podman network rm workbench-net-app"
+unrule
+run "${wb}" down "${app}"
+check "down goes once it can" 0 out "workbench: down"
+
 # load-l2. With no engine running it still fills the store, which needs none.
 image localhost/airlock-l2:local sha256:l2first
 run "${wb}" load-l2 "${app}"

@@ -2600,6 +2600,14 @@ refresh_shared() {
   local force="${1:-}" s restart=restart_shared stale=()
   [ -z "${force}" ] || restart=restart_apart
   for s in "${PROXY}" gh-broker devcontainer-ssh-agent mirror-gate review-broker adb-broker; do
+    # behind takes an image it cannot inspect for a current one; asked to
+    # restart, a running service whose local image is unreadable is named.
+    # A stopped one is not this command's: it restarts running services.
+    if [ -n "${force}" ] && running "${s}" && ! podman image inspect "$(shared_image "${s}")" >/dev/null 2>&1; then
+      echo "workbench: ${s} runs, and its local image $(shared_image "${s}") cannot be inspected, so it is left as it is; host/workbench pull or build" >&2
+      SHARED_FAILED=1
+      continue
+    fi
     if [ "${s}" = mirror-gate ] && ! mirror_on; then
       # Another workspace's gate, with the mirror off here: not this
       # command's to restart, and not current either.
@@ -2607,13 +2615,6 @@ refresh_shared() {
         echo "workbench: mirror-gate runs an older image than ${GATE_IMAGE}, and is left running, since the mirror is off here (WORKBENCH_MIRROR=${MIRROR}); host/workbench restart-mirror with it on restarts it" >&2
         SHARED_FAILED=1
       fi
-      continue
-    fi
-    # behind takes an image it cannot inspect for a current one; asked to
-    # restart, a running service whose local image is unreadable is named.
-    if [ -n "${force}" ] && running "${s}" && ! podman image inspect "$(shared_image "${s}")" >/dev/null 2>&1; then
-      echo "workbench: ${s} runs, and its local image $(shared_image "${s}") cannot be inspected, so it is left as it is; host/workbench pull or build" >&2
-      SHARED_FAILED=1
       continue
     fi
     if behind "${s}"; then stale+=("${s}"); fi
@@ -3034,13 +3035,18 @@ cmd_status() {
 }
 
 cmd_down() {
-  local ws
+  local ws left
   ws="$(workspace "${1:-}")"
   lock_state
   # Every workbench of the workspace, whatever agent or account, and
   # workbench-<name>, the single workbench from before the split.
   podman ps -a --filter label=workbench.workspace="${ws}" --format '{{.Names}}' |
     xargs -r podman rm -f -t 5 >/dev/null 2>&1 || true
+  # One that would not go is left with its network and proxy, and named: an
+  # up after this would take it for the new one (make workbench-update).
+  left="$(podman ps -a --filter label=workbench.workspace="${ws}" --format '{{.Names}}' 2>/dev/null)" || left=""
+  [ -z "${left}" ] ||
+    die "could not remove ${left//$'\n'/ }, so the workspace is left up; podman rm -f ${left//$'\n'/ }"
   # egress-proxy-<name>: the workspace's own proxy, from before it was shared.
   podman rm -f -t 5 "workbench-$(slug "${ws}")" "$(engine_name "${ws}")" "egress-proxy-$(slug "${ws}")" \
     >/dev/null 2>&1 || true

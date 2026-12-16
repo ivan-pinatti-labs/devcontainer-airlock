@@ -341,4 +341,33 @@ check "restart-shared with the mirror off names its gate" 1 err \
 refute "and leaves it running" "podman rm -f -t 5 mirror-gate"
 check "the others restart" 1 err "workbench: restarted gh-broker on the new localhost/airlock-gh-broker:local"
 
+# The mirror off here and its gate current: nothing to say or do.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:new
+container workbench-claude-s-busy-bee running
+WORKBENCH_MIRROR=0 run "${wb}" restart-shared
+check "restart-shared with the mirror off and its gate current" 0 out \
+  "workbench: no running shared service is left on an older image"
+assert "says nothing of the gate" test "$(grep -c 'mirror-gate' "${__scratch}/err")" -eq 0
+refute "and removes nothing" "podman rm -f -t 5"
+
+# The mirror off here and its gate's image unreadable: named, kept.
+rule 'image inspect localhost/airlock-mirror-gate:local' 'exit 1'
+WORKBENCH_MIRROR=0 run "${wb}" restart-shared
+check "restart-shared with the mirror off and a gate it cannot inspect fails" 1 err \
+  "workbench: mirror-gate runs, and its local image localhost/airlock-mirror-gate:local cannot be inspected, so it is left as it is; host/workbench pull or build"
+refute "keeping the gate" "podman rm -f -t 5 mirror-gate"
+unrule
+
+# A stopped service is not restart-shared's, its image readable or not.
+rm "${PODMAN_STATE}/ctr/gh-broker/running"
+rule 'image inspect localhost/airlock-gh-broker:local' 'exit 1'
+run "${wb}" restart-shared
+check "restart-shared leaves a stopped service alone" 0 out \
+  "workbench: no running shared service is left on an older image"
+assert "saying nothing of it" test "$(grep -c 'gh-broker' "${__scratch}/err")" -eq 0
+refute "nor starting it" "podman run -d --name gh-broker"
+unrule
+
 finish
