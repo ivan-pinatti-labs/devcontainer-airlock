@@ -47,7 +47,7 @@ while read -r _ sha _ _; do
   *) continue ;;
   esac
   if git grep -q -e '^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs' "${sha}" -- .gitattributes '*/.gitattributes' 2>/dev/null ||
-    [ -n "$(git log -G '^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs' --format=%H -n 1 "${sha}" --not --remotes="$1" -- .gitattributes '*/.gitattributes' 2>/dev/null)" ]; then
+    [ -n "$(git log --full-history -G '^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs' --format=%H -n 1 "${sha}" --not --remotes="$1" -- .gitattributes '*/.gitattributes' 2>/dev/null)" ]; then
     lfs=1
   fi
 done <"${refs}"

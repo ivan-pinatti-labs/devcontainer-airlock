@@ -54,7 +54,7 @@ refute "the environments being prepared without the refs" "l2 read:"
 refute "and no Git LFS upload" "lfs pre-push"
 LFS_LOG=1 run "${hook}" origin git@github.com:acme/app.git <<<"${refs}"
 check "a commit pushed that changed the filter counts too" 0 calls \
-  "git log -G ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs --format=%H -n 1 1111 --not --remotes=origin -- .gitattributes */.gitattributes"
+  "git log --full-history -G ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs --format=%H -n 1 1111 --not --remotes=origin -- .gitattributes */.gitattributes"
 check "even when the tip no longer names it" 0 calls "lfs read: ${refs}"
 LFS=1 run "${hook}" origin git@github.com:acme/app.git <<<"${refs}"
 check "with Git LFS, the checks read the refs pushed" 0 calls "checks read: ${refs}"
