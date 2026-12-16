@@ -138,7 +138,10 @@ USER 0:0
 #   git-lfs          checks out and commits files kept in Git LFS, and
 #                    uploads them on a push (bin/airlock-worktree,
 #                    share/git-hook); its filters are set for every
-#                    repository, in the system git configuration
+#                    repository, in the system git configuration. A file
+#                    whose content cannot be downloaded stays a pointer,
+#                    with git-lfs saying so, rather than stopping a
+#                    checkout, a pull or a rebase halfway
 #   podman-remote    a client of the L2 engine's socket (CONTAINER_HOST
 #                    below), installed as `podman`. There is no container
 #                    runtime in here at all
@@ -166,6 +169,7 @@ RUN printf '%s\n' \
     socat \
   && rm -rf /var/lib/apt/lists/* \
   && git lfs install --system --skip-repo \
+  && git config --system lfs.skipdownloaderrors true \
   && ln -s /usr/bin/podman-remote /usr/local/bin/podman
 
 # The workbench's own tools: root owned and read only to the dev account.
@@ -176,7 +180,7 @@ COPY bin/route-to-l2 bin/status-line bin/conversation-note bin/worktree-hook /us
 RUN for f in /usr/local/bin/l2 /usr/local/bin/l2-hooks-install /usr/local/bin/l2-pre-commit /usr/local/bin/workbench-init /usr/local/bin/airlock-worktree /usr/local/libexec/workbench/status-line /usr/local/libexec/workbench/conversation-note /usr/local/libexec/workbench/worktree-hook; do \
       bash -n "${f}" || exit 1; \
     done
-COPY share/git-hook /usr/local/share/workbench/git-hook
+COPY share/git-hook share/lfs-pre-push /usr/local/share/workbench/
 
 # The editor's server looks for extensions under ~/.vscode-server/extensions,
 # a root owned link to a root owned, read only directory, which each agent's

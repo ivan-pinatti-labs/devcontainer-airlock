@@ -31,14 +31,15 @@ run "${hook}"
 check "an environment that cannot be prepared fails the hook" 1 err "no egress"
 refute "before any hook runs" "l2-pre-commit"
 
-# The pre-push hook. git grep finds a Git LFS filter when LFS is set; the
-# hook runners log the refs they read from standard input.
+# The pre-push hook. git grep finds a Git LFS filter in a commit pushed when
+# LFS is set, and logs the commit; the hook runners log the refs they read
+# from standard input.
 sed "s/@HOOK_TYPE@/pre-push/g" "${template}" >"${hook}"
 stub l2
 # shellcheck disable=SC2016 # expanded when the stubs run
 stub git '
 case "$*" in
-  "grep -q -e filter=lfs -- .gitattributes */.gitattributes") [ -n "${LFS:-}" ] ;;
+  "grep "*) [ -n "${LFS:-}" ] ;;
   "lfs pre-push "*) sed "s/^/lfs read: /" >>"${STUB_LOG}"; [ -z "${LFS_FAILS:-}" ] ;;
 esac'
 # shellcheck disable=SC2016
@@ -49,6 +50,8 @@ check "without Git LFS, a push runs the checks alone" 0 calls "checks read: ${re
 refute "and no Git LFS upload" "lfs pre-push"
 LFS=1 run "${hook}" origin git@github.com:acme/app.git <<<"${refs}"
 check "with Git LFS, the checks read the refs pushed" 0 calls "checks read: ${refs}"
+check "looked for in the commit pushed" 0 calls \
+  "git grep -q -e ^[^#]*filter=lfs 1111 -- .gitattributes */.gitattributes"
 check "then Git LFS uploads, here" 0 calls "git lfs pre-push origin git@github.com:acme/app.git"
 check "reading the same refs" 0 calls "lfs read: ${refs}"
 LFS=1 CHECKS_FAIL=1 run "${hook}" origin git@github.com:acme/app.git <<<"${refs}"
@@ -56,6 +59,11 @@ check "failed checks fail the push" 1 calls "checks read: ${refs}"
 refute "before anything is uploaded" "lfs pre-push"
 LFS=1 LFS_FAILS=1 run "${hook}" origin git@github.com:acme/app.git <<<"${refs}"
 check "a failed upload fails the push" 1 calls "lfs read: ${refs}"
+deletion="(delete) 0000000000 refs/heads/x 1111"
+LFS=1 run "${hook}" origin git@github.com:acme/app.git <<<"${deletion}"
+check "a deleted branch is pushed with the checks alone" 0 calls "checks read: ${deletion}"
+refute "with no commit to look in" "git grep"
+refute "and nothing is uploaded" "lfs pre-push"
 sed "s/@HOOK_TYPE@/pre-commit/g" "${template}" >"${hook}"
 
 # Outside the workbench: no l2 anywhere on PATH.

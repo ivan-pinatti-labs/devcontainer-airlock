@@ -1,0 +1,12 @@
+#!/bin/sh
+# Installed by l2-hooks-install, as the pre-push hook of a repository that
+# keeps files in Git LFS and lists no pre-push hook of its own. Git LFS
+# uploads the objects the push needs, here in the workbench: that takes the
+# ssh agent and the network, which L2 has neither of. git-lfs runs no
+# project code. Outside the workbench (a push from the host) it does the
+# same, when git-lfs is there.
+if ! command -v git-lfs >/dev/null 2>&1; then
+  echo "pre-push: this repository keeps files in Git LFS, and git-lfs is not installed to upload them" >&2
+  exit 1
+fi
+exec git lfs pre-push "$@"

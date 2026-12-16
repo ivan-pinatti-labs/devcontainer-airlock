@@ -19,7 +19,7 @@ case "$*" in
   "rev-parse --show-toplevel") echo "${REPO}" ;;
   "rev-parse --path-format=absolute --git-common-dir") echo "${REPO}/.git" ;;
   "config --get core.hooksPath") [ -n "${HOOKS_PATH:-}" ] && echo "${HOOKS_PATH}" ;;
-  "grep -q -e filter=lfs -- .gitattributes */.gitattributes") [ -n "${LFS:-}" ] ;;
+  "grep -q -e ^[^#]*filter=lfs -- .gitattributes */.gitattributes") [ -n "${LFS:-}" ] ;;
 esac'
 
 run images/workbench/bin/l2-hooks-install
@@ -56,12 +56,16 @@ assert "rendered for that type" grep -q -- "--hook-type=pre-push " "${hooks}/pre
 rm -f "${hooks}/pre-push"
 printf 'repos: []\n' >"${repo}/.pre-commit-config.yaml"
 LFS=1 run images/workbench/bin/l2-hooks-install
-check "a repository using Git LFS gets a pre-push hook too" 0 out "installed pre-push hook (runs in L2)"
-assert "rendered for pre-push" grep -q -- "--hook-type=pre-push " "${hooks}/pre-push"
+check "a repository using Git LFS gets a pre-push hook too" 0 out "installed pre-push hook (Git LFS uploads only)"
+assert "Git LFS's upload alone, with no checks" cmp -s "${WORKBENCH_SHARE}/lfs-pre-push" "${hooks}/pre-push"
+assert "executable" test -x "${hooks}/pre-push"
 printf 'default_install_hook_types: [pre-push]\nrepos: []\n' >"${repo}/.pre-commit-config.yaml"
 LFS=1 run images/workbench/bin/l2-hooks-install
-assert "listed already, it is installed once" \
+check "listed, it is the checks' hook, which uploads too" 0 out "installed pre-push hook (runs in L2)"
+refute "replacing the upload alone, not keeping it aside" "kept the previous"
+assert "installed once" \
   test "$(grep -c "installed pre-push hook" "${__scratch}/out")" -eq 1
+assert "rendered for pre-push" grep -q -- "--hook-type=pre-push " "${hooks}/pre-push"
 rm -f "${hooks}/pre-push"
 printf 'repos: []\n' >"${repo}/.pre-commit-config.yaml"
 run images/workbench/bin/l2-hooks-install

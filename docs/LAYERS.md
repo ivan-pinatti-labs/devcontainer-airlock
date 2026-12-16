@@ -301,10 +301,13 @@ asked of origin for whatever that store lacks; a file neither has stays a
 pointer, and `airlock-worktree` names it. Git LFS talks to GitHub over ssh
 as well (`git-lfs-authenticate`, through the agent, which a private
 repository needs), and uploads a push's objects from the pre-push hook, in
-the workbench: `l2-hooks-install` adds that hook for such a repository, or
-Git LFS installs its own where there is no pre-commit configuration. The
-workbench and L2 images both carry git-lfs, with its filters in the system
-git configuration, so `git status` is clean in either. GitHub keeps LFS
+the workbench, for a push whose commits use it: `l2-hooks-install` adds that
+hook for such a repository (the upload alone when its configuration lists
+no pre-push hooks), or Git LFS installs its own where there is no
+pre-commit configuration. The workbench and L2 images both carry git-lfs,
+with its filters in the system git configuration, so `git status` is clean
+in either, and a file whose content cannot be had stays a pointer, with
+git-lfs saying so, rather than stopping a checkout. GitHub keeps LFS
 objects on storage hosts no egress set lists yet, so an object missing from
 the main clone, and a push that adds one, fail at the proxy until one does.
 Transcripts, history and

@@ -23,16 +23,28 @@ if ! out="$(l2 --net --ro -- l2-prepare-hooks 2>&1)"; then
   printf '%s\n' "${out}" >&2
   exit 1
 fi
-# In a repository that keeps files in Git LFS, a push then uploads the LFS
-# objects it needs, here in the workbench: that takes the ssh agent and the
-# network, which L2 has neither of. git-lfs runs no project code. Both read
-# the refs being pushed from standard input, so it is kept for the second.
-if [ "@HOOK_TYPE@" != pre-push ] ||
-  ! git grep -q -e 'filter=lfs' -- .gitattributes '*/.gitattributes' 2>/dev/null; then
+if [ "@HOOK_TYPE@" != pre-push ]; then
   exec l2-pre-commit hook-impl --config=.pre-commit-config.yaml --hook-type=@HOOK_TYPE@ --hook-dir "${hook_dir}" -- "$@"
 fi
+# A push then uploads the Git LFS objects it needs, when a commit pushed
+# names the lfs filter in a .gitattributes: here in the workbench, as that
+# takes the ssh agent and the network, which L2 has neither of. git-lfs runs
+# no project code. Both read the refs pushed from standard input, so they
+# are kept for the second.
 refs="$(mktemp)"
 trap 'rm -f "${refs}"' EXIT
 cat >"${refs}"
+lfs=""
+while read -r _ sha _ _; do
+  case "${sha}" in
+  *[!0]*) ;;
+  *) continue ;;
+  esac
+  if git grep -q -e '^[^#]*filter=lfs' "${sha}" -- .gitattributes '*/.gitattributes' 2>/dev/null; then
+    lfs=1
+  fi
+done <"${refs}"
 l2-pre-commit hook-impl --config=.pre-commit-config.yaml --hook-type=@HOOK_TYPE@ --hook-dir "${hook_dir}" -- "$@" <"${refs}"
-git lfs pre-push "$@" <"${refs}"
+if [ -n "${lfs}" ]; then
+  git lfs pre-push "$@" <"${refs}"
+fi

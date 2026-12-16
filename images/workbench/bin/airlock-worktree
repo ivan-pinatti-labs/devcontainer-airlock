@@ -66,28 +66,52 @@ export GIT_LFS_SKIP_SMUDGE=1
 git clone --quiet --no-hardlinks "${repo}" "${dest}"
 cd "${dest}"
 
-# Whether the repository sends any path through Git LFS (a .gitattributes
-# anywhere in it naming the lfs filter), files or not yet.
+# Whether the checked out tree sends any path through Git LFS: a
+# .gitattributes anywhere in it naming the lfs filter on a line that is not a
+# comment, with files kept there yet or not.
 lfs_tracked() {
-  git grep -q -e 'filter=lfs' -- .gitattributes '*/.gitattributes' 2>/dev/null
+  git grep -q -e '^[^#]*filter=lfs' -- .gitattributes '*/.gitattributes' 2>/dev/null
 }
 
-# The content of the files kept in Git LFS, for the branch checked out: from
-# the main clone's LFS store (read only here, and no network), then from
-# origin for whatever that store lacks. Files left as pointers are named.
-lfs_content() {
-  local store err missing
-  [[ -n "$(git lfs ls-files --name-only 2>/dev/null)" ]] || return 0
+# The files kept in Git LFS that are only its pointers here.
+lfs_missing() {
+  git lfs ls-files | sed -n 's/^[0-9a-f]* - //p'
+}
+
+# For the branch checked out, in a repository that uses Git LFS: the way to
+# GitHub, the push hook, and the content of the files, from the main clone's
+# LFS store (read only here, and no network), then from origin for whatever
+# that store lacks. Files left as pointers are named.
+lfs_setup() {
+  local store err="" missing
+  lfs_tracked || return 0
+  # Over ssh, through the agent (git-lfs-authenticate): https has no
+  # credentials here, and a private repository's objects need them. In the
+  # clone's own config, which a committed .lfsconfig does not outrank.
+  [[ -z "${push}" ]] || git config lfs.url "${push}"
+  # Git LFS uploads a push's objects from the pre-push hook. l2-hooks-install
+  # adds one for such a repository; with no pre-commit configuration, Git
+  # LFS's own hooks go in, which run git-lfs here (never project code), as
+  # that upload needs the ssh agent.
+  if [[ ! -e "$(git rev-parse --git-path hooks)/pre-push" ]]; then
+    if [[ -n "${l2_hooks}" ]]; then
+      l2-hooks-install >/dev/null
+    else
+      git lfs update >/dev/null
+    fi
+  fi
+  [[ -n "$(git lfs ls-files --name-only)" ]] || return 0
   store="$(git -C "${repo}" rev-parse --path-format=absolute --git-common-dir)"
-  if ! git -c lfs.url="file://${store}" lfs pull >/dev/null 2>&1; then
+  git -c lfs.url="file://${store}" lfs pull >/dev/null 2>&1 || true
+  if [[ -n "$(lfs_missing)" ]]; then
     err="$(git lfs pull 2>&1 >/dev/null)" || true
   fi
-  missing="$(git lfs ls-files | sed -n 's/^[0-9a-f]* - //p')"
+  missing="$(lfs_missing)"
   [[ -n "${missing}" ]] || return 0
   {
     echo "airlock-worktree: these files are kept in Git LFS, and are only its pointers here: neither the main clone's LFS store nor origin gave their content"
     sed 's/^/  /' <<<"${missing}"
-    if [[ -n "${err:-}" ]]; then
+    if [[ -n "${err}" ]]; then
       echo "airlock-worktree: origin said:"
       printf '%s\n' "${err}" | tail -n 5 | sed 's/^/  /'
     fi
@@ -98,30 +122,27 @@ lfs_content() {
 # The hooks go in first, from the main clone's checked out copy of the
 # configuration: the fetch below can fail (no network, a locked ssh agent),
 # and a clone left behind without them would commit with no checks at all.
+l2_hooks=""
 if command -v l2-hooks-install >/dev/null && [[ -f .pre-commit-config.yaml ]]; then
   l2-hooks-install
-elif lfs_tracked; then
-  # No pre-commit hooks to share them with: Git LFS's own, of which pre-push
-  # uploads the objects a push needs. They run git-lfs here, never project
-  # code, since that upload needs the ssh agent.
-  git lfs update >/dev/null
+  l2_hooks=1
 fi
 git remote set-url origin "${url}"
 # The workbench pushes over ssh, through the agent, and has no https
 # credentials; fetching stays on https, which needs no key.
+push=""
 if [[ "${url}" =~ ^https://github\.com/([^/]+)/([^/]+)$ ]]; then
   push="git@github.com:${BASH_REMATCH[1]}/${BASH_REMATCH[2]%.git}.git"
   git remote set-url --push origin "${push}"
   echo "airlock-worktree: origin fetches from ${url} and pushes to ${push}"
-  # Git LFS asks GitHub for its objects over ssh too, through the agent
-  # (git-lfs-authenticate): https has no credentials here, and a private
-  # repository's objects need them.
-  if lfs_tracked; then
-    git config remote.origin.lfsurl "${push}"
-  fi
 fi
-git fetch --quiet origin ||
-  die "the clone is in ${dest}, with its hooks, but fetching ${url} failed; fix that and run git fetch there"
+if ! git fetch --quiet origin; then
+  lfs=""
+  if lfs_tracked; then
+    lfs=", and git lfs pull once on a branch: the files kept in Git LFS are pointers until then"
+  fi
+  die "the clone is in ${dest}, with its hooks, but fetching ${url} failed; fix that and run git fetch there${lfs}"
+fi
 head="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
 if [[ -z "${head}" ]]; then
   git remote set-head origin --auto >/dev/null
@@ -130,4 +151,4 @@ fi
 git switch --quiet -c "${branch}" --no-track "${head}"
 unset GIT_LFS_SKIP_SMUDGE
 echo "airlock-worktree: ${dest} on ${branch}, from ${head}"
-lfs_content
+lfs_setup

@@ -47,6 +47,7 @@ KNOWN_SHELL = (
     "images/workbench/bin/status-line",
     "images/workbench/bin/workbench-init",
     "images/workbench/share/git-hook",
+    "images/workbench/share/lfs-pre-push",
     "scripts/build-images.sh",
 )
 
