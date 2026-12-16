@@ -97,3 +97,13 @@ default_grammars:
     when: outside_block_scalar
   - name: rev_pin
     when: outside_block_scalar
+
+# Images the image age check may date by their history. Docker Hub's ubuntu
+# stamps its config `created` with the Unix epoch (a reproducible build) and
+# dates its history instead, so without this every bump of images/base's
+# FROM is refused. Listing an image trusts its publisher to build every
+# image whole: a build that changed only its config, with no history entry
+# and no layer, would carry its base's date. ubuntu is built from scratch.
+# A gate from before gh-actions read this key ignores it.
+image_age_history:
+  - docker.io/library/ubuntu
