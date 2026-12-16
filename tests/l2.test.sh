@@ -199,6 +199,15 @@ rm "${repo}/.claude"
 RUN_DOES='echo "[lfs]" >"${GIT_TOP}/.lfsconfig"' run "${l2}" make
 check "a .lfsconfig, which git-lfs reads in the workbench, is protected too" 3 err "  .lfsconfig"
 rm -f "${repo}/.lfsconfig"
+# git-lfs reads through a link, so the file it points to counts too.
+echo "[lfs]" >"${repo}/config.txt"
+ln -s config.txt "${repo}/.lfsconfig"
+# shellcheck disable=SC2016 # expanded by the podman stub
+RUN_DOES='echo "url = x" >>"${GIT_TOP}/config.txt"' run "${l2}" --protected-rw make
+check "a change to the file a .lfsconfig links to is caught" 3 err "  ${repo}/.lfsconfig"
+RUN_STATUS=0 run "${l2}" --protected-rw make
+check "the same link and file are no change" 0 calls "podman"
+rm -f "${repo}/.lfsconfig" "${repo}/config.txt"
 # git-lfs falls back to the index, then HEAD, when the tree has none.
 # shellcheck disable=SC2016 # expanded by the podman stub
 RUN_DOES='echo "100644 1111 0	.lfsconfig" >"${GIT_COMMON}/stub-lfsconfig-index"' run "${l2}" make

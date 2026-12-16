@@ -49,7 +49,8 @@
 #     and the package mirror settings when the host runs one
 #
 # After every run in a repository, the paths in PROTECTED are compared with
-# before: their files by content, their links by target, and whether each
+# before: their files by content, their links by target (a link to a file by
+# that file's content as well), and whether each
 # exists at all. A run that changed, added or removed one fails, naming it,
 # whether the path was mounted read only or (--protected-rw) not. The files
 # git finds its directory and configuration through (commondir, gitdir,
@@ -411,8 +412,10 @@ else
   args+=(--network=none --http-proxy=false)
 fi
 
-# Files by content, links by target, and each path's existence, so creating a
-# missing .vscode or Makefile is caught as surely as editing an existing one.
+# Files by content, links by target (and a link to a file by that file's
+# content too, since git-lfs and make read through it), and each path's
+# existence, so creating a missing .vscode or Makefile is caught as surely as
+# editing an existing one.
 # git-lfs reads .lfsconfig from the index, then from HEAD, when the tree has
 # none, so in a repository its blob there counts too (an index that is not a
 # file, which would hang git, is left to staged_submodules to refuse).
@@ -424,6 +427,7 @@ snapshot() {
       printf 'exists %s\n' "${p}"
       find "${top}/${p}" -type f -exec sha256sum {} + 2>/dev/null
       find "${top}/${p}" -type l -printf 'link %p -> %l\n'
+      find "${top}/${p}" -type l -xtype f -exec sha256sum {} + 2>/dev/null
     done
     if [[ -n "${gitdir:-}" ]] && { [[ -f "${gitdir}/index" ]] || [[ ! -e "${gitdir}/index" && ! -L "${gitdir}/index" ]]; }; then
       printf 'index .lfsconfig %s\n' "$(git -C "${top}" -c core.fsmonitor=false ls-files --stage -- .lfsconfig 2>/dev/null)"
