@@ -136,6 +136,7 @@ credentials and agents in the workbench, project tooling in L2.
 | pre-commit | Ubuntu | distribution repository signature | L2; 4.5.1 on 26.04 |
 | shellcheck, golang-go, make | Ubuntu | distribution repository signature | L2 (make also in the workbench) |
 | bubblewrap, socat, ripgrep, openssh-client | Ubuntu | distribution repository signature | workbench |
+| git-lfs | Ubuntu | distribution repository signature | workbench and L2 |
 | sox | Ubuntu | distribution repository signature | Claude workbench (voice mode records with SoX) |
 | squid | Ubuntu | distribution repository signature | egress proxy |
 | podman, catatonit, podman-compose, make, jq, yq, xmlstarlet, python3-pip, acl, openssl, procps-ng, which, iproute, util-linux (setpriv) | Fedora, on `quay.io/podman/stable` pinned by digest | distribution repository signature | podman-nested, the nested test runner |

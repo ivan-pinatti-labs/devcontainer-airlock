@@ -294,7 +294,23 @@ never reach the real folder.
 repository there, independent of the main clone. A bare `<repo>` name is
 looked up in the current folder, then in the workspace's root
 (`AIRLOCK_WORKSPACE`). A GitHub `https` origin keeps fetching over `https`
-and gets an ssh push URL, since pushes go through the ssh-agent. Transcripts, history and
+and gets an ssh push URL, since pushes go through the ssh-agent. In a
+repository that keeps files in Git LFS, the clone checks out their content,
+copied from the main clone's LFS store (read only, no network), then
+asked of origin for whatever that store lacks; a file neither has stays a
+pointer, and `airlock-worktree` names it. Git LFS talks to GitHub over ssh
+as well (`git-lfs-authenticate`, through the agent, which a private
+repository needs), and uploads a push's objects from the pre-push hook, in
+the workbench, for a push whose commits use it: `l2-hooks-install` adds that
+hook for such a repository (the upload alone when its configuration lists
+no pre-push hooks), or Git LFS installs its own where there is no
+pre-commit configuration. The workbench and L2 images both carry git-lfs,
+with its filters in the system git configuration, so `git status` is clean
+in either, and a file whose content cannot be had stays a pointer, with
+git-lfs saying so, rather than stopping a checkout. GitHub keeps LFS
+objects on storage hosts no egress set lists yet, so an object missing from
+the main clone, and a push that adds one, fail at the proxy until one does.
+Transcripts, history and
 memory stay shared: every session starts in the workspace's root, so it
 writes under the same project. So does the account's agent folder, login
 and settings with it: Claude Code saves its login by renaming a file over it
@@ -475,7 +491,11 @@ from the repository's L2 image.
   `.gitmodules` in the tree saying `ignore = none` turns it back on, even
   uncommitted (measured the same day).
 - `.devcontainer`, `.vscode`, `.claude`, `.codex`, `Makefile` and `host`
-  read only, because the workbench or the host execute them.
+  read only, because the workbench or the host execute them, and
+  `.lfsconfig`, which git-lfs reads in the workbench, where a push uploads
+  through the ssh agent: a hook that named another LFS server there would
+  send the push's objects to it. git-lfs falls back to the copy in the
+  index, then in HEAD, so a run that stages or commits one fails too.
 - `/root` on a volume per repository, which is where pre-commit keeps its
   hook environments.
 - A run lives only as long as its client. `l2` names the container

@@ -4,7 +4,8 @@
 # Replaces `pre-commit install`, which would run every hook right here, next
 # to the credentials. Installs one small script per hook type listed in the
 # repository .pre-commit-config.yaml (default_install_hook_types, or
-# pre-commit alone), each of which calls `l2`.
+# pre-commit alone), each of which calls `l2`, plus pre-push when the
+# repository keeps files in Git LFS.
 #
 # Exit status codes:
 #   1  not in a git repository, no .pre-commit-config.yaml, or
@@ -46,15 +47,36 @@ else:
 print(" ".join(found))
 PY
 )"
+# A repository that keeps files in Git LFS needs a pre-push hook, listed or
+# not: Git LFS uploads the objects a push needs from there. Listed, the hook
+# does that after the checks (share/git-hook). Not listed, it does only that
+# (share/lfs-pre-push): no checks the configuration did not ask for. It uses
+# Git LFS when a .gitattributes in the tree names the lfs filter on a line
+# that is not a comment, or a commit in its history added or removed one
+# (pointers to push, its tip done with Git LFS).
+lfs_only=""
+re='^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs'
+if [[ " ${types} " != *" pre-push "* ]] &&
+  { git grep -q -e "${re}" -- .gitattributes '*/.gitattributes' 2>/dev/null ||
+    [[ -n "$(git log --all --full-history -G "${re}" --format=%H -n 1 -- .gitattributes '*/.gitattributes' 2>/dev/null)" ]]; }; then
+  lfs_only=pre-push
+fi
 
+share="${WORKBENCH_SHARE:-/usr/local/share/workbench}"
 hooks="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
 mkdir -p "${hooks}"
-for t in ${types}; do
+for t in ${types} ${lfs_only}; do
   if [[ -f "${hooks}/${t}" ]] && ! grep -q "Installed by l2-hooks-install" "${hooks}/${t}"; then
     mv "${hooks}/${t}" "${hooks}/${t}.pre-l2"
     echo "kept the previous ${t} hook as ${t}.pre-l2, used outside the workbench"
   fi
-  sed "s/@HOOK_TYPE@/${t}/g" "${WORKBENCH_SHARE:-/usr/local/share/workbench}/git-hook" >"${hooks}/${t}"
+  if [[ "${t}" = "${lfs_only}" ]]; then
+    cp "${share}/lfs-pre-push" "${hooks}/${t}"
+    chmod 0755 "${hooks}/${t}"
+    echo "installed ${t} hook (Git LFS uploads only)"
+    continue
+  fi
+  sed "s/@HOOK_TYPE@/${t}/g" "${share}/git-hook" >"${hooks}/${t}"
   chmod 0755 "${hooks}/${t}"
   echo "installed ${t} hook (runs in L2)"
 done

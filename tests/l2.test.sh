@@ -2,7 +2,8 @@
 #
 # Tests for images/workbench/bin/l2. git and podman are stubs: git answers
 # for a scratch repository (GIT_TOP, GIT_COMMON, GIT_DIR_OF; no GIT_TOP is
-# no repository), and podman logs each call, answers `image inspect` from
+# no repository; its index and HEAD hold a .lfsconfig when stub-lfsconfig-index
+# or stub-lfsconfig-head is in GIT_COMMON), and podman logs each call, answers `image inspect` from
 # BASE_ID and HAVE_LABEL, `image exists` as false when IMAGE_GONE is set,
 # lists LISTED ("ID NAME" lines) as the image list (failing it when
 # LIST_FAILS is set, or after listing it when LIST_FAILS_LATE is), fails
@@ -29,6 +30,10 @@ case "$*" in
   "-C ${GIT_TOP} -c core.fsmonitor=false ls-files --stage -z")
     [ ! -f "${GIT_COMMON}/stub-index-broken" ] || exit 128
     [ ! -f "${GIT_COMMON}/stub-index" ] || tr "\n" "\0" <"${GIT_COMMON}/stub-index" ;;
+  "-C ${GIT_TOP} -c core.fsmonitor=false ls-files --stage -- .lfsconfig")
+    [ ! -f "${GIT_COMMON}/stub-lfsconfig-index" ] || cat "${GIT_COMMON}/stub-lfsconfig-index" ;;
+  "-C ${GIT_TOP} rev-parse -q --verify HEAD:.lfsconfig")
+    [ -f "${GIT_COMMON}/stub-lfsconfig-head" ] || exit 1; cat "${GIT_COMMON}/stub-lfsconfig-head" ;;
   "config --file "*" --null --get-regexp "*)
     [ ! -f "$3.includes" ] || while IFS= read -r p; do printf "include.path\n%s\0" "${p}"; done <"$3.includes" ;;
 esac'
@@ -190,6 +195,29 @@ check "a run that changes a protected path fails" 3 err "l2: this run changed fi
 check "naming what it changed" 3 err "  ${repo}/Makefile"
 check "or added" 3 err "  .claude"
 rm "${repo}/.claude"
+# shellcheck disable=SC2016 # expanded by the podman stub
+RUN_DOES='echo "[lfs]" >"${GIT_TOP}/.lfsconfig"' run "${l2}" make
+check "a .lfsconfig, which git-lfs reads in the workbench, is protected too" 3 err "  .lfsconfig"
+rm -f "${repo}/.lfsconfig"
+# git-lfs reads through a link, so the file it points to counts too.
+echo "[lfs]" >"${repo}/config.txt"
+ln -s config.txt "${repo}/.lfsconfig"
+# shellcheck disable=SC2016 # expanded by the podman stub
+RUN_DOES='echo "url = x" >>"${GIT_TOP}/config.txt"' run "${l2}" --protected-rw make
+check "a change to the file a .lfsconfig links to is caught" 3 err "  ${repo}/.lfsconfig"
+RUN_STATUS=0 run "${l2}" --protected-rw make
+check "the same link and file are no change" 0 calls "podman"
+rm -f "${repo}/.lfsconfig" "${repo}/config.txt"
+# git-lfs falls back to the index, then HEAD, when the tree has none.
+# shellcheck disable=SC2016 # expanded by the podman stub
+RUN_DOES='echo "100644 1111 0	.lfsconfig" >"${GIT_COMMON}/stub-lfsconfig-index"' run "${l2}" make
+check "one staged with none in the tree is caught" 3 err "  .lfsconfig"
+# shellcheck disable=SC2016 # expanded by the podman stub
+RUN_DOES='echo 2222 >"${GIT_COMMON}/stub-lfsconfig-head"' run "${l2}" make
+check "and one committed" 3 err "  .lfsconfig"
+RUN_STATUS=0 run "${l2}" make
+check "one already there before the run is no change" 0 calls "podman"
+rm -f "${repo}/.git/stub-lfsconfig-index" "${repo}/.git/stub-lfsconfig-head"
 
 RUN_STATUS=0 run "${l2}" --ro true
 check "a git directory inside the tree follows --ro" 0 calls "-v ${repo}/.git:${repo}/.git:ro"

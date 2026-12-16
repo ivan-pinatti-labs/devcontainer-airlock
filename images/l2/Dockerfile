@@ -88,6 +88,14 @@ USER 0:0
 #                    from the go-modules stage above
 #   shellcheck       actionlint runs it over `run:` blocks
 #   make             most repositories drive their tests through it
+#   git-lfs          git here (pre-commit stashing, a test reading the
+#                    history) sees files kept in Git LFS as the workbench
+#                    does: content in the tree, pointers in the index. Its
+#                    filters are set in the system git configuration. With
+#                    no network, content comes only from the clone's own
+#                    LFS store, which airlock-worktree fills; a file that
+#                    store lacks stays a pointer rather than stopping a
+#                    checkout
 #   podman-remote    a client, for `l2 --engine` runs whose tests build and
 #                    start containers through the L2 engine (see engine-bin)
 #
@@ -97,6 +105,7 @@ RUN printf '%s\n' \
       > /etc/apt/sources.list.d/nodesource.list \
   && apt-get update \
   && apt-get install -y --no-install-recommends \
+    git-lfs \
     golang-go \
     make \
     nodejs \
@@ -104,7 +113,9 @@ RUN printf '%s\n' \
     pre-commit \
     python3-venv \
     shellcheck \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* \
+  && git lfs install --system --skip-repo \
+  && git config --system lfs.skipdownloaderrors true
 
 COPY --from=hadolint /bin/hadolint /usr/local/bin/hadolint
 COPY --from=actionlint /usr/local/bin/actionlint /usr/local/lib/l2/actionlint
