@@ -96,6 +96,11 @@
                                     it forgets the unlocked key
     host/workbench restart-mirror   restart the package mirror's gate alone
                                     (after rebuilding it)
+    host/workbench restart-shared   restart every shared service running an
+                                    older image than its local one, even
+                                    under sessions: each is cut off for the
+                                    seconds it takes, and the ssh-agent
+                                    forgets the unlocked key
     host/workbench review-login     log the review broker in to Codex, once
                                     (a login of its own, not a workbench's),
                                     and start it. `l2 --review -- make
@@ -2574,15 +2579,16 @@ shared_in_use() {
 # without asking: the proxy's restart drops its open connections, and the
 # ssh-agent's the unlocked key. A service left running takes the new image
 # anyway when the last workbench or L2 engine stops, since that stops them
-# all.
+# all. With an argument (restart-shared, which is the asking), they are
+# restarted even under a session, and a restart that fails returns 1.
 refresh_shared() {
-  local s stale=()
+  local force="${1:-}" s failed=0 stale=()
   for s in "${PROXY}" gh-broker devcontainer-ssh-agent mirror-gate review-broker adb-broker; do
     [ "${s}" != mirror-gate ] || mirror_on || continue
     if behind "${s}"; then stale+=("${s}"); fi
   done
   [ "${#stale[@]}" -gt 0 ] || return 0
-  if shared_in_use; then
+  if [ -z "${force}" ] && shared_in_use; then
     for s in "${stale[@]}"; do
       echo "workbench: ${s} runs an older image than $(shared_image "${s}"), and is left running for the sessions using it; it takes the new one when the last workbench or L2 engine stops, or now with $(shared_restart "${s}")" >&2
     done
@@ -2592,8 +2598,24 @@ refresh_shared() {
     if restart_shared "${s}"; then
       echo "workbench: restarted ${s} on the new $(shared_image "${s}")" >&2
       [ "${s}" != devcontainer-ssh-agent ] || key_dropped
+    else
+      failed=1
     fi
   done
+  [ -z "${force}" ] || return "${failed}"
+}
+
+# Every shared service running an older image than its local tag, restarted
+# now, sessions or not: the last step of make workbench-update-all. Each
+# session is cut off for the seconds a restart takes, and the ssh-agent's
+# forgets the unlocked key.
+cmd_restart_shared() {
+  local failed=0
+  lock_state
+  refresh_shared now || failed=1
+  unlock_state
+  [ "${failed}" -eq 0 ] || die "a shared service did not restart on its new image (above says why)"
+  echo "workbench: every shared service runs its local image"
 }
 
 cmd_install_units() {
@@ -3747,6 +3769,7 @@ restart-broker) cmd_restart_broker ;;
 restart-proxy) cmd_restart_proxy ;;
 restart-ssh-agent) cmd_restart_ssh_agent ;;
 restart-mirror) cmd_restart_mirror ;;
+restart-shared) cmd_restart_shared ;;
 review-login) cmd_review_login ;;
 restart-review-broker) cmd_restart_review_broker ;;
 restart-adb-broker) cmd_restart_adb_broker ;;

@@ -17,7 +17,7 @@
 #
 # checkmake reads only the first physical line of a .PHONY declaration, so
 # this one stays on one line.
-.PHONY: claude codex sessions prune claude-shell codex-shell claude-remote claude-plain claude-supervised claude-unattended unlock scrub scrub-check scrub-list scrub-rotated scrub-show workbench-help workbench-up workbench-down workbench-status workbench-build workbench-pull adb-broker-start adb-broker-restart adb-broker-stop
+.PHONY: claude codex sessions prune claude-shell codex-shell claude-remote claude-plain claude-supervised claude-unattended unlock scrub scrub-check scrub-list scrub-rotated scrub-show workbench-help workbench-up workbench-down workbench-status workbench-build workbench-pull workbench-update workbench-update-all adb-broker-start adb-broker-restart adb-broker-stop
 
 WORKBENCH := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/workbench
 VOICE ?= 1
@@ -66,6 +66,8 @@ workbench-help:
 		'  workbench-status            What is running.' \
 		'  workbench-build             Build every image locally.' \
 		'  workbench-pull              Or pull the published images instead.' \
+		'  workbench-update            Pull the airlock clone and its published images, then restart this repository workbenches (their sessions stop).' \
+		'  workbench-update-all        The same, then restart every shared service (brokers, proxy, ssh-agent) left on an older image, sessions or not.' \
 		'  adb-broker-start            Start the adb broker if it is not running (one running with other settings is replaced).' \
 		'  adb-broker-restart          Restart it (after a rebuild, or plugging the device in again); offers to stop an adb server in the way.' \
 		'  adb-broker-stop             Stop it, letting go of the device until the next start.'
@@ -176,6 +178,25 @@ workbench-build:
 
 workbench-pull:
 	@$(WORKBENCH) pull
+
+# The newest airlock in one step: the devcontainer-airlock clone this file is
+# in pulled (fast forward only, so a clone that has moved off its upstream
+# stops it before anything restarts), the published images pulled, and this
+# repository's workspace restarted, which stops its sessions. With no other
+# workspace running, the shared services restart with it. Each step is a
+# line of its own, so the steps after the git pull run the pulled
+# host/workbench. workbench-build, then down and up, is the way to build.
+workbench-update:
+	@git -C "$(dir $(WORKBENCH))" pull --ff-only
+	@$(WORKBENCH) pull
+	@$(WORKBENCH) down
+	@$(WORKBENCH) up
+
+# The same, then every shared service still on an older image (other
+# workspaces' sessions keep them in use) restarted anyway: each session is
+# cut off for the seconds that takes, and the ssh-agent forgets the key.
+workbench-update-all: workbench-update
+	@$(WORKBENCH) restart-shared
 
 # The adb broker (docs/LAYERS.md, Android devices).
 adb-broker-start:

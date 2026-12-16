@@ -228,4 +228,37 @@ check "under the lock" 0 calls "flock -w 120 9"
 WORKBENCH_MIRROR=0 run "${wb}" restart-mirror
 check "not when the mirror is off" 1 err "workbench: the package mirror is off (WORKBENCH_MIRROR=0)"
 
+# restart-shared (make workbench-update-all): every service behind its local
+# image restarts, a session using them or not.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+run "${wb}" restart-shared
+check "restart-shared under a session" 0 out "workbench: every shared service runs its local image"
+for s in ${services}; do
+  check "restarts ${s}, behind its image" 0 err "workbench: restarted ${s} on the new ${img[${s}]}"
+  assert "${s} runs the local image now" test "$(ran "${s}")" = sha256:new
+done
+check "saying the ssh-agent forgot the key" 0 err \
+  "workbench: the ssh-agent holds no key now; host/workbench unlock (make unlock) before a git push"
+check "under the lock" 0 calls "flock -w 120 9"
+assert "the session is left running" test -f "${PODMAN_STATE}/ctr/workbench-claude-s-busy-bee/running"
+
+run "${wb}" restart-shared
+check "a second one finds them current" 0 out "workbench: every shared service runs its local image"
+refute "and restarts none" "podman rm -f -t 5"
+
+# One that cannot restart fails the command, after the others restarted.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+WORKBENCH_ADB_SERIAL=GONE run "${wb}" restart-shared
+check "restart-shared with a broker that cannot restart fails" 1 err \
+  "workbench: a shared service did not restart on its new image (above says why)"
+check "saying why that one did not" 1 err "workbench: no USB device with serial GONE is connected"
+check "the others restarted" 1 err "workbench: restarted gh-broker on the new localhost/airlock-gh-broker:local"
+assert "and nothing said they all run it" test "$(grep -c 'every shared service runs' "${__scratch}/out")" -eq 0
+
 finish

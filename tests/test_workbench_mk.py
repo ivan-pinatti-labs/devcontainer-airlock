@@ -113,6 +113,51 @@ def test_adb_broker_targets_call_their_command(action: str) -> None:
     assert any(line.lstrip("\t").startswith(f"'  {target} ") for line in lines)
 
 
+def update_recipe(target: str) -> tuple[str, list[str]]:
+    """A rule's prerequisites and every line of its recipe."""
+    lines = WORKBENCH_MK.read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(f"{target}:"))
+    steps = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("\t"):
+            break
+        steps.append(line.strip())
+    return lines[start].split(":", 1)[1].strip(), steps
+
+
+def test_update_pulls_the_clone_then_the_images_then_restarts() -> None:
+    """workbench-update pulls the airlock clone this file is in, fast forward
+    only, before anything restarts; each step is a line of its own, so a
+    failed one stops the rest (make stops at a failing line) and the steps
+    after the git pull run the pulled host/workbench. Text stands in for
+    make, as above."""
+    assert update_recipe("workbench-update") == (
+        "",
+        [
+            '@git -C "$(dir $(WORKBENCH))" pull --ff-only',
+            "@$(WORKBENCH) pull",
+            "@$(WORKBENCH) down",
+            "@$(WORKBENCH) up",
+        ],
+    )
+
+
+def test_update_all_restarts_the_shared_services_after_the_update() -> None:
+    """workbench-update-all is workbench-update, then restart-shared, once
+    the workspace is back up. Text stands in for make, as above."""
+    assert update_recipe("workbench-update-all") == (
+        "workbench-update",
+        ["@$(WORKBENCH) restart-shared"],
+    )
+
+
+@pytest.mark.parametrize("target", ["workbench-update", "workbench-update-all"])
+def test_update_targets_are_phony_and_in_the_help(target: str) -> None:
+    lines = WORKBENCH_MK.read_text().splitlines()
+    assert f" {target} " in lines[19]
+    assert any(line.lstrip("\t").startswith(f"'  {target} ") for line in lines)
+
+
 def test_account_targets_come_from_the_usable_accounts() -> None:
     """The account targets and their help rows come from `host/workbench
     accounts` (the usable names only), in a variable of their own, never
