@@ -1278,11 +1278,13 @@ AWK
     # airlock-worktree decides: a tracked .gitattributes naming its filter on
     # a line that is not a comment, or a commit that added or removed one.
     # -E, so a grep.patternType in the user's configuration cannot make the
-    # pattern a fixed string.
+    # pattern a fixed string. Not when a .lfsconfig sends Git LFS to a server
+    # other than GitHub: that server's hosts are what it needs.
     lfs='^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs'
     if git -C "${top}" grep -q -E -e "${lfs}" -- .gitattributes '*/.gitattributes' 2>/dev/null ||
       [ -n "$(git -C "${top}" log --all --full-history -G "${lfs}" --format=%H -n 1 -- .gitattributes '*/.gitattributes' 2>/dev/null)" ]; then
-      sets+=(github-lfs)
+      lfs="$(git config -f "${top}/.lfsconfig" --get lfs.url 2>/dev/null)" || true
+      [[ -n "${lfs}" && ! "${lfs}" =~ ^(https://|ssh://git@|git@)github\.com[:/] ]] || sets+=(github-lfs)
     fi
     {
       echo "# The network services this repository's hooks, tests and builds reach,"

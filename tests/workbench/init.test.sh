@@ -188,6 +188,19 @@ run "${wb}" init "${past}"
 check "so does one whose history used Git LFS, its tip done with it" 0 out \
   "workbench: wrote ${past}/.devcontainer/egress-sets (github-lfs)"
 
+elsewhere="${WORKBENCH_ROOT}/elsewhere"
+clone "${elsewhere}"
+echo 1234 >"${elsewhere}/.git/lfs-history"
+printf '[lfs]\n\turl = https://lfs.example.com/app\n' >"${elsewhere}/.lfsconfig"
+run "${wb}" init "${elsewhere}"
+check "but not one whose .lfsconfig sends Git LFS to another server" 0 out \
+  "workbench: wrote ${elsewhere}/.devcontainer/egress-sets (no sets)"
+rm -r "${elsewhere}/.devcontainer" "${elsewhere}/Makefile"
+printf '[lfs]\n\turl = git@github.com:acme/app.git\n' >"${elsewhere}/.lfsconfig"
+run "${wb}" init "${elsewhere}"
+check "one naming GitHub still gets it" 0 out \
+  "workbench: wrote ${elsewhere}/.devcontainer/egress-sets (github-lfs)"
+
 bare="${WORKBENCH_ROOT}/bare"
 clone "${bare}"
 run "${wb}" init "${bare}"

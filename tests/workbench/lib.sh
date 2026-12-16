@@ -140,6 +140,7 @@ export -f wait_log
 stub git '
 dir="${PWD}"
 if [ "$1" = -C ]; then dir="$2"; shift 2; fi
+if [ "$1" = config ] && [ "$2" = -f ]; then exec /usr/bin/git "$@"; fi
 if [ "$1" = config ]; then
   case "$3" in
     user.name) v="${GIT_USER_NAME:-}" ;;
