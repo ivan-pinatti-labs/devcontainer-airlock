@@ -19,7 +19,7 @@ case "$*" in
   "rev-parse --show-toplevel") echo "${REPO}" ;;
   "rev-parse --path-format=absolute --git-common-dir") echo "${REPO}/.git" ;;
   "config --get core.hooksPath") [ -n "${HOOKS_PATH:-}" ] && echo "${HOOKS_PATH}" ;;
-  "grep -q -e ^[^#]*filter=lfs -- .gitattributes */.gitattributes") [ -n "${LFS:-}" ] ;;
+  "grep -q -e ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs -- .gitattributes */.gitattributes") [ -n "${LFS:-}" ] ;;
 esac'
 
 run images/workbench/bin/l2-hooks-install

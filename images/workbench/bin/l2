@@ -42,6 +42,8 @@
 #     (core.fsmonitor, core.hooksPath, a hook script)
 #   - the paths in PROTECTED below read only, because the workbench or the
 #     host execute them (devcontainer.json runs initializeCommand on the host)
+#     or read them with credentials at hand (.lfsconfig, which git-lfs reads
+#     in the workbench, where it uploads through the ssh agent)
 #   - a per repository volume at /root for pre-commit environments and caches
 #   - nothing from the environment except the proxy variables with --net,
 #     and the package mirror settings when the host runs one
@@ -80,7 +82,7 @@ set -o errexit
 set -o nounset
 set -o pipefail
 
-PROTECTED=(.devcontainer .vscode .claude .codex Makefile host)
+PROTECTED=(.devcontainer .vscode .claude .codex Makefile host .lfsconfig)
 
 net=false
 ro=false

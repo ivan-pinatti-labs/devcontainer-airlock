@@ -52,7 +52,7 @@ PY
 # does that after the checks (share/git-hook). Not listed, it does only that
 # (share/lfs-pre-push): no checks the configuration did not ask for.
 lfs_only=""
-if git grep -q -e '^[^#]*filter=lfs' -- .gitattributes '*/.gitattributes' 2>/dev/null &&
+if git grep -q -e '^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs' -- .gitattributes '*/.gitattributes' 2>/dev/null &&
   [[ " ${types} " != *" pre-push "* ]]; then
   lfs_only=pre-push
 fi

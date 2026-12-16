@@ -491,7 +491,10 @@ from the repository's L2 image.
   `.gitmodules` in the tree saying `ignore = none` turns it back on, even
   uncommitted (measured the same day).
 - `.devcontainer`, `.vscode`, `.claude`, `.codex`, `Makefile` and `host`
-  read only, because the workbench or the host execute them.
+  read only, because the workbench or the host execute them, and
+  `.lfsconfig`, which git-lfs reads in the workbench, where a push uploads
+  through the ssh agent: a hook that named another LFS server there would
+  send the push's objects to it.
 - `/root` on a volume per repository, which is where pre-commit keeps its
   hook environments.
 - A run lives only as long as its client. `l2` names the container

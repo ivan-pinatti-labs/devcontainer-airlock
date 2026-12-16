@@ -70,7 +70,7 @@ cd "${dest}"
 # .gitattributes anywhere in it naming the lfs filter on a line that is not a
 # comment, with files kept there yet or not.
 lfs_tracked() {
-  git grep -q -e '^[^#]*filter=lfs' -- .gitattributes '*/.gitattributes' 2>/dev/null
+  git grep -q -e '^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs' -- .gitattributes '*/.gitattributes' 2>/dev/null
 }
 
 # The files kept in Git LFS that are only its pointers here.
@@ -91,15 +91,15 @@ lfs_setup() {
   # committed .lfsconfig naming lfs.url still outranks it, as everywhere.
   [[ -z "${push}" ]] || git config remote.origin.lfsurl "${push}"
   # Git LFS uploads a push's objects from the pre-push hook. l2-hooks-install
-  # adds one for such a repository; with no pre-commit configuration, Git
-  # LFS's own hooks go in, which run git-lfs here (never project code), as
-  # that upload needs the ssh agent. The branch decides, not the one cloned.
-  if [[ ! -e "$(git rev-parse --git-path hooks)/pre-push" ]]; then
-    if command -v l2-hooks-install >/dev/null && [[ -f .pre-commit-config.yaml ]]; then
-      l2-hooks-install >/dev/null
-    else
-      git lfs update >/dev/null
-    fi
+  # adds one for such a repository, so it runs again for this branch, whose
+  # configuration decides (the one cloned may list other hooks, or no
+  # Git LFS); it replaces its own hooks. With no pre-commit configuration,
+  # Git LFS's own hooks go in, which run git-lfs here (never project code),
+  # as that upload needs the ssh agent.
+  if command -v l2-hooks-install >/dev/null && [[ -f .pre-commit-config.yaml ]]; then
+    l2-hooks-install >/dev/null
+  elif [[ ! -e "$(git rev-parse --git-path hooks)/pre-push" ]]; then
+    git lfs update >/dev/null
   fi
   [[ -n "$(git lfs ls-files --name-only)" ]] || return 0
   store="$(git -C "${repo}" rev-parse --path-format=absolute --git-common-dir)"

@@ -190,6 +190,10 @@ check "a run that changes a protected path fails" 3 err "l2: this run changed fi
 check "naming what it changed" 3 err "  ${repo}/Makefile"
 check "or added" 3 err "  .claude"
 rm "${repo}/.claude"
+# shellcheck disable=SC2016 # expanded by the podman stub
+RUN_DOES='echo "[lfs]" >"${GIT_TOP}/.lfsconfig"' run "${l2}" make
+check "a .lfsconfig, which git-lfs reads in the workbench, is protected too" 3 err "  .lfsconfig"
+rm -f "${repo}/.lfsconfig"
 
 RUN_STATUS=0 run "${l2}" --ro true
 check "a git directory inside the tree follows --ro" 0 calls "-v ${repo}/.git:${repo}/.git:ro"

@@ -29,13 +29,14 @@ if [ "@HOOK_TYPE@" != pre-push ]; then
   exec l2-pre-commit hook-impl --config=.pre-commit-config.yaml --hook-type=@HOOK_TYPE@ --hook-dir "${hook_dir}" -- "$@"
 fi
 # A push then uploads the Git LFS objects it needs, when the commits pushed
-# use Git LFS: the tip names the lfs filter in a .gitattributes, or a commit
-# not on any remote yet adds or removes such a line (files kept in Git LFS
-# in between). Here in the workbench, as that takes the ssh agent and the
-# network, which L2 has neither of; git-lfs runs no project code. It is not
-# run on every push since it asks the server about locks even when there is
-# nothing to upload. Both read the refs pushed from standard input, so they
-# are kept for the second.
+# use Git LFS: the tip names the lfs filter in a .gitattributes (not on a
+# comment line), or a commit that the remote pushed to has no ref for yet
+# (any commit, for a remote given as a URL) adds or removes such a line,
+# with files kept in Git LFS in between. Here in the workbench, as that
+# takes the ssh agent and the network, which L2 has neither of; git-lfs runs
+# no project code. It is not run on every push since it asks the server
+# about locks even when there is nothing to upload. Both read the refs
+# pushed from standard input, so they are kept for the second.
 refs="$(mktemp)"
 trap 'rm -f "${refs}"' EXIT
 cat >"${refs}"
@@ -45,8 +46,8 @@ while read -r _ sha _ _; do
   *[!0]*) ;;
   *) continue ;;
   esac
-  if git grep -q -e '^[^#]*filter=lfs' "${sha}" -- .gitattributes '*/.gitattributes' 2>/dev/null ||
-    [ -n "$(git log -G '^[^#]*filter=lfs' --format=%H -n 1 "${sha}" --not --remotes -- .gitattributes '*/.gitattributes' 2>/dev/null)" ]; then
+  if git grep -q -e '^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs' "${sha}" -- .gitattributes '*/.gitattributes' 2>/dev/null ||
+    [ -n "$(git log -G '^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs' --format=%H -n 1 "${sha}" --not --remotes="$1" -- .gitattributes '*/.gitattributes' 2>/dev/null)" ]; then
     lfs=1
   fi
 done <"${refs}"
