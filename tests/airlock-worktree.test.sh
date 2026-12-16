@@ -250,6 +250,7 @@ check "every one of them" 0 err "  b.wav"
 check "with what origin said" 0 err "  batch request: exit status 255"
 check "and what to run then" 0 err "once origin can serve them, run git lfs pull in ${dest}"
 check "naming the egress set a GitHub origin needs" 0 err "only the github-lfs egress set allows"
+check "and where to restart the session from, the main clone" 0 err "on the host in ${app}, start a new session"
 
 fresh
 ORIGIN=https://example.com/app.git LFS=1 FILES="a.wav" run images/workbench/bin/airlock-worktree "${app}"
