@@ -35,6 +35,7 @@
 # current branch, `changes` what status prints, `ahead` the commits on
 # no remote, `tracked` the index (`track` below) that ls-files lists,
 # `lfs-history` a commit whose .gitattributes changed a Git LFS filter line,
+# `origin` origin's URL (none without it),
 # and `status-fails`, `log-fails` or `ls-files-fails` make those commands
 # fail.
 
@@ -181,6 +182,7 @@ case "$*" in
     exit 1 ;;
   "log --all --full-history -G ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs --format=%H -n 1 -- .gitattributes */.gitattributes")
     cat "${gd}/lfs-history" 2>/dev/null || true ;;
+  "remote get-url origin") cat "${gd}/origin" 2>/dev/null || exit 2 ;;
   *) exit 1 ;;
 esac'
 
