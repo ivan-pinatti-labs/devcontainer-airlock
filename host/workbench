@@ -1189,7 +1189,7 @@ pull_published() {
 # It writes only what is not there yet, and a Makefile gains the include
 # once; it never edits anything else, so it is safe to run again.
 cmd_init() {
-  local top f sets=() l2 files paths=() from=l2 tools="pre-commit, Python, Node, Go and the common linters"
+  local top f p sets=() l2 files paths=() from=l2 tools="pre-commit, Python, Node, Go and the common linters"
   top="$(git -C "${1:-${PWD}}" rev-parse --show-toplevel 2>/dev/null)" ||
     die "${1:-${PWD}} is not in a git repository"
   # The tracked files, NUL delimited: without -z git quotes and escapes a
@@ -1274,6 +1274,14 @@ AWK
     # components from.
     { [ "${from}" = l2-aws-devops ] || has '\.tf$'; } && sets+=(hashicorp)
     [ "${from}" = l2-aws-devops ] && sets+=(aws)
+    # Git LFS's API and storage hosts, for a tracked .gitattributes naming its
+    # filter on a line that is not a comment (as airlock-worktree reads it).
+    for p in "${paths[@]}"; do
+      [[ "${p}" =~ (^|/)\.gitattributes$ ]] || continue
+      grep -qE '^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs' "${top}/${p}" 2>/dev/null || continue
+      sets+=(github-lfs)
+      break
+    done
     {
       echo "# The network services this repository's hooks, tests and builds reach,"
       echo "# through its egress proxy (workbench, github and ghcr are always on). One"

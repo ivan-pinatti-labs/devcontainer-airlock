@@ -74,6 +74,13 @@ def domains(name):
         # a 303 to this host.
         ("gradle", "plugins-artifacts.gradle.org"),
         ("gradle", "repo.maven.apache.org"),
+        # What Git LFS reaches on GitHub (measured 2026-12-15, git-lfs 3.7.1
+        # over ssh): the LFS API both ways, which the proxy refused before
+        # this set, then the hosts it hands out, GitHub's for downloads and
+        # its bucket for uploads.
+        ("github-lfs", "lfs.github.com"),
+        ("github-lfs", "github-cloud.githubusercontent.com"),
+        ("github-lfs", "github-cloud.s3.amazonaws.com"),
     ],
 )
 def test_the_set_holds_the_destination(name, domain):

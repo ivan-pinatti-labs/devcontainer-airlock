@@ -166,6 +166,21 @@ run "${wb}" init "${accented}"
 check "a Terraform path outside ASCII is still seen" 0 out "workbench: wrote ${accented}/.devcontainer/egress-sets (hashicorp aws)"
 check "and gets the AWS L2 image" 0 out "workbench: wrote ${accented}/.devcontainer/l2/Dockerfile (${reg}/airlock-l2-aws-devops@sha256:mine)"
 
+lfs="${WORKBENCH_ROOT}/lfs"
+clone "${lfs}"
+mkdir -p "${lfs}/media"
+printf '%s\n' '# *.wav filter=lfs diff=lfs merge=lfs -text' '*.txt text' >"${lfs}/.gitattributes"
+printf '%s\n' 'take#[12].wav filter=lfs diff=lfs merge=lfs -text' >"${lfs}/media/.gitattributes"
+track "${lfs}" .gitattributes
+run "${wb}" init "${lfs}"
+check "a Git LFS filter only in a comment, or in an untracked .gitattributes, is no Git LFS" 0 out \
+  "workbench: wrote ${lfs}/.devcontainer/egress-sets (no sets)"
+rm -r "${lfs}/.devcontainer" "${lfs}/Makefile"
+track "${lfs}" media/.gitattributes
+run "${wb}" init "${lfs}"
+check "a tracked one naming it, # in its pattern, gets Git LFS's hosts" 0 out \
+  "workbench: wrote ${lfs}/.devcontainer/egress-sets (github-lfs)"
+
 bare="${WORKBENCH_ROOT}/bare"
 clone "${bare}"
 run "${wb}" init "${bare}"
