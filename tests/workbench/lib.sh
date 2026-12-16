@@ -141,7 +141,14 @@ export -f wait_log
 stub git '
 dir="${PWD}"
 if [ "$1" = -C ]; then dir="$2"; shift 2; fi
-if [ "$1" = config ] && [ "$2" = -f ]; then exec /usr/bin/git "$@"; fi
+# config -f FILE --get lfs.url: the url line of a .lfsconfig, as the one key
+# init reads (the coverage image has no git of its own to ask).
+if [ "$1" = config ] && [ "$2" = -f ]; then
+  v="$(sed -n "s/^[[:space:]]*url[[:space:]]*=[[:space:]]*//p" "$3" 2>/dev/null)"
+  [ -n "${v}" ] || exit 1
+  echo "${v}"
+  exit 0
+fi
 if [ "$1" = config ]; then
   case "$3" in
     user.name) v="${GIT_USER_NAME:-}" ;;
