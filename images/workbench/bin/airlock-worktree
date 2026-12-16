@@ -86,15 +86,16 @@ lfs_setup() {
   local store err="" missing
   lfs_tracked || return 0
   # Over ssh, through the agent (git-lfs-authenticate): https has no
-  # credentials here, and a private repository's objects need them. In the
-  # clone's own config, which a committed .lfsconfig does not outrank.
-  [[ -z "${push}" ]] || git config lfs.url "${push}"
+  # credentials here, and a private repository's objects need them. For
+  # origin only, so a push to another remote (a fork) uses that one's LFS. A
+  # committed .lfsconfig naming lfs.url still outranks it, as everywhere.
+  [[ -z "${push}" ]] || git config remote.origin.lfsurl "${push}"
   # Git LFS uploads a push's objects from the pre-push hook. l2-hooks-install
   # adds one for such a repository; with no pre-commit configuration, Git
   # LFS's own hooks go in, which run git-lfs here (never project code), as
-  # that upload needs the ssh agent.
+  # that upload needs the ssh agent. The branch decides, not the one cloned.
   if [[ ! -e "$(git rev-parse --git-path hooks)/pre-push" ]]; then
-    if [[ -n "${l2_hooks}" ]]; then
+    if command -v l2-hooks-install >/dev/null && [[ -f .pre-commit-config.yaml ]]; then
       l2-hooks-install >/dev/null
     else
       git lfs update >/dev/null
@@ -122,10 +123,8 @@ lfs_setup() {
 # The hooks go in first, from the main clone's checked out copy of the
 # configuration: the fetch below can fail (no network, a locked ssh agent),
 # and a clone left behind without them would commit with no checks at all.
-l2_hooks=""
 if command -v l2-hooks-install >/dev/null && [[ -f .pre-commit-config.yaml ]]; then
   l2-hooks-install
-  l2_hooks=1
 fi
 git remote set-url origin "${url}"
 # The workbench pushes over ssh, through the agent, and has no https

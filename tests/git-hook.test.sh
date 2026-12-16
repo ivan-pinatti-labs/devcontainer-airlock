@@ -31,15 +31,18 @@ run "${hook}"
 check "an environment that cannot be prepared fails the hook" 1 err "no egress"
 refute "before any hook runs" "l2-pre-commit"
 
-# The pre-push hook. git grep finds a Git LFS filter in a commit pushed when
-# LFS is set, and logs the commit; the hook runners log the refs they read
-# from standard input.
+# The pre-push hook. git grep finds a Git LFS filter in the commit pushed
+# when LFS is set, and git log a commit pushed that changed one when
+# LFS_LOG is; the hook runners, l2 included, log what they read from
+# standard input.
 sed "s/@HOOK_TYPE@/pre-push/g" "${template}" >"${hook}"
-stub l2
 # shellcheck disable=SC2016 # expanded when the stubs run
+stub l2 'sed "s/^/l2 read: /" >>"${STUB_LOG}"'
+# shellcheck disable=SC2016
 stub git '
 case "$*" in
   "grep "*) [ -n "${LFS:-}" ] ;;
+  "log "*) [ -z "${LFS_LOG:-}" ] || echo 2222 ;;
   "lfs pre-push "*) sed "s/^/lfs read: /" >>"${STUB_LOG}"; [ -z "${LFS_FAILS:-}" ] ;;
 esac'
 # shellcheck disable=SC2016
@@ -47,7 +50,12 @@ stub l2-pre-commit 'sed "s/^/checks read: /" >>"${STUB_LOG}"; [ -z "${CHECKS_FAI
 refs="refs/heads/x 1111 refs/heads/x 0000"
 run "${hook}" origin git@github.com:acme/app.git <<<"${refs}"
 check "without Git LFS, a push runs the checks alone" 0 calls "checks read: ${refs}"
+refute "the environments being prepared without the refs" "l2 read:"
 refute "and no Git LFS upload" "lfs pre-push"
+LFS_LOG=1 run "${hook}" origin git@github.com:acme/app.git <<<"${refs}"
+check "a commit pushed that changed the filter counts too" 0 calls \
+  "git log -G ^[^#]*filter=lfs --format=%H -n 1 1111 --not --remotes -- .gitattributes */.gitattributes"
+check "even when the tip no longer names it" 0 calls "lfs read: ${refs}"
 LFS=1 run "${hook}" origin git@github.com:acme/app.git <<<"${refs}"
 check "with Git LFS, the checks read the refs pushed" 0 calls "checks read: ${refs}"
 check "looked for in the commit pushed" 0 calls \

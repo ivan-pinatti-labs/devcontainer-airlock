@@ -19,17 +19,22 @@ if ! command -v l2 >/dev/null 2>&1; then
   echo "@HOOK_TYPE@: this hook runs in L2; commit from the workbench (host/workbench shell)" >&2
   exit 1
 fi
-if ! out="$(l2 --net --ro -- l2-prepare-hooks 2>&1)"; then
+# Not given the hook's standard input: podman would read the refs a pre-push
+# hook gets there, leaving none for the hooks themselves.
+if ! out="$(l2 --net --ro -- l2-prepare-hooks 2>&1 </dev/null)"; then
   printf '%s\n' "${out}" >&2
   exit 1
 fi
 if [ "@HOOK_TYPE@" != pre-push ]; then
   exec l2-pre-commit hook-impl --config=.pre-commit-config.yaml --hook-type=@HOOK_TYPE@ --hook-dir "${hook_dir}" -- "$@"
 fi
-# A push then uploads the Git LFS objects it needs, when a commit pushed
-# names the lfs filter in a .gitattributes: here in the workbench, as that
-# takes the ssh agent and the network, which L2 has neither of. git-lfs runs
-# no project code. Both read the refs pushed from standard input, so they
+# A push then uploads the Git LFS objects it needs, when the commits pushed
+# use Git LFS: the tip names the lfs filter in a .gitattributes, or a commit
+# not on any remote yet adds or removes such a line (files kept in Git LFS
+# in between). Here in the workbench, as that takes the ssh agent and the
+# network, which L2 has neither of; git-lfs runs no project code. It is not
+# run on every push since it asks the server about locks even when there is
+# nothing to upload. Both read the refs pushed from standard input, so they
 # are kept for the second.
 refs="$(mktemp)"
 trap 'rm -f "${refs}"' EXIT
@@ -40,7 +45,8 @@ while read -r _ sha _ _; do
   *[!0]*) ;;
   *) continue ;;
   esac
-  if git grep -q -e '^[^#]*filter=lfs' "${sha}" -- .gitattributes '*/.gitattributes' 2>/dev/null; then
+  if git grep -q -e '^[^#]*filter=lfs' "${sha}" -- .gitattributes '*/.gitattributes' 2>/dev/null ||
+    [ -n "$(git log -G '^[^#]*filter=lfs' --format=%H -n 1 "${sha}" --not --remotes -- .gitattributes '*/.gitattributes' 2>/dev/null)" ]; then
     lfs=1
   fi
 done <"${refs}"

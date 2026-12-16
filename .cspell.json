@@ -187,6 +187,7 @@
     "libdnf",
     "libexec",
     "lfsconfig",
+    "lfsurl",
     "llms",
     "localnet",
     "logfile",

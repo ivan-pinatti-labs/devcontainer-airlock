@@ -153,7 +153,8 @@ check "and its hooks were installed first" 1 calls "l2-hooks-install"
 # once a pull from the main clone's store (STORE_PULL) or from origin
 # (ORIGIN_PULL) went through. It logs whether smudging was skipped, copies
 # CONFIG in as the clone's .pre-commit-config.yaml, fails the fetch when
-# FETCH_FAILS is set, and gives HOOKS as the clone's hooks folder.
+# FETCH_FAILS is set, takes it away on the switch when DROP_CONFIG is (a
+# branch without one), and gives HOOKS as the clone's hooks folder.
 export STATE="${__scratch}/state" HOOKS="${__scratch}/hooks"
 mkdir -p "${STATE}" "${HOOKS}"
 # shellcheck disable=SC2016
@@ -167,7 +168,9 @@ case "$*" in
     mkdir -p "${5}/.git"
     [ -z "${CONFIG:-}" ] || cp "${CONFIG}" "${5}/.pre-commit-config.yaml" ;;
   "fetch --quiet origin") [ -z "${FETCH_FAILS:-}" ] ;;
-  "switch "*) echo "smudge skipped: ${GIT_LFS_SKIP_SMUDGE:-no}" >>"${STUB_LOG}" ;;
+  "switch "*)
+    echo "smudge skipped: ${GIT_LFS_SKIP_SMUDGE:-no}" >>"${STUB_LOG}"
+    [ -z "${DROP_CONFIG:-}" ] || rm .pre-commit-config.yaml ;;
   "symbolic-ref --quiet --short refs/remotes/origin/HEAD") echo origin/main ;;
   "rev-parse --git-path hooks") echo "${HOOKS}" ;;
   "rev-parse --path-format=absolute --git-common-dir") echo /main/store ;;
@@ -190,14 +193,14 @@ fresh() {
 fresh
 run images/workbench/bin/airlock-worktree "${app}"
 refute "a repository without Git LFS gets no Git LFS hooks" "git lfs update"
-refute "nor an LFS URL" "lfs.url git@"
+refute "nor an LFS URL" "lfsurl"
 refute "nor a pull" "lfs pull"
 
 fresh
 LFS=1 run images/workbench/bin/airlock-worktree "${app}"
 check "with no pre-commit hooks, Git LFS's own are installed" 0 calls "git lfs update"
-check "Git LFS asks GitHub over ssh too, in the clone's config" 0 calls \
-  "git config lfs.url git@github.com:acme/app.git"
+check "Git LFS asks GitHub over ssh too, for origin" 0 calls \
+  "git config remote.origin.lfsurl git@github.com:acme/app.git"
 check "the clone skips smudging" 0 calls "smudge skipped: 1"
 refute "and with no LFS files yet, nothing is pulled" "lfs pull"
 
@@ -241,5 +244,13 @@ check "a clone with one installs the hooks to run in L2" 0 calls "l2-hooks-insta
 assert "and again for the branch using Git LFS" \
   test "$(grep -c "^l2-hooks-install" "${STUB_LOG}")" -eq 2
 refute "and none of Git LFS's own" "git lfs update"
+
+# The session's branch has no pre-commit configuration, though the one
+# cloned had: Git LFS's own hooks, not l2-hooks-install, which would refuse.
+fresh
+CONFIG="${__scratch}/config" DROP_CONFIG=1 LFS=1 run images/workbench/bin/airlock-worktree "${app}"
+check "a branch without a configuration gets Git LFS's own hooks" 0 calls "git lfs update"
+assert "l2-hooks-install ran for the clone alone" \
+  test "$(grep -c "^l2-hooks-install" "${STUB_LOG}")" -eq 1
 
 finish

@@ -251,6 +251,6 @@ repos:
             | ^images/l2/engine-bin/podman$
             | ^images/l2-engine/containers/crun-without-masked-paths$
             | ^images/workbench/vscode/select-extensions$
-            | ^images/workbench/share/git-hook$
+            | ^images/workbench/share/(git-hook|lfs-pre-push)$
           )
         stages: [pre-push]
