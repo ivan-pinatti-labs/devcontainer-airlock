@@ -370,9 +370,10 @@ That is a group workspace:
 repository, or pass its path): `.devcontainer/egress-sets` from the files it
 finds (Python and Node for any repository with pre-commit hooks, plus Go,
 Docker Hub, Flutter, Gradle or Android when it sees their files, and
-`github-lfs` when a tracked `.gitattributes` names the Git LFS filter and
-Git LFS goes to GitHub: origin, or the `lfs.url` of a tracked
-`.lfsconfig`), `.devcontainer/l2/Dockerfile` on the published L2 image
+`github-lfs` when a tracked `.gitattributes` names the Git LFS filter, or a
+commit in its history added or removed such a line, and Git LFS goes to
+GitHub: origin, or the `lfs.url` of a tracked `.lfsconfig`),
+`.devcontainer/l2/Dockerfile` on the published L2 image
 pinned by digest, and the `include` that gives its Makefile the workbench
 targets (a new Makefile when there is none). Any `*.tf` file adds the
 `hashicorp` set (the Terraform registry and provider
@@ -1331,7 +1332,7 @@ What a proxy allows is built from **egress sets**, one per service, in
 | `android` | the Android SDK's downloads (its SDK manager) and Google's Maven repository | |
 | `gradle` | the Gradle distribution the wrapper downloads, the plugin portal and its artifact host, and Maven Central | |
 | `gitlab` | GitLab.com, to follow an upstream merge request or issue hosted there (its pages and API; the proxy allows the host, not methods) | |
-| `github-lfs` | Git LFS on GitHub: its LFS API (`lfs.github.com`), the host downloads come from and the S3 bucket uploads go to, which is outside GitHub's ranges, so the set enforces none. `host/workbench init` lists it for a repository whose `.gitattributes` names the LFS filter, when Git LFS goes to GitHub | |
+| `github-lfs` | Git LFS on GitHub: its LFS API (`lfs.github.com`), the host downloads come from and the S3 bucket uploads go to, which is outside GitHub's ranges, so the set enforces none. `host/workbench init` lists it for a repository whose `.gitattributes` names the LFS filter, or did in a past commit, when Git LFS goes to GitHub | |
 | `github-docs` | GitHub's docs (`docs.github.com`, and `gh.io`, the short links its error annotations use) and its status page (`www.githubstatus.com`), served from a CDN outside GitHub's ranges | |
 | `aws` | AWS service APIs, and ECR Public with its CloudFront download host | AWS's ranges from `ip-ranges.amazonaws.com`, enforced |
 | `sonarqube-cloud` | SonarQube for IDE in connected mode: SonarQube Cloud (EU region), its scanner and events hosts, SonarSource's analyzer downloads | |

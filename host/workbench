@@ -1276,12 +1276,12 @@ AWK
     [ "${from}" = l2-aws-devops ] && sets+=(aws)
     # Git LFS's API and storage hosts, for a repository using it as
     # airlock-worktree decides: a tracked .gitattributes naming its filter on
-    # a line that is not a comment, or a commit that added or removed one.
-    # -E, so a grep.patternType in the user's configuration cannot make the
+    # a line that is not a comment, or a commit that added or removed one;
+    # here the name ends there, so filter=lfs-custom is not Git LFS. -E, so a grep.patternType in the user's configuration cannot make the
     # pattern a fixed string. Only when Git LFS goes to GitHub: the lfs.url
     # of a tracked .lfsconfig (a session's clone has no untracked one), else
     # origin. Another server's hosts are what that one needs.
-    lfs='^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs'
+    lfs='^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs([[:space:]]|$)'
     if git -C "${top}" grep -q -E -e "${lfs}" -- .gitattributes '*/.gitattributes' 2>/dev/null ||
       [ -n "$(git -C "${top}" log --all --full-history -G "${lfs}" --format=%H -n 1 -- .gitattributes '*/.gitattributes' 2>/dev/null)" ]; then
       lfs=""

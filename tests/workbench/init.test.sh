@@ -170,11 +170,11 @@ lfs="${WORKBENCH_ROOT}/lfs"
 clone "${lfs}"
 echo https://github.com/acme/lfs.git >"${lfs}/.git/origin"
 mkdir -p "${lfs}/media"
-printf '%s\n' '# *.wav filter=lfs diff=lfs merge=lfs -text' '*.txt text' >"${lfs}/.gitattributes"
+printf '%s\n' '# *.wav filter=lfs diff=lfs merge=lfs -text' '*.txt text' '*.bin filter=lfs-custom' >"${lfs}/.gitattributes"
 printf '%s\n' 'take#[12].wav filter=lfs diff=lfs merge=lfs -text' >"${lfs}/media/.gitattributes"
 track "${lfs}" .gitattributes
 run "${wb}" init "${lfs}"
-check "a Git LFS filter only in a comment, or in an untracked .gitattributes, is no Git LFS" 0 out \
+check "a Git LFS filter only in a comment, another filter named lfs-something, or an untracked .gitattributes, is no Git LFS" 0 out \
   "workbench: wrote ${lfs}/.devcontainer/egress-sets (no sets)"
 rm -r "${lfs}/.devcontainer" "${lfs}/Makefile"
 track "${lfs}" media/.gitattributes
@@ -208,6 +208,18 @@ printf '[lfs]\n\turl = git@github.com:acme/app.git\n' >"${elsewhere}/.lfsconfig"
 run "${wb}" init "${elsewhere}"
 check "one naming GitHub still gets it" 0 out \
   "workbench: wrote ${elsewhere}/.devcontainer/egress-sets (github-lfs)"
+rm -r "${elsewhere}/.devcontainer" "${elsewhere}/Makefile"
+printf '[lfs]\n\tbatch = true\n' >"${elsewhere}/.lfsconfig"
+run "${wb}" init "${elsewhere}"
+check "one with no lfs.url leaves origin, on GitHub, to decide" 0 out \
+  "workbench: wrote ${elsewhere}/.devcontainer/egress-sets (github-lfs)"
+
+orphan="${WORKBENCH_ROOT}/orphan"
+clone "${orphan}"
+echo 1234 >"${orphan}/.git/lfs-history"
+run "${wb}" init "${orphan}"
+check "Git LFS with no origin and no .lfsconfig names no server, so no GitHub hosts" 0 out \
+  "workbench: wrote ${orphan}/.devcontainer/egress-sets (no sets)"
 
 gitlab="${WORKBENCH_ROOT}/gitlab"
 clone "${gitlab}"

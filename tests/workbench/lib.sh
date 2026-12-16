@@ -182,12 +182,12 @@ case "$*" in
   "branch --show-current") cat "${gd}/branch" 2>/dev/null || true ;;
   # git grep reads the tracked .gitattributes files, and only with -E, which
   # init passes whatever grep.patternType says; the history is lfs-history.
-  "grep -q -E -e ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs -- .gitattributes */.gitattributes")
+  "grep -q -E -e ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs([[:space:]]|$) -- .gitattributes */.gitattributes")
     for p in $(grep "\.gitattributes$" "${gd}/tracked" 2>/dev/null); do
       grep -qE "$5" "${top}/${p}" 2>/dev/null && exit 0
     done
     exit 1 ;;
-  "log --all --full-history -G ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs --format=%H -n 1 -- .gitattributes */.gitattributes")
+  "log --all --full-history -G ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs([[:space:]]|$) --format=%H -n 1 -- .gitattributes */.gitattributes")
     cat "${gd}/lfs-history" 2>/dev/null || true ;;
   "remote get-url origin") cat "${gd}/origin" 2>/dev/null || exit 2 ;;
   *) exit 1 ;;
