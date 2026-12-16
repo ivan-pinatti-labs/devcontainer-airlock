@@ -2580,9 +2580,13 @@ shared_in_use() {
 # ssh-agent's the unlocked key. A service left running takes the new image
 # anyway when the last workbench or L2 engine stops, since that stops them
 # all. With an argument (restart-shared, which is the asking), they are
-# restarted even under a session, and a restart that fails returns 1.
+# restarted even under a session, each in a child shell, so a start that
+# dies ends only its own restart and the others still go; each one that
+# fails sets SHARED_FAILED.
+SHARED_FAILED=0
 refresh_shared() {
-  local force="${1:-}" s failed=0 stale=()
+  local force="${1:-}" s restart=restart_shared stale=()
+  [ -z "${force}" ] || restart=restart_apart
   for s in "${PROXY}" gh-broker devcontainer-ssh-agent mirror-gate review-broker adb-broker; do
     [ "${s}" != mirror-gate ] || mirror_on || continue
     if behind "${s}"; then stale+=("${s}"); fi
@@ -2595,14 +2599,18 @@ refresh_shared() {
     return 0
   fi
   for s in "${stale[@]}"; do
-    if restart_shared "${s}"; then
+    if "${restart}" "${s}"; then
       echo "workbench: restarted ${s} on the new $(shared_image "${s}")" >&2
       [ "${s}" != devcontainer-ssh-agent ] || key_dropped
     else
-      failed=1
+      SHARED_FAILED=1
     fi
   done
-  [ -z "${force}" ] || return "${failed}"
+}
+
+# restart_shared $1 in a child shell, which a die inside ends alone.
+restart_apart() {
+  (restart_shared "$1")
 }
 
 # Every shared service running an older image than its local tag, restarted
@@ -2610,12 +2618,11 @@ refresh_shared() {
 # session is cut off for the seconds a restart takes, and the ssh-agent's
 # forgets the unlocked key.
 cmd_restart_shared() {
-  local failed=0
   lock_state
-  refresh_shared now || failed=1
+  refresh_shared now
   unlock_state
-  [ "${failed}" -eq 0 ] || die "a shared service did not restart on its new image (above says why)"
-  echo "workbench: every shared service runs its local image"
+  [ "${SHARED_FAILED}" -eq 0 ] || die "a shared service did not restart on its new image (above says why)"
+  echo "workbench: no running shared service is left on an older image"
 }
 
 cmd_install_units() {

@@ -185,7 +185,9 @@ workbench-pull:
 # repository's workspace restarted, which stops its sessions. With no other
 # workspace running, the shared services restart with it. Each step is a
 # line of its own, so the steps after the git pull run the pulled
-# host/workbench. workbench-build, then down and up, is the way to build.
+# host/workbench. The images are the latest published, which a merge to main
+# publishes once its build finishes, so right after a merge they can still be
+# the ones before it; workbench-build, then down and up, builds instead.
 workbench-update:
 	@git -C "$(dir $(WORKBENCH))" pull --ff-only
 	@$(WORKBENCH) pull

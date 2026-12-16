@@ -235,7 +235,7 @@ for s in ${services}; do image "${img[${s}]}" sha256:new; done
 running_on sha256:old
 container workbench-claude-s-busy-bee running
 run "${wb}" restart-shared
-check "restart-shared under a session" 0 out "workbench: every shared service runs its local image"
+check "restart-shared under a session" 0 out "workbench: no running shared service is left on an older image"
 for s in ${services}; do
   check "restarts ${s}, behind its image" 0 err "workbench: restarted ${s} on the new ${img[${s}]}"
   assert "${s} runs the local image now" test "$(ran "${s}")" = sha256:new
@@ -246,7 +246,7 @@ check "under the lock" 0 calls "flock -w 120 9"
 assert "the session is left running" test -f "${PODMAN_STATE}/ctr/workbench-claude-s-busy-bee/running"
 
 run "${wb}" restart-shared
-check "a second one finds them current" 0 out "workbench: every shared service runs its local image"
+check "a second one finds them current" 0 out "workbench: no running shared service is left on an older image"
 refute "and restarts none" "podman rm -f -t 5"
 
 # One that cannot restart fails the command, after the others restarted.
@@ -259,6 +259,19 @@ check "restart-shared with a broker that cannot restart fails" 1 err \
   "workbench: a shared service did not restart on its new image (above says why)"
 check "saying why that one did not" 1 err "workbench: no USB device with serial GONE is connected"
 check "the others restarted" 1 err "workbench: restarted gh-broker on the new localhost/airlock-gh-broker:local"
-assert "and nothing said they all run it" test "$(grep -c 'every shared service runs' "${__scratch}/out")" -eq 0
+assert "and nothing said they all run it" test "$(grep -c 'is left on an older image' "${__scratch}/out")" -eq 0
+
+# A start that dies (the proxy, the first one) ends only its own restart.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+mkdir -p "${PODMAN_STATE}/dies"
+touch "${PODMAN_STATE}/dies/egress-proxy"
+run "${wb}" restart-shared
+check "restart-shared whose proxy does not start fails" 1 err "workbench: the egress proxy did not start; podman logs egress-proxy"
+check "the services after it still restart" 1 err "workbench: restarted adb-broker on the new localhost/airlock-adb-broker:local"
+check "and the failure is summed up" 1 err \
+  "workbench: a shared service did not restart on its new image (above says why)"
 
 finish
