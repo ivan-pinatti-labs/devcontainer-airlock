@@ -3043,8 +3043,10 @@ cmd_down() {
   podman ps -a --filter label=workbench.workspace="${ws}" --format '{{.Names}}' |
     xargs -r podman rm -f -t 5 >/dev/null 2>&1 || true
   # One that would not go is left with its network and proxy, and named: an
-  # up after this would take it for the new one (make workbench-update).
-  left="$(podman ps -a --filter label=workbench.workspace="${ws}" --format '{{.Names}}' 2>/dev/null)" || left=""
+  # up after this would take it for the new one (make workbench-update). A
+  # listing that fails is not an empty one.
+  left="$(podman ps -a --filter label=workbench.workspace="${ws}" --format '{{.Names}}' 2>/dev/null)" ||
+    die "could not list the workbenches of ${ws} after removing them, so the workspace is left up"
   [ -z "${left}" ] ||
     die "could not remove ${left//$'\n'/ }, so the workspace is left up; podman rm -f ${left//$'\n'/ }"
   # egress-proxy-<name>: the workspace's own proxy, from before it was shared.

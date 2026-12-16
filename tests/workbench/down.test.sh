@@ -81,6 +81,17 @@ check "a workbench that would not go fails down" 1 err \
   "workbench: could not remove workbench-claude-app workbench-codex-app, so the workspace is left up; podman rm -f workbench-claude-app workbench-codex-app"
 refute "its network is kept" "podman network rm workbench-net-app"
 unrule
+# And one the listing after the removal cannot see is not taken for gone.
+rule 'rm -f -t 5 workbench-claude-app workbench-codex-app' 'exit 1'
+rule 'ps -a --filter label=workbench.workspace=*' \
+  'if [ -e "${S}/listed" ]; then rm -f "${S}/listed"; exit 125; fi; touch "${S}/listed"; printf "%s\n" workbench-claude-app workbench-codex-app'
+run "${wb}" down "${app}"
+check "a failed listing after the removal fails down" 1 err \
+  "workbench: could not list the workbenches of ${app} after removing them, so the workspace is left up"
+check "after it tried the removal" 1 calls "podman rm -f -t 5 workbench-claude-app workbench-codex-app"
+refute "its network is kept too" "podman network rm workbench-net-app"
+assert "and its registration with the proxy" test -e "${egress}/app.conf"
+unrule
 run "${wb}" down "${app}"
 check "down goes once it can" 0 out "workbench: down"
 
