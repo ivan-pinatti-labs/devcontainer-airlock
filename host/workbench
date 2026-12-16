@@ -2661,6 +2661,8 @@ restart_apart() {
 # session is cut off for the seconds a restart takes, and the ssh-agent's
 # forgets the unlocked key.
 cmd_restart_shared() {
+  # Without a listing every service would look stopped, and so current.
+  ct_list || die "could not list the containers, so no shared service is restarted"
   lock_state
   refresh_shared now
   unlock_state

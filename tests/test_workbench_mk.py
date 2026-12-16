@@ -127,18 +127,36 @@ def update_recipe(target: str) -> tuple[str, list[str]]:
 
 def test_update_pulls_the_clone_then_the_images_then_restarts() -> None:
     """workbench-update pulls the airlock clone this file is in, fast forward
-    only, before anything restarts; each step is a line of its own, so a
-    failed one stops the rest (make stops at a failing line) and the steps
-    after the git pull run the pulled host/workbench. Text stands in for
-    make, as above."""
+    only, before anything restarts; the steps are chained with &&, so a
+    failed one stops the rest even under an including Makefile's .ONESHELL,
+    and the steps after the git pull run the pulled host/workbench. Text
+    stands in for make, as above."""
     assert update_recipe("workbench-update") == (
         "",
         [
-            '@git -C "$(dir $(WORKBENCH))" pull --ff-only',
-            "@$(WORKBENCH) pull",
-            "@$(WORKBENCH) down",
-            "@$(WORKBENCH) up",
+            '@$(WORKBENCH_GIT) -C "$(dir $(WORKBENCH))" pull --ff-only && \\',
+            "$(WORKBENCH) pull && \\",
+            "$(WORKBENCH) down && \\",
+            "$(WORKBENCH) up",
         ],
+    )
+
+
+def test_update_pulls_with_no_inherited_repository_variables() -> None:
+    """The variables host/workbench clears, cleared for the git pull too, so
+    a hook's GIT_DIR cannot point it at another repository."""
+    workbench = WORKBENCH_MK.with_name("workbench").read_text()
+    cleared = re.search(r"^unset (GIT_.*)$", workbench, re.MULTILINE)
+    assert cleared, "host/workbench no longer clears git's variables"
+    line = next(
+        line
+        for line in WORKBENCH_MK.read_text().splitlines()
+        if line.startswith("WORKBENCH_GIT := ")
+    )
+    assert line == (
+        "WORKBENCH_GIT := env "
+        + " ".join(f"-u {name}" for name in cleared[1].split())
+        + " git"
     )
 
 

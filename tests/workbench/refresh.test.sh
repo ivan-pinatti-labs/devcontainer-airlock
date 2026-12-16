@@ -319,6 +319,17 @@ check "restart-shared with an image it cannot inspect fails" 1 err \
 refute "keeping it" "podman rm -f -t 5 gh-broker"
 unrule
 
+# No container listing: nothing is taken for current.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+rule 'ps -a --no-trunc *' 'exit 1'
+run "${wb}" restart-shared
+check "restart-shared that cannot list the containers fails" 1 err \
+  "workbench: could not list the containers, so no shared service is restarted"
+refute "restarting nothing" "podman rm -f -t 5"
+unrule
+
 # The mirror off here, and another workspace's gate behind: named, kept.
 fresh
 for s in ${services}; do image "${img[${s}]}" sha256:new; done

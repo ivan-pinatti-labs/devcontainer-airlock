@@ -186,16 +186,20 @@ workbench-pull:
 # repository's workbenches restarted on them. A running session is left
 # alone (down never stops one), on its old image until it is stopped and
 # attached again. With no other workbench or session running, the shared
-# services restart with the workspace. Each step is a
-# line of its own, so the steps after the git pull run the pulled
-# host/workbench. The images are the latest published, which a merge to main
+# services restart with the workspace. The steps are chained with &&, so
+# one that fails stops the rest even under an including Makefile's
+# .ONESHELL, and each after the git pull runs the pulled host/workbench. Git
+# runs without the repository variables a hook or wrapper may have exported
+# (host/workbench clears the same ones), which would point it at another
+# repository. The images are the latest published, which a merge to main
 # publishes once its build finishes, so right after a merge they can still be
 # the ones before it; workbench-build, then down and up, builds instead.
+WORKBENCH_GIT := env -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_NAMESPACE -u GIT_CEILING_DIRECTORIES git
 workbench-update:
-	@git -C "$(dir $(WORKBENCH))" pull --ff-only
-	@$(WORKBENCH) pull
-	@$(WORKBENCH) down
-	@$(WORKBENCH) up
+	@$(WORKBENCH_GIT) -C "$(dir $(WORKBENCH))" pull --ff-only && \
+		$(WORKBENCH) pull && \
+		$(WORKBENCH) down && \
+		$(WORKBENCH) up
 
 # The same, then every shared service still on an older image (a running
 # session keeps them in use) restarted anyway: each session is

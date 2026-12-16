@@ -235,6 +235,7 @@
     "oflag",
     "onbranch",
     "oneline",
+    "ONESHELL",
     "oneshot",
     "opentofu",
     "osvdb",
