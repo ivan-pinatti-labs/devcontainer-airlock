@@ -307,10 +307,12 @@ no pre-push hooks), or Git LFS installs its own where there is no
 pre-commit configuration. The workbench and L2 images both carry git-lfs,
 with its filters in the system git configuration, so `git status` is clean
 in either, and a file whose content cannot be had stays a pointer, with
-git-lfs saying so, rather than stopping a checkout. Git LFS asks for
-each download and upload on `lfs.github.com`, then reaches GitHub's storage
-hosts, all in the `github-lfs` egress set (below): without it, an object
-missing from the main clone, and a push that adds one, fail at the proxy.
+git-lfs saying so, rather than stopping a checkout. Over ssh, as set
+up here, GitHub sends Git LFS to `lfs.github.com` for each download and
+upload, then to its storage hosts, all in the `github-lfs` egress set
+(below): without it, an object missing from the main clone, and a push that
+adds one, fail at the proxy, and `airlock-worktree` names the set. (A
+`.lfsconfig` naming another LFS server needs that server's hosts instead.)
 Transcripts, history and
 memory stay shared: every session starts in the workspace's root, so it
 writes under the same project. So does the account's agent folder, login

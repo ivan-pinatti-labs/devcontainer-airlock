@@ -181,6 +181,13 @@ run "${wb}" init "${lfs}"
 check "a tracked one naming it, # in its pattern, gets Git LFS's hosts" 0 out \
   "workbench: wrote ${lfs}/.devcontainer/egress-sets (github-lfs)"
 
+past="${WORKBENCH_ROOT}/past"
+clone "${past}"
+echo 1234 >"${past}/.git/lfs-history"
+run "${wb}" init "${past}"
+check "so does one whose history used Git LFS, its tip done with it" 0 out \
+  "workbench: wrote ${past}/.devcontainer/egress-sets (github-lfs)"
+
 bare="${WORKBENCH_ROOT}/bare"
 clone "${bare}"
 run "${wb}" init "${bare}"

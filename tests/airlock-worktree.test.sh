@@ -247,6 +247,12 @@ check "and names the files left as pointers" 0 err "  a.wav"
 check "every one of them" 0 err "  b.wav"
 check "with what origin said" 0 err "  batch request: exit status 255"
 check "and what to run then" 0 err "once origin can serve them, run git lfs pull in ${dest}"
+check "naming the egress set a GitHub origin needs" 0 err "only the github-lfs egress set allows"
+
+fresh
+ORIGIN=https://example.com/app.git LFS=1 FILES="a.wav" run images/workbench/bin/airlock-worktree "${app}"
+check "an origin not on GitHub still names the files" 0 err "  a.wav"
+assert "but not GitHub's egress set" test "$(grep -c "github-lfs" "${__scratch}/err")" -eq 0
 
 fresh
 LFS=1 FILES="a.wav" SILENT=1 run images/workbench/bin/airlock-worktree "${app}"

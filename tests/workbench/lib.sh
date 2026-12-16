@@ -33,8 +33,10 @@
 # linked worktree's does), and what a remote's default branch holds is
 # under GIT_DIR/remote-tree/REF/PATH. In GIT_DIR, `branch` holds the
 # current branch, `changes` what status prints, `ahead` the commits on
-# no remote, `tracked` the index (`track` below) that ls-files lists, and
-# `status-fails`, `log-fails` or `ls-files-fails` make those commands fail.
+# no remote, `tracked` the index (`track` below) that ls-files lists,
+# `lfs-history` a commit whose .gitattributes changed a Git LFS filter line,
+# and `status-fails`, `log-fails` or `ls-files-fails` make those commands
+# fail.
 
 # shellcheck source=tests/shell-test-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../shell-test-lib.sh"
@@ -169,6 +171,14 @@ case "$*" in
   "status --porcelain") [ ! -f "${gd}/status-fails" ] || exit 1; cat "${gd}/changes" 2>/dev/null || true ;;
   "log --branches --not --remotes --oneline") [ ! -f "${gd}/log-fails" ] || exit 1; cat "${gd}/ahead" 2>/dev/null || true ;;
   "branch --show-current") cat "${gd}/branch" 2>/dev/null || true ;;
+  # git grep reads the tracked .gitattributes files; the history is lfs-history.
+  "grep -q -e ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs -- .gitattributes */.gitattributes")
+    for p in $(grep "\.gitattributes$" "${gd}/tracked" 2>/dev/null); do
+      grep -qE "$4" "${top}/${p}" 2>/dev/null && exit 0
+    done
+    exit 1 ;;
+  "log --all --full-history -G ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs --format=%H -n 1 -- .gitattributes */.gitattributes")
+    cat "${gd}/lfs-history" 2>/dev/null || true ;;
   *) exit 1 ;;
 esac'
 

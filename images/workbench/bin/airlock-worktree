@@ -123,6 +123,9 @@ lfs_setup() {
       echo "airlock-worktree: origin said:"
       printf '%s\n' "${err}" | tail -n 5 | sed 's/^/  /'
     fi
+    if [[ "${url}" =~ github\.com[:/] ]]; then
+      echo "airlock-worktree: Git LFS on GitHub reaches hosts only the github-lfs egress set allows: without it, list it in the repository's .devcontainer/egress-sets and start the workbench again"
+    fi
     echo "airlock-worktree: once origin can serve them, run git lfs pull in ${dest}"
   } >&2
 }
