@@ -89,6 +89,40 @@ def arg_source_annotations(path: str) -> list[str]:
     ]
 
 
+FROM_DIGEST_PIN = re.compile(r"^FROM\s+(?:--\S+\s+)*(?P<ref>\S+)@sha256:[0-9a-f]{64}\b")
+
+
+def image_name(ref: str) -> str:
+    """An image reference without its tag: `ubuntu:26.04` is `ubuntu`."""
+    head, slash, last = ref.rpartition("/")
+    return head + slash + last.partition(":")[0]
+
+
+def images_pinned_in_dockerfiles() -> set[str]:
+    """Every image a Dockerfile under images/ pulls in FROM by digest."""
+    return {
+        image_name(match["ref"])
+        for path in sorted(REPO_ROOT.glob("images/*/Dockerfile"))
+        for line in path.read_text().splitlines()
+        if (match := FROM_DIGEST_PIN.match(line))
+    }
+
+
+def test_image_age_history_trusts_only_images_pinned_here() -> None:
+    # Pin Only dates a listed image by its config history when its `created`
+    # is the epoch; that trust is for an image this repository pins, so it
+    # does not outlive the pin.
+    trusted = CONFIG.get("image_age_history", [])
+    assert "docker.io/library/ubuntu" in trusted
+    assert set(trusted) <= images_pinned_in_dockerfiles()
+
+
+def test_image_name_drops_only_the_tag() -> None:
+    assert image_name("docker.io/library/ubuntu:26.04") == "docker.io/library/ubuntu"
+    assert image_name("localhost:5000/base:1") == "localhost:5000/base"
+    assert image_name("ubuntu") == "ubuntu"
+
+
 def test_there_are_script_pins_to_check() -> None:
     # Guards the discovery below: an empty set would pass every test vacuously.
     assert scripts_with_image_pins() >= {
