@@ -274,18 +274,50 @@ check "the services after it still restart" 1 err "workbench: restarted adb-brok
 check "and the failure is summed up" 1 err \
   "workbench: a shared service did not restart on its new image (above says why)"
 
-# A start that returns without starting: the review broker's login is gone.
+# Each broker's own restart checks run first, and one that fails leaves the
+# running broker alone: the review login gone, the gh token's secret gone,
+# no adb serial.
 fresh
 for s in ${services}; do image "${img[${s}]}" sha256:new; done
 running_on sha256:old
 container workbench-claude-s-busy-bee running
 mv "${HOME}/.local/share/workbench/review/codex/auth.json" "${__scratch}/auth.json"
+rm "${PODMAN_STATE}/secret/gh-devcontainer"
+WORKBENCH_ADB_SERIAL='' run "${wb}" restart-shared
+check "restart-shared with no review login fails" 1 err \
+  "workbench: the review broker has no Codex login yet: host/workbench review-login"
+check "with no token's secret" 1 err "workbench: no podman secret gh-devcontainer"
+check "with no adb serial" 1 err \
+  "workbench: WORKBENCH_ADB_SERIAL is not set, so the adb broker is left as it is (docs/LAYERS.md, Android devices)"
+for s in review-broker gh-broker adb-broker; do
+  refute "and keeps ${s}" "podman rm -f -t 5 ${s}"
+done
+check "the others still restart" 1 err "workbench: restarted egress-proxy on the new localhost/airlock-egress-proxy:local"
+mv "${__scratch}/auth.json" "${HOME}/.local/share/workbench/review/codex/auth.json"
+
+# A start that returns without starting: the review image goes as it starts.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+rule 'image exists localhost/airlock-review-broker:local' '[ ! -e "${PODMAN_STATE}/review-checked" ] && touch "${PODMAN_STATE}/review-checked"'
 run "${wb}" restart-shared
 check "restart-shared whose review broker does not come back fails" 1 err \
   "workbench: review-broker was removed and did not start again (above says why, if anything does); host/workbench restart-review-broker (a review running then fails) once it can"
 assert "not reported restarted" test "$(grep -c 'restarted review-broker' "${__scratch}/err")" -eq 0
-check "the others still restart" 1 err "workbench: restarted adb-broker on the new localhost/airlock-adb-broker:local"
-mv "${__scratch}/auth.json" "${HOME}/.local/share/workbench/review/codex/auth.json"
+unrule
+
+# A running service whose local image cannot be inspected is named, kept.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+rule 'image inspect localhost/airlock-gh-broker:local' 'exit 1'
+run "${wb}" restart-shared
+check "restart-shared with an image it cannot inspect fails" 1 err \
+  "workbench: gh-broker runs, and its local image localhost/airlock-gh-broker:local cannot be inspected, so it is left as it is; host/workbench pull or build"
+refute "keeping it" "podman rm -f -t 5 gh-broker"
+unrule
 
 # The mirror off here, and another workspace's gate behind: named, kept.
 fresh

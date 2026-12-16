@@ -180,8 +180,9 @@ workbench-pull:
 	@$(WORKBENCH) pull
 
 # The newest airlock in one step: the devcontainer-airlock clone this file is
-# in pulled (fast forward only, so a clone that has moved off its upstream
-# stops it before anything restarts), the published images pulled, and this
+# in pulled (fast forward only, so a branch that has diverged from its
+# upstream stops it before anything restarts; one only ahead of it goes on,
+# with its own commits), the published images pulled, and this
 # repository's workbenches restarted on them. A running session is left
 # alone (down never stops one), on its old image until it is stopped and
 # attached again. With no other workbench or session running, the shared

@@ -2428,13 +2428,27 @@ cmd_restart_proxy() {
 }
 
 cmd_restart_broker() {
+  broker_preflight
+  restart_shared gh-broker
+  echo "workbench: gh broker restarted"
+}
+
+# Before the gh broker is removed: its tokens checked (a die here leaves the
+# running one alone), and the sessions its restart cuts off named.
+broker_preflight() {
   local s
   broker_tokens
   for s in $(stale_level_sessions); do
     echo "workbench: session ${s} runs at a level the broker no longer serves, so its gh stops; stop it and attach it again, as hardened (docs/MODES.md)" >&2
   done
-  restart_shared gh-broker
-  echo "workbench: gh broker restarted"
+}
+
+# Before the review broker is removed: a login and an image to start again
+# with.
+review_preflight() {
+  review_login_ok || die "the review broker has no Codex login yet: host/workbench review-login"
+  podman image exists "${REVIEW_IMAGE}" ||
+    die "no ${REVIEW_IMAGE}, so no review broker: host/workbench build or pull"
 }
 
 cmd_restart_ssh_agent() {
@@ -2444,9 +2458,7 @@ cmd_restart_ssh_agent() {
 }
 
 cmd_restart_review_broker() {
-  review_login_ok || die "the review broker has no Codex login yet: host/workbench review-login"
-  podman image exists "${REVIEW_IMAGE}" ||
-    die "no ${REVIEW_IMAGE}, so no review broker: host/workbench build or pull"
+  review_preflight
   restart_shared review-broker
   echo "workbench: review broker restarted"
 }
@@ -2597,6 +2609,13 @@ refresh_shared() {
       fi
       continue
     fi
+    # behind takes an image it cannot inspect for a current one; asked to
+    # restart, a running service whose local image is unreadable is named.
+    if [ -n "${force}" ] && running "${s}" && ! podman image inspect "$(shared_image "${s}")" >/dev/null 2>&1; then
+      echo "workbench: ${s} runs, and its local image $(shared_image "${s}") cannot be inspected, so it is left as it is; host/workbench pull or build" >&2
+      SHARED_FAILED=1
+      continue
+    fi
     if behind "${s}"; then stale+=("${s}"); fi
   done
   [ "${#stale[@]}" -gt 0 ] || return 0
@@ -2621,9 +2640,20 @@ refresh_shared() {
   done
 }
 
-# restart_shared $1 in a child shell, which a die inside ends alone.
+# restart_shared $1 in a child shell, which a die inside ends alone, after
+# the checks its own restart command makes before removing it.
 restart_apart() {
-  (restart_shared "$1")
+  (
+    case "$1" in
+    gh-broker) broker_preflight ;;
+    review-broker) review_preflight ;;
+    adb-broker)
+      [[ -n "${ADB_SERIAL}" ]] ||
+        die "WORKBENCH_ADB_SERIAL is not set, so the adb broker is left as it is (docs/LAYERS.md, Android devices)"
+      ;;
+    esac
+    restart_shared "$1"
+  )
 }
 
 # Every shared service running an older image than its local tag, restarted
