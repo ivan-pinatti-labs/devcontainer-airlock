@@ -4,7 +4,8 @@
 #
 # First the hook environments are installed or confirmed, with network through
 # the egress proxy and the working tree read only; a quick no-op once they
-# exist. Then l2-pre-commit runs the hooks with no network at all.
+# exist. Then l2-pre-commit runs the hooks with no network at all. A pre-push
+# hook ends with Git LFS's upload, in a repository that uses it.
 #
 # Outside the workbench there is no `l2`. Git hooks are shared by every
 # checkout of a clone, so the hook that was here before (kept as
@@ -22,4 +23,16 @@ if ! out="$(l2 --net --ro -- l2-prepare-hooks 2>&1)"; then
   printf '%s\n' "${out}" >&2
   exit 1
 fi
-exec l2-pre-commit hook-impl --config=.pre-commit-config.yaml --hook-type=@HOOK_TYPE@ --hook-dir "${hook_dir}" -- "$@"
+# In a repository that keeps files in Git LFS, a push then uploads the LFS
+# objects it needs, here in the workbench: that takes the ssh agent and the
+# network, which L2 has neither of. git-lfs runs no project code. Both read
+# the refs being pushed from standard input, so it is kept for the second.
+if [ "@HOOK_TYPE@" != pre-push ] ||
+  ! git grep -q -e 'filter=lfs' -- .gitattributes '*/.gitattributes' 2>/dev/null; then
+  exec l2-pre-commit hook-impl --config=.pre-commit-config.yaml --hook-type=@HOOK_TYPE@ --hook-dir "${hook_dir}" -- "$@"
+fi
+refs="$(mktemp)"
+trap 'rm -f "${refs}"' EXIT
+cat >"${refs}"
+l2-pre-commit hook-impl --config=.pre-commit-config.yaml --hook-type=@HOOK_TYPE@ --hook-dir "${hook_dir}" -- "$@" <"${refs}"
+git lfs pre-push "$@" <"${refs}"

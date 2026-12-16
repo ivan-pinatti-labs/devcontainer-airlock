@@ -4,7 +4,8 @@
 # Replaces `pre-commit install`, which would run every hook right here, next
 # to the credentials. Installs one small script per hook type listed in the
 # repository .pre-commit-config.yaml (default_install_hook_types, or
-# pre-commit alone), each of which calls `l2`.
+# pre-commit alone), each of which calls `l2`, plus pre-push when the
+# repository keeps files in Git LFS.
 #
 # Exit status codes:
 #   1  not in a git repository, no .pre-commit-config.yaml, or
@@ -46,6 +47,12 @@ else:
 print(" ".join(found))
 PY
 )"
+# A repository that keeps files in Git LFS needs a pre-push hook, listed or
+# not: Git LFS uploads the objects a push needs from there (share/git-hook).
+if git grep -q -e 'filter=lfs' -- .gitattributes '*/.gitattributes' 2>/dev/null &&
+  [[ " ${types} " != *" pre-push "* ]]; then
+  types="${types} pre-push"
+fi
 
 hooks="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
 mkdir -p "${hooks}"

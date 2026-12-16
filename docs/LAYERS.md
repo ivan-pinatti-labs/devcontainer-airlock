@@ -294,7 +294,20 @@ never reach the real folder.
 repository there, independent of the main clone. A bare `<repo>` name is
 looked up in the current folder, then in the workspace's root
 (`AIRLOCK_WORKSPACE`). A GitHub `https` origin keeps fetching over `https`
-and gets an ssh push URL, since pushes go through the ssh-agent. Transcripts, history and
+and gets an ssh push URL, since pushes go through the ssh-agent. In a
+repository that keeps files in Git LFS, the clone checks out their content,
+copied from the main clone's LFS store (read only, no network), then
+asked of origin for whatever that store lacks; a file neither has stays a
+pointer, and `airlock-worktree` names it. Git LFS talks to GitHub over ssh
+as well (`git-lfs-authenticate`, through the agent, which a private
+repository needs), and uploads a push's objects from the pre-push hook, in
+the workbench: `l2-hooks-install` adds that hook for such a repository, or
+Git LFS installs its own where there is no pre-commit configuration. The
+workbench and L2 images both carry git-lfs, with its filters in the system
+git configuration, so `git status` is clean in either. GitHub keeps LFS
+objects on storage hosts no egress set lists yet, so an object missing from
+the main clone, and a push that adds one, fail at the proxy until one does.
+Transcripts, history and
 memory stay shared: every session starts in the workspace's root, so it
 writes under the same project. So does the account's agent folder, login
 and settings with it: Claude Code saves its login by renaming a file over it

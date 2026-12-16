@@ -186,6 +186,7 @@
     "libcap",
     "libdnf",
     "libexec",
+    "lfsurl",
     "llms",
     "localnet",
     "logfile",

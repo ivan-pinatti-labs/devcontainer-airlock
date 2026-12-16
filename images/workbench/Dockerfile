@@ -135,6 +135,10 @@ USER 0:0
 #   socat            carries that ssh connection through the egress proxy,
 #                    and relays Claude Code's sandbox network
 #   make             most repositories drive their tasks with it
+#   git-lfs          checks out and commits files kept in Git LFS, and
+#                    uploads them on a push (bin/airlock-worktree,
+#                    share/git-hook); its filters are set for every
+#                    repository, in the system git configuration
 #   podman-remote    a client of the L2 engine's socket (CONTAINER_HOST
 #                    below), installed as `podman`. There is no container
 #                    runtime in here at all
@@ -153,6 +157,7 @@ RUN printf '%s\n' \
   && apt-get install -y --no-install-recommends \
     bubblewrap \
     catatonit \
+    git-lfs \
     make \
     nodejs \
     openssh-client \
@@ -160,6 +165,7 @@ RUN printf '%s\n' \
     ripgrep \
     socat \
   && rm -rf /var/lib/apt/lists/* \
+  && git lfs install --system --skip-repo \
   && ln -s /usr/bin/podman-remote /usr/local/bin/podman
 
 # The workbench's own tools: root owned and read only to the dev account.
