@@ -166,6 +166,69 @@ run "${wb}" init "${accented}"
 check "a Terraform path outside ASCII is still seen" 0 out "workbench: wrote ${accented}/.devcontainer/egress-sets (hashicorp aws)"
 check "and gets the AWS L2 image" 0 out "workbench: wrote ${accented}/.devcontainer/l2/Dockerfile (${reg}/airlock-l2-aws-devops@sha256:mine)"
 
+lfs="${WORKBENCH_ROOT}/lfs"
+clone "${lfs}"
+echo https://github.com/acme/lfs.git >"${lfs}/.git/origin"
+mkdir -p "${lfs}/media"
+printf '%s\n' '# *.wav filter=lfs diff=lfs merge=lfs -text' '*.txt text' '*.bin filter=lfs-custom' >"${lfs}/.gitattributes"
+printf '%s\n' 'take#[12].wav filter=lfs diff=lfs merge=lfs -text' >"${lfs}/media/.gitattributes"
+track "${lfs}" .gitattributes
+run "${wb}" init "${lfs}"
+check "a Git LFS filter only in a comment, another filter named lfs-something, or an untracked .gitattributes, is no Git LFS" 0 out \
+  "workbench: wrote ${lfs}/.devcontainer/egress-sets (no sets)"
+rm -r "${lfs}/.devcontainer" "${lfs}/Makefile"
+track "${lfs}" media/.gitattributes
+run "${wb}" init "${lfs}"
+check "a tracked one naming it, # in its pattern, gets Git LFS's hosts" 0 out \
+  "workbench: wrote ${lfs}/.devcontainer/egress-sets (github-lfs)"
+
+past="${WORKBENCH_ROOT}/past"
+clone "${past}"
+echo git@github.com:acme/past.git >"${past}/.git/origin"
+echo 1234 >"${past}/.git/lfs-history"
+run "${wb}" init "${past}"
+check "so does one whose history used Git LFS, its tip done with it" 0 out \
+  "workbench: wrote ${past}/.devcontainer/egress-sets (github-lfs)"
+
+elsewhere="${WORKBENCH_ROOT}/elsewhere"
+clone "${elsewhere}"
+echo https://github.com/acme/elsewhere.git >"${elsewhere}/.git/origin"
+echo 1234 >"${elsewhere}/.git/lfs-history"
+printf '[lfs]\n\turl = https://lfs.example.com/app\n' >"${elsewhere}/.lfsconfig"
+run "${wb}" init "${elsewhere}"
+check "an untracked .lfsconfig, which a session's clone lacks, changes nothing" 0 out \
+  "workbench: wrote ${elsewhere}/.devcontainer/egress-sets (github-lfs)"
+rm -r "${elsewhere}/.devcontainer" "${elsewhere}/Makefile"
+track "${elsewhere}" .lfsconfig
+run "${wb}" init "${elsewhere}"
+check "a tracked one sending Git LFS to another server leaves GitHub's out" 0 out \
+  "workbench: wrote ${elsewhere}/.devcontainer/egress-sets (no sets)"
+rm -r "${elsewhere}/.devcontainer" "${elsewhere}/Makefile"
+printf '[lfs]\n\turl = git@github.com:acme/app.git\n' >"${elsewhere}/.lfsconfig"
+run "${wb}" init "${elsewhere}"
+check "one naming GitHub still gets it" 0 out \
+  "workbench: wrote ${elsewhere}/.devcontainer/egress-sets (github-lfs)"
+rm -r "${elsewhere}/.devcontainer" "${elsewhere}/Makefile"
+printf '[lfs]\n\tbatch = true\n' >"${elsewhere}/.lfsconfig"
+run "${wb}" init "${elsewhere}"
+check "one with no lfs.url leaves origin, on GitHub, to decide" 0 out \
+  "workbench: wrote ${elsewhere}/.devcontainer/egress-sets (github-lfs)"
+
+orphan="${WORKBENCH_ROOT}/orphan"
+clone "${orphan}"
+echo 1234 >"${orphan}/.git/lfs-history"
+run "${wb}" init "${orphan}"
+check "Git LFS with no origin and no .lfsconfig names no server, so no GitHub hosts" 0 out \
+  "workbench: wrote ${orphan}/.devcontainer/egress-sets (no sets)"
+
+gitlab="${WORKBENCH_ROOT}/gitlab"
+clone "${gitlab}"
+echo https://gitlab.com/acme/app.git >"${gitlab}/.git/origin"
+echo 1234 >"${gitlab}/.git/lfs-history"
+run "${wb}" init "${gitlab}"
+check "Git LFS with an origin off GitHub, and no .lfsconfig, leaves GitHub's out" 0 out \
+  "workbench: wrote ${gitlab}/.devcontainer/egress-sets (no sets)"
+
 bare="${WORKBENCH_ROOT}/bare"
 clone "${bare}"
 run "${wb}" init "${bare}"

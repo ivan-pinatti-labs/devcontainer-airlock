@@ -1,0 +1,2 @@
+description = "Git LFS on GitHub, for a repository that keeps files in it: the LFS API, where each download and upload is asked for, the host downloads come from, and the S3 bucket uploads go to (measured 2026-12-15 with git-lfs 3.7.1, a private repository and its ssh remote). Not part of the github set, whose names have to resolve inside GitHub's ranges: the bucket is on AWS."
+domains = ["lfs.github.com", "github-cloud.githubusercontent.com", "github-cloud.s3.amazonaws.com"]

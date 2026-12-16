@@ -33,8 +33,11 @@
 # linked worktree's does), and what a remote's default branch holds is
 # under GIT_DIR/remote-tree/REF/PATH. In GIT_DIR, `branch` holds the
 # current branch, `changes` what status prints, `ahead` the commits on
-# no remote, `tracked` the index (`track` below) that ls-files lists, and
-# `status-fails`, `log-fails` or `ls-files-fails` make those commands fail.
+# no remote, `tracked` the index (`track` below) that ls-files lists,
+# `lfs-history` a commit whose .gitattributes changed a Git LFS filter line,
+# `origin` origin's URL (none without it),
+# and `status-fails`, `log-fails` or `ls-files-fails` make those commands
+# fail.
 
 # shellcheck source=tests/shell-test-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../shell-test-lib.sh"
@@ -138,6 +141,14 @@ export -f wait_log
 stub git '
 dir="${PWD}"
 if [ "$1" = -C ]; then dir="$2"; shift 2; fi
+# config -f FILE --get lfs.url: the url line of a .lfsconfig, as the one key
+# init reads (the coverage image has no git of its own to ask).
+if [ "$1" = config ] && [ "$2" = -f ]; then
+  v="$(sed -n "s/^[[:space:]]*url[[:space:]]*=[[:space:]]*//p" "$3" 2>/dev/null)"
+  [ -n "${v}" ] || exit 1
+  echo "${v}"
+  exit 0
+fi
 if [ "$1" = config ]; then
   case "$3" in
     user.name) v="${GIT_USER_NAME:-}" ;;
@@ -169,6 +180,16 @@ case "$*" in
   "status --porcelain") [ ! -f "${gd}/status-fails" ] || exit 1; cat "${gd}/changes" 2>/dev/null || true ;;
   "log --branches --not --remotes --oneline") [ ! -f "${gd}/log-fails" ] || exit 1; cat "${gd}/ahead" 2>/dev/null || true ;;
   "branch --show-current") cat "${gd}/branch" 2>/dev/null || true ;;
+  # git grep reads the tracked .gitattributes files, and only with -E, which
+  # init passes whatever grep.patternType says; the history is lfs-history.
+  "grep -q -E -e ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs([[:space:]]|$) -- .gitattributes */.gitattributes")
+    for p in $(grep "\.gitattributes$" "${gd}/tracked" 2>/dev/null); do
+      grep -qE "$5" "${top}/${p}" 2>/dev/null && exit 0
+    done
+    exit 1 ;;
+  "log --all --full-history -G ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs([[:space:]]|$) --format=%H -n 1 -- .gitattributes */.gitattributes")
+    cat "${gd}/lfs-history" 2>/dev/null || true ;;
+  "remote get-url origin") cat "${gd}/origin" 2>/dev/null || exit 2 ;;
   *) exit 1 ;;
 esac'
 
