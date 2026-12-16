@@ -494,7 +494,8 @@ from the repository's L2 image.
   read only, because the workbench or the host execute them, and
   `.lfsconfig`, which git-lfs reads in the workbench, where a push uploads
   through the ssh agent: a hook that named another LFS server there would
-  send the push's objects to it.
+  send the push's objects to it. git-lfs falls back to the copy in the
+  index, then in HEAD, so a run that stages or commits one fails too.
 - `/root` on a volume per repository, which is where pre-commit keeps its
   hook environments.
 - A run lives only as long as its client. `l2` names the container

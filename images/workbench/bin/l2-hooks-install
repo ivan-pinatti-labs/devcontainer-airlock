@@ -50,10 +50,15 @@ PY
 # A repository that keeps files in Git LFS needs a pre-push hook, listed or
 # not: Git LFS uploads the objects a push needs from there. Listed, the hook
 # does that after the checks (share/git-hook). Not listed, it does only that
-# (share/lfs-pre-push): no checks the configuration did not ask for.
+# (share/lfs-pre-push): no checks the configuration did not ask for. It uses
+# Git LFS when a .gitattributes in the tree names the lfs filter on a line
+# that is not a comment, or a commit in its history added or removed one
+# (pointers to push, its tip done with Git LFS).
 lfs_only=""
-if git grep -q -e '^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs' -- .gitattributes '*/.gitattributes' 2>/dev/null &&
-  [[ " ${types} " != *" pre-push "* ]]; then
+re='^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs'
+if [[ " ${types} " != *" pre-push "* ]] &&
+  { git grep -q -e "${re}" -- .gitattributes '*/.gitattributes' 2>/dev/null ||
+    [[ -n "$(git log --all --full-history -G "${re}" --format=%H -n 1 -- .gitattributes '*/.gitattributes' 2>/dev/null)" ]]; }; then
   lfs_only=pre-push
 fi
 

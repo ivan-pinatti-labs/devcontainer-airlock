@@ -66,11 +66,14 @@ export GIT_LFS_SKIP_SMUDGE=1
 git clone --quiet --no-hardlinks "${repo}" "${dest}"
 cd "${dest}"
 
-# Whether the checked out tree sends any path through Git LFS: a
-# .gitattributes anywhere in it naming the lfs filter on a line that is not a
-# comment, with files kept there yet or not.
+# Whether the repository uses Git LFS: a .gitattributes anywhere in the tree
+# checked out names the lfs filter on a line that is not a comment, with
+# files kept there yet or not, or a commit in its history added or removed
+# such a line (it may have pointers to push, its tip done with Git LFS).
 lfs_tracked() {
-  git grep -q -e '^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs' -- .gitattributes '*/.gitattributes' 2>/dev/null
+  local re='^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs'
+  git grep -q -e "${re}" -- .gitattributes '*/.gitattributes' 2>/dev/null ||
+    [[ -n "$(git log --all --full-history -G "${re}" --format=%H -n 1 -- .gitattributes '*/.gitattributes' 2>/dev/null)" ]]
 }
 
 # The files kept in Git LFS that are only its pointers here.
@@ -95,11 +98,15 @@ lfs_setup() {
   # configuration decides (the one cloned may list other hooks, or no
   # Git LFS); it replaces its own hooks. With no pre-commit configuration,
   # Git LFS's own hooks go in, which run git-lfs here (never project code),
-  # as that upload needs the ssh agent.
+  # as that upload needs the ssh agent. They replace a pre-push hook that
+  # l2-hooks-install left for the branch cloned, which would run checks
+  # this branch has no configuration for; any other is kept.
+  local hook
+  hook="$(git rev-parse --git-path hooks)/pre-push"
   if command -v l2-hooks-install >/dev/null && [[ -f .pre-commit-config.yaml ]]; then
     l2-hooks-install >/dev/null
-  elif [[ ! -e "$(git rev-parse --git-path hooks)/pre-push" ]]; then
-    git lfs update >/dev/null
+  elif [[ ! -e "${hook}" ]] || grep -q "Installed by l2-hooks-install" "${hook}"; then
+    git lfs update --force >/dev/null
   fi
   [[ -n "$(git lfs ls-files --name-only)" ]] || return 0
   store="$(git -C "${repo}" rev-parse --path-format=absolute --git-common-dir)"

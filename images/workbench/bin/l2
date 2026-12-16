@@ -413,14 +413,23 @@ fi
 
 # Files by content, links by target, and each path's existence, so creating a
 # missing .vscode or Makefile is caught as surely as editing an existing one.
+# git-lfs reads .lfsconfig from the index, then from HEAD, when the tree has
+# none, so in a repository its blob there counts too (an index that is not a
+# file, which would hang git, is left to staged_submodules to refuse).
 snapshot() {
   local p
-  for p in "${PROTECTED[@]}"; do
-    [[ -e "${top}/${p}" ]] || [[ -L "${top}/${p}" ]] || continue
-    printf 'exists %s\n' "${p}"
-    find "${top}/${p}" -type f -exec sha256sum {} + 2>/dev/null
-    find "${top}/${p}" -type l -printf 'link %p -> %l\n'
-  done | sort
+  {
+    for p in "${PROTECTED[@]}"; do
+      [[ -e "${top}/${p}" ]] || [[ -L "${top}/${p}" ]] || continue
+      printf 'exists %s\n' "${p}"
+      find "${top}/${p}" -type f -exec sha256sum {} + 2>/dev/null
+      find "${top}/${p}" -type l -printf 'link %p -> %l\n'
+    done
+    if [[ -n "${gitdir:-}" ]] && { [[ -f "${gitdir}/index" ]] || [[ ! -e "${gitdir}/index" && ! -L "${gitdir}/index" ]]; }; then
+      printf 'index .lfsconfig %s\n' "$(git -C "${top}" -c core.fsmonitor=false ls-files --stage -- .lfsconfig 2>/dev/null)"
+      printf 'head .lfsconfig %s\n' "$(git -C "${top}" rev-parse -q --verify HEAD:.lfsconfig 2>/dev/null)"
+    fi
+  } | sort
 }
 
 # The container lives only as long as its client. l2 holds a lock on a file

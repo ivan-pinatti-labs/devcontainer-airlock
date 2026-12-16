@@ -13,13 +13,16 @@ mkdir -p "${repo}"
 export REPO="${repo}"
 # git rev-parse prints the top or the git directory; git config fails unless
 # HOOKS_PATH is set, as git does for an unset key; git grep finds a Git LFS
-# filter only when LFS is set.
+# filter only when LFS is set, and git log one in the history only when
+# LFS_HISTORY is.
 stub git '
 case "$*" in
   "rev-parse --show-toplevel") echo "${REPO}" ;;
   "rev-parse --path-format=absolute --git-common-dir") echo "${REPO}/.git" ;;
   "config --get core.hooksPath") [ -n "${HOOKS_PATH:-}" ] && echo "${HOOKS_PATH}" ;;
   "grep -q -e ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs -- .gitattributes */.gitattributes") [ -n "${LFS:-}" ] ;;
+  "log --all --full-history -G ^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs --format=%H -n 1 -- .gitattributes */.gitattributes")
+    [ -z "${LFS_HISTORY:-}" ] || echo 1234 ;;
 esac'
 
 run images/workbench/bin/l2-hooks-install
@@ -70,6 +73,10 @@ rm -f "${hooks}/pre-push"
 printf 'repos: []\n' >"${repo}/.pre-commit-config.yaml"
 run images/workbench/bin/l2-hooks-install
 assert "without Git LFS, an unlisted pre-push is not installed" test ! -e "${hooks}/pre-push"
+LFS_HISTORY=1 run images/workbench/bin/l2-hooks-install
+check "a history that used Git LFS gets the upload, its tip done with it" 0 out \
+  "installed pre-push hook (Git LFS uploads only)"
+rm -f "${hooks}/pre-push"
 
 stub git 'exit 128'
 run images/workbench/bin/l2-hooks-install
