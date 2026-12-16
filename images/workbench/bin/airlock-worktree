@@ -86,7 +86,7 @@ lfs_missing() {
 # LFS store (read only here, and no network), then from origin for whatever
 # that store lacks. Files left as pointers are named.
 lfs_setup() {
-  local store err="" missing
+  local store err="" missing endpoint
   lfs_tracked || return 0
   # Over ssh, through the agent (git-lfs-authenticate): https has no
   # credentials here, and a private repository's objects need them. For
@@ -116,6 +116,9 @@ lfs_setup() {
   fi
   missing="$(lfs_missing)"
   [[ -n "${missing}" ]] || return 0
+  # The endpoint Git LFS uses, which a .lfsconfig can point away from GitHub:
+  # only GitHub's needs the github-lfs set.
+  endpoint="$(git lfs env 2>/dev/null)" || true
   {
     echo "airlock-worktree: these files are kept in Git LFS, and are only its pointers here: neither the main clone's LFS store nor origin gave their content"
     sed 's/^/  /' <<<"${missing}"
@@ -123,7 +126,7 @@ lfs_setup() {
       echo "airlock-worktree: origin said:"
       printf '%s\n' "${err}" | tail -n 5 | sed 's/^/  /'
     fi
-    if [[ "${url}" =~ github\.com[:/] ]]; then
+    if grep -q '^Endpoint=https://github\.com/' <<<"${endpoint}"; then
       echo "airlock-worktree: Git LFS on GitHub reaches hosts only the github-lfs egress set allows: without it, list it in the repository's .devcontainer/egress-sets and start the workbench again"
     fi
     echo "airlock-worktree: once origin can serve them, run git lfs pull in ${dest}"

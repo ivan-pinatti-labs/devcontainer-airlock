@@ -156,7 +156,8 @@ check "and its hooks were installed first" 1 calls "l2-hooks-install"
 # It logs whether smudging was skipped, copies CONFIG in as the clone's
 # .pre-commit-config.yaml, fails the fetch when FETCH_FAILS is set, takes it
 # away on the switch when DROP_CONFIG is (a branch without one), gives
-# HOOKS as the clone's hooks folder and ORIGIN, when set, as origin's URL.
+# HOOKS as the clone's hooks folder and ORIGIN, when set, as origin's URL,
+# whose LFS endpoint git lfs env reports unless ENDPOINT names another.
 # l2-hooks-install leaves a pre-push hook of its own there.
 export STATE="${__scratch}/state" HOOKS="${__scratch}/hooks"
 mkdir -p "${STATE}" "${HOOKS}"
@@ -187,6 +188,7 @@ case "$*" in
   "-c lfs.url=file:///main/store lfs pull")
     echo "smudge skipped: ${GIT_LFS_SKIP_SMUDGE:-no}" >>"${STUB_LOG}"
     if [ -n "${STORE_PULL:-}" ]; then touch "${STATE}/pulled"; else echo "remote missing object" >&2; exit 2; fi ;;
+  "lfs env") echo "Endpoint=${ENDPOINT:-${ORIGIN:-https://github.com/acme/app.git}/info/lfs} (auth=none)" ;;
   "lfs pull")
     if [ -n "${ORIGIN_PULL:-}" ]; then touch "${STATE}/pulled"; else [ -n "${SILENT:-}" ] || echo "batch request: exit status 255" >&2; exit 2; fi ;;
 esac'
@@ -253,6 +255,12 @@ fresh
 ORIGIN=https://example.com/app.git LFS=1 FILES="a.wav" run images/workbench/bin/airlock-worktree "${app}"
 check "an origin not on GitHub still names the files" 0 err "  a.wav"
 assert "but not GitHub's egress set" test "$(grep -c "github-lfs" "${__scratch}/err")" -eq 0
+
+fresh
+ENDPOINT=https://lfs.example.com/x LFS=1 FILES="a.wav" run images/workbench/bin/airlock-worktree "${app}"
+check "a GitHub origin whose .lfsconfig names another LFS server names the files" 0 err "  a.wav"
+assert "and not GitHub's egress set, which would not reach that server" \
+  test "$(grep -c "github-lfs" "${__scratch}/err")" -eq 0
 
 fresh
 LFS=1 FILES="a.wav" SILENT=1 run images/workbench/bin/airlock-worktree "${app}"

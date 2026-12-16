@@ -311,8 +311,9 @@ git-lfs saying so, rather than stopping a checkout. Over ssh, as set
 up here, GitHub sends Git LFS to `lfs.github.com` for each download and
 upload, then to its storage hosts, all in the `github-lfs` egress set
 (below): without it, an object missing from the main clone, and a push that
-adds one, fail at the proxy, and `airlock-worktree` names the set. (A
-`.lfsconfig` naming another LFS server needs that server's hosts instead.)
+adds one, fail at the proxy (`airlock-worktree` names the set when the
+clone's files stay pointers; a push says only what git-lfs says). A
+`.lfsconfig` naming another LFS server needs that server's hosts instead.
 Transcripts, history and
 memory stay shared: every session starts in the workspace's root, so it
 writes under the same project. So does the account's agent folder, login
