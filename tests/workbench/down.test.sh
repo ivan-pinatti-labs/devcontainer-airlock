@@ -72,6 +72,29 @@ check "a lock held too long stops it" 1 err \
   "workbench: another host/workbench has held ${XDG_RUNTIME_DIR}/workbench/state.lock for two minutes (fuser -v ${XDG_RUNTIME_DIR}/workbench/state.lock shows which)"
 refute "before anything is stopped" "podman rm"
 
+# A workbench that would not go is named, and the workspace left up, so an
+# up after it (make workbench-update) does not take it for a new one.
+run "${wb}" up "${app}"
+rule 'rm -f -t 5 workbench-claude-app workbench-codex-app' 'exit 1'
+run "${wb}" down "${app}"
+check "a workbench that would not go fails down" 1 err \
+  "workbench: could not remove workbench-claude-app workbench-codex-app, so the workspace is left up; podman rm -f workbench-claude-app workbench-codex-app"
+refute "its network is kept" "podman network rm workbench-net-app"
+unrule
+# And one the listing after the removal cannot see is not taken for gone.
+rule 'rm -f -t 5 workbench-claude-app workbench-codex-app' 'exit 1'
+rule 'ps -a --filter label=workbench.workspace=*' \
+  'if [ -e "${S}/listed" ]; then rm -f "${S}/listed"; exit 125; fi; touch "${S}/listed"; printf "%s\n" workbench-claude-app workbench-codex-app'
+run "${wb}" down "${app}"
+check "a failed listing after the removal fails down" 1 err \
+  "workbench: could not list the workbenches of ${app} after removing them, so the workspace is left up"
+check "after it tried the removal" 1 calls "podman rm -f -t 5 workbench-claude-app workbench-codex-app"
+refute "its network is kept too" "podman network rm workbench-net-app"
+assert "and its registration with the proxy" test -e "${egress}/app.conf"
+unrule
+run "${wb}" down "${app}"
+check "down goes once it can" 0 out "workbench: down"
+
 # load-l2. With no engine running it still fills the store, which needs none.
 image localhost/airlock-l2:local sha256:l2first
 run "${wb}" load-l2 "${app}"

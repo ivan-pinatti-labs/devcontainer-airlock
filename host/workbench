@@ -96,6 +96,11 @@
                                     it forgets the unlocked key
     host/workbench restart-mirror   restart the package mirror's gate alone
                                     (after rebuilding it)
+    host/workbench restart-shared   restart every shared service running an
+                                    older image than its local one, even
+                                    under sessions: each is cut off for the
+                                    seconds it takes, and the ssh-agent
+                                    forgets the unlocked key
     host/workbench review-login     log the review broker in to Codex, once
                                     (a login of its own, not a workbench's),
                                     and start it. `l2 --review -- make
@@ -2423,13 +2428,27 @@ cmd_restart_proxy() {
 }
 
 cmd_restart_broker() {
+  broker_preflight
+  restart_shared gh-broker
+  echo "workbench: gh broker restarted"
+}
+
+# Before the gh broker is removed: its tokens checked (a die here leaves the
+# running one alone), and the sessions its restart cuts off named.
+broker_preflight() {
   local s
   broker_tokens
   for s in $(stale_level_sessions); do
     echo "workbench: session ${s} runs at a level the broker no longer serves, so its gh stops; stop it and attach it again, as hardened (docs/MODES.md)" >&2
   done
-  restart_shared gh-broker
-  echo "workbench: gh broker restarted"
+}
+
+# Before the review broker is removed: a login and an image to start again
+# with.
+review_preflight() {
+  review_login_ok || die "the review broker has no Codex login yet: host/workbench review-login"
+  podman image exists "${REVIEW_IMAGE}" ||
+    die "no ${REVIEW_IMAGE}, so no review broker: host/workbench build or pull"
 }
 
 cmd_restart_ssh_agent() {
@@ -2439,9 +2458,7 @@ cmd_restart_ssh_agent() {
 }
 
 cmd_restart_review_broker() {
-  review_login_ok || die "the review broker has no Codex login yet: host/workbench review-login"
-  podman image exists "${REVIEW_IMAGE}" ||
-    die "no ${REVIEW_IMAGE}, so no review broker: host/workbench build or pull"
+  review_preflight
   restart_shared review-broker
   echo "workbench: review broker restarted"
 }
@@ -2574,26 +2591,84 @@ shared_in_use() {
 # without asking: the proxy's restart drops its open connections, and the
 # ssh-agent's the unlocked key. A service left running takes the new image
 # anyway when the last workbench or L2 engine stops, since that stops them
-# all.
+# all. With an argument (restart-shared, which is the asking), they are
+# restarted even under a session, each in a child shell, so a start that
+# dies ends only its own restart and the others still go; each one that
+# fails sets SHARED_FAILED.
+SHARED_FAILED=0
 refresh_shared() {
-  local s stale=()
+  local force="${1:-}" s restart=restart_shared stale=()
+  [ -z "${force}" ] || restart=restart_apart
   for s in "${PROXY}" gh-broker devcontainer-ssh-agent mirror-gate review-broker adb-broker; do
-    [ "${s}" != mirror-gate ] || mirror_on || continue
+    # behind takes an image it cannot inspect for a current one; asked to
+    # restart, a running service whose local image is unreadable is named.
+    # A stopped one is not this command's: it restarts running services.
+    if [ -n "${force}" ] && running "${s}" && ! podman image inspect "$(shared_image "${s}")" >/dev/null 2>&1; then
+      echo "workbench: ${s} runs, and its local image $(shared_image "${s}") cannot be inspected, so it is left as it is; host/workbench pull or build" >&2
+      SHARED_FAILED=1
+      continue
+    fi
+    if [ "${s}" = mirror-gate ] && ! mirror_on; then
+      # Another workspace's gate, with the mirror off here: not this
+      # command's to restart, and not current either.
+      if [ -n "${force}" ] && behind mirror-gate; then
+        echo "workbench: mirror-gate runs an older image than ${GATE_IMAGE}, and is left running, since the mirror is off here (WORKBENCH_MIRROR=${MIRROR}); host/workbench restart-mirror with it on restarts it" >&2
+        SHARED_FAILED=1
+      fi
+      continue
+    fi
     if behind "${s}"; then stale+=("${s}"); fi
   done
   [ "${#stale[@]}" -gt 0 ] || return 0
-  if shared_in_use; then
+  if [ -z "${force}" ] && shared_in_use; then
     for s in "${stale[@]}"; do
       echo "workbench: ${s} runs an older image than $(shared_image "${s}"), and is left running for the sessions using it; it takes the new one when the last workbench or L2 engine stops, or now with $(shared_restart "${s}")" >&2
     done
     return 0
   fi
   for s in "${stale[@]}"; do
-    if restart_shared "${s}"; then
+    if ! "${restart}" "${s}"; then
+      SHARED_FAILED=1
+    # A start can return without starting (a review broker with no login
+    # any more, an adb broker with no serial set), so podman is asked.
+    elif ! running_now "${s}"; then
+      echo "workbench: ${s} was removed and did not start again (above says why, if anything does); $(shared_restart "${s}") once it can" >&2
+      SHARED_FAILED=1
+    else
       echo "workbench: restarted ${s} on the new $(shared_image "${s}")" >&2
       [ "${s}" != devcontainer-ssh-agent ] || key_dropped
     fi
   done
+}
+
+# restart_shared $1 in a child shell, which a die inside ends alone, after
+# the checks its own restart command makes before removing it.
+restart_apart() {
+  (
+    case "$1" in
+    gh-broker) broker_preflight ;;
+    review-broker) review_preflight ;;
+    adb-broker)
+      [[ -n "${ADB_SERIAL}" ]] ||
+        die "WORKBENCH_ADB_SERIAL is not set, so the adb broker is left as it is (docs/LAYERS.md, Android devices)"
+      ;;
+    esac
+    restart_shared "$1"
+  )
+}
+
+# Every shared service running an older image than its local tag, restarted
+# now, sessions or not: the last step of make workbench-update-all. Each
+# session is cut off for the seconds a restart takes, and the ssh-agent's
+# forgets the unlocked key.
+cmd_restart_shared() {
+  # Without a listing every service would look stopped, and so current.
+  ct_list || die "could not list the containers, so no shared service is restarted"
+  lock_state
+  refresh_shared now
+  unlock_state
+  [ "${SHARED_FAILED}" -eq 0 ] || die "a shared service did not restart on its new image (above says why)"
+  echo "workbench: no running shared service is left on an older image"
 }
 
 cmd_install_units() {
@@ -2960,13 +3035,20 @@ cmd_status() {
 }
 
 cmd_down() {
-  local ws
+  local ws left
   ws="$(workspace "${1:-}")"
   lock_state
   # Every workbench of the workspace, whatever agent or account, and
   # workbench-<name>, the single workbench from before the split.
   podman ps -a --filter label=workbench.workspace="${ws}" --format '{{.Names}}' |
     xargs -r podman rm -f -t 5 >/dev/null 2>&1 || true
+  # One that would not go is left with its network and proxy, and named: an
+  # up after this would take it for the new one (make workbench-update). A
+  # listing that fails is not an empty one.
+  left="$(podman ps -a --filter label=workbench.workspace="${ws}" --format '{{.Names}}' 2>/dev/null)" ||
+    die "could not list the workbenches of ${ws} after removing them, so the workspace is left up"
+  [ -z "${left}" ] ||
+    die "could not remove ${left//$'\n'/ }, so the workspace is left up; podman rm -f ${left//$'\n'/ }"
   # egress-proxy-<name>: the workspace's own proxy, from before it was shared.
   podman rm -f -t 5 "workbench-$(slug "${ws}")" "$(engine_name "${ws}")" "egress-proxy-$(slug "${ws}")" \
     >/dev/null 2>&1 || true
@@ -3747,6 +3829,7 @@ restart-broker) cmd_restart_broker ;;
 restart-proxy) cmd_restart_proxy ;;
 restart-ssh-agent) cmd_restart_ssh_agent ;;
 restart-mirror) cmd_restart_mirror ;;
+restart-shared) cmd_restart_shared ;;
 review-login) cmd_review_login ;;
 restart-review-broker) cmd_restart_review_broker ;;
 restart-adb-broker) cmd_restart_adb_broker ;;

@@ -228,4 +228,146 @@ check "under the lock" 0 calls "flock -w 120 9"
 WORKBENCH_MIRROR=0 run "${wb}" restart-mirror
 check "not when the mirror is off" 1 err "workbench: the package mirror is off (WORKBENCH_MIRROR=0)"
 
+# restart-shared (make workbench-update-all): every service behind its local
+# image restarts, a session using them or not.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+run "${wb}" restart-shared
+check "restart-shared under a session" 0 out "workbench: no running shared service is left on an older image"
+for s in ${services}; do
+  check "restarts ${s}, behind its image" 0 err "workbench: restarted ${s} on the new ${img[${s}]}"
+  assert "${s} runs the local image now" test "$(ran "${s}")" = sha256:new
+done
+check "saying the ssh-agent forgot the key" 0 err \
+  "workbench: the ssh-agent holds no key now; host/workbench unlock (make unlock) before a git push"
+check "under the lock" 0 calls "flock -w 120 9"
+assert "the session is left running" test -f "${PODMAN_STATE}/ctr/workbench-claude-s-busy-bee/running"
+
+run "${wb}" restart-shared
+check "a second one finds them current" 0 out "workbench: no running shared service is left on an older image"
+refute "and restarts none" "podman rm -f -t 5"
+
+# One that cannot restart fails the command, after the others restarted.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+WORKBENCH_ADB_SERIAL=GONE run "${wb}" restart-shared
+check "restart-shared with a broker that cannot restart fails" 1 err \
+  "workbench: a shared service did not restart on its new image (above says why)"
+check "saying why that one did not" 1 err "workbench: no USB device with serial GONE is connected"
+check "the others restarted" 1 err "workbench: restarted gh-broker on the new localhost/airlock-gh-broker:local"
+assert "and nothing said they all run it" test "$(grep -c 'is left on an older image' "${__scratch}/out")" -eq 0
+
+# A start that dies (the proxy, the first one) ends only its own restart.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+mkdir -p "${PODMAN_STATE}/dies"
+touch "${PODMAN_STATE}/dies/egress-proxy"
+run "${wb}" restart-shared
+check "restart-shared whose proxy does not start fails" 1 err "workbench: the egress proxy did not start; podman logs egress-proxy"
+check "the services after it still restart" 1 err "workbench: restarted adb-broker on the new localhost/airlock-adb-broker:local"
+check "and the failure is summed up" 1 err \
+  "workbench: a shared service did not restart on its new image (above says why)"
+
+# Each broker's own restart checks run first, and one that fails leaves the
+# running broker alone: the review login gone, the gh token's secret gone,
+# no adb serial.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+mv "${HOME}/.local/share/workbench/review/codex/auth.json" "${__scratch}/auth.json"
+rm "${PODMAN_STATE}/secret/gh-devcontainer"
+WORKBENCH_ADB_SERIAL='' run "${wb}" restart-shared
+check "restart-shared with no review login fails" 1 err \
+  "workbench: the review broker has no Codex login yet: host/workbench review-login"
+check "with no token's secret" 1 err "workbench: no podman secret gh-devcontainer"
+check "with no adb serial" 1 err \
+  "workbench: WORKBENCH_ADB_SERIAL is not set, so the adb broker is left as it is (docs/LAYERS.md, Android devices)"
+for s in review-broker gh-broker adb-broker; do
+  refute "and keeps ${s}" "podman rm -f -t 5 ${s}"
+done
+check "the others still restart" 1 err "workbench: restarted egress-proxy on the new localhost/airlock-egress-proxy:local"
+mv "${__scratch}/auth.json" "${HOME}/.local/share/workbench/review/codex/auth.json"
+
+# A start that returns without starting: the review image goes as it starts.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+rule 'image exists localhost/airlock-review-broker:local' '[ ! -e "${PODMAN_STATE}/review-checked" ] && touch "${PODMAN_STATE}/review-checked"'
+run "${wb}" restart-shared
+check "restart-shared whose review broker does not come back fails" 1 err \
+  "workbench: review-broker was removed and did not start again (above says why, if anything does); host/workbench restart-review-broker (a review running then fails) once it can"
+assert "not reported restarted" test "$(grep -c 'restarted review-broker' "${__scratch}/err")" -eq 0
+unrule
+
+# A running service whose local image cannot be inspected is named, kept.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+rule 'image inspect localhost/airlock-gh-broker:local' 'exit 1'
+run "${wb}" restart-shared
+check "restart-shared with an image it cannot inspect fails" 1 err \
+  "workbench: gh-broker runs, and its local image localhost/airlock-gh-broker:local cannot be inspected, so it is left as it is; host/workbench pull or build"
+refute "keeping it" "podman rm -f -t 5 gh-broker"
+unrule
+
+# No container listing: nothing is taken for current.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+rule 'ps -a --no-trunc *' 'exit 1'
+run "${wb}" restart-shared
+check "restart-shared that cannot list the containers fails" 1 err \
+  "workbench: could not list the containers, so no shared service is restarted"
+refute "restarting nothing" "podman rm -f -t 5"
+unrule
+
+# The mirror off here, and another workspace's gate behind: named, kept.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+WORKBENCH_MIRROR=0 run "${wb}" restart-shared
+check "restart-shared with the mirror off names its gate" 1 err \
+  "workbench: mirror-gate runs an older image than localhost/airlock-mirror-gate:local, and is left running, since the mirror is off here (WORKBENCH_MIRROR=0); host/workbench restart-mirror with it on restarts it"
+refute "and leaves it running" "podman rm -f -t 5 mirror-gate"
+check "the others restart" 1 err "workbench: restarted gh-broker on the new localhost/airlock-gh-broker:local"
+
+# The mirror off here and its gate current: nothing to say or do.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:new
+container workbench-claude-s-busy-bee running
+WORKBENCH_MIRROR=0 run "${wb}" restart-shared
+check "restart-shared with the mirror off and its gate current" 0 out \
+  "workbench: no running shared service is left on an older image"
+assert "says nothing of the gate" test "$(grep -c 'mirror-gate' "${__scratch}/err")" -eq 0
+refute "and removes nothing" "podman rm -f -t 5"
+
+# The mirror off here and its gate's image unreadable: named, kept.
+rule 'image inspect localhost/airlock-mirror-gate:local' 'exit 1'
+WORKBENCH_MIRROR=0 run "${wb}" restart-shared
+check "restart-shared with the mirror off and a gate it cannot inspect fails" 1 err \
+  "workbench: mirror-gate runs, and its local image localhost/airlock-mirror-gate:local cannot be inspected, so it is left as it is; host/workbench pull or build"
+refute "keeping the gate" "podman rm -f -t 5 mirror-gate"
+unrule
+
+# A stopped service is not restart-shared's, its image readable or not.
+rm "${PODMAN_STATE}/ctr/gh-broker/running"
+rule 'image inspect localhost/airlock-gh-broker:local' 'exit 1'
+run "${wb}" restart-shared
+check "restart-shared leaves a stopped service alone" 0 out \
+  "workbench: no running shared service is left on an older image"
+assert "saying nothing of it" test "$(grep -c 'gh-broker' "${__scratch}/err")" -eq 0
+refute "nor starting it" "podman run -d --name gh-broker"
+unrule
+
 finish

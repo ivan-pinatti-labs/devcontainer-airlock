@@ -1306,7 +1306,13 @@ one behind is named, with the command that restarts it (`restart-proxy`,
 `restart-broker`, `restart-ssh-agent` or `restart-mirror`), and the start
 carries on. The `down` or session stop that leaves no workbench or L2
 engine running stops them all anyway, so the next start takes the new
-images without anyone running those. The mirror's
+images without anyone running those. `host/workbench restart-shared`
+restarts every one behind at once, sessions or not. `make workbench-update`
+pulls the airlock clone (fast forward only) and the published images, then
+restarts the workspace's workbenches. A running session is left alone, on
+its old image until it is stopped and attached again, and keeps the shared
+services in use, so `make workbench-update-all` then runs `restart-shared`.
+The mirror's
 backend is pinned by digest in `host/workbench`, so no `build` or `pull`
 changes it.
 
