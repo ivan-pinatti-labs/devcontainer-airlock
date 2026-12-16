@@ -274,4 +274,28 @@ check "the services after it still restart" 1 err "workbench: restarted adb-brok
 check "and the failure is summed up" 1 err \
   "workbench: a shared service did not restart on its new image (above says why)"
 
+# A start that returns without starting: the review broker's login is gone.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+mv "${HOME}/.local/share/workbench/review/codex/auth.json" "${__scratch}/auth.json"
+run "${wb}" restart-shared
+check "restart-shared whose review broker does not come back fails" 1 err \
+  "workbench: review-broker was removed and did not start again (above says why, if anything does); host/workbench restart-review-broker (a review running then fails) once it can"
+assert "not reported restarted" test "$(grep -c 'restarted review-broker' "${__scratch}/err")" -eq 0
+check "the others still restart" 1 err "workbench: restarted adb-broker on the new localhost/airlock-adb-broker:local"
+mv "${__scratch}/auth.json" "${HOME}/.local/share/workbench/review/codex/auth.json"
+
+# The mirror off here, and another workspace's gate behind: named, kept.
+fresh
+for s in ${services}; do image "${img[${s}]}" sha256:new; done
+running_on sha256:old
+container workbench-claude-s-busy-bee running
+WORKBENCH_MIRROR=0 run "${wb}" restart-shared
+check "restart-shared with the mirror off names its gate" 1 err \
+  "workbench: mirror-gate runs an older image than localhost/airlock-mirror-gate:local, and is left running, since the mirror is off here (WORKBENCH_MIRROR=0); host/workbench restart-mirror with it on restarts it"
+refute "and leaves it running" "podman rm -f -t 5 mirror-gate"
+check "the others restart" 1 err "workbench: restarted gh-broker on the new localhost/airlock-gh-broker:local"
+
 finish

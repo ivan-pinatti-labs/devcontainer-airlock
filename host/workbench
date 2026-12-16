@@ -2588,7 +2588,15 @@ refresh_shared() {
   local force="${1:-}" s restart=restart_shared stale=()
   [ -z "${force}" ] || restart=restart_apart
   for s in "${PROXY}" gh-broker devcontainer-ssh-agent mirror-gate review-broker adb-broker; do
-    [ "${s}" != mirror-gate ] || mirror_on || continue
+    if [ "${s}" = mirror-gate ] && ! mirror_on; then
+      # Another workspace's gate, with the mirror off here: not this
+      # command's to restart, and not current either.
+      if [ -n "${force}" ] && behind mirror-gate; then
+        echo "workbench: mirror-gate runs an older image than ${GATE_IMAGE}, and is left running, since the mirror is off here (WORKBENCH_MIRROR=${MIRROR}); host/workbench restart-mirror with it on restarts it" >&2
+        SHARED_FAILED=1
+      fi
+      continue
+    fi
     if behind "${s}"; then stale+=("${s}"); fi
   done
   [ "${#stale[@]}" -gt 0 ] || return 0
@@ -2599,11 +2607,16 @@ refresh_shared() {
     return 0
   fi
   for s in "${stale[@]}"; do
-    if "${restart}" "${s}"; then
+    if ! "${restart}" "${s}"; then
+      SHARED_FAILED=1
+    # A start can return without starting (a review broker with no login
+    # any more, an adb broker with no serial set), so podman is asked.
+    elif ! running_now "${s}"; then
+      echo "workbench: ${s} was removed and did not start again (above says why, if anything does); $(shared_restart "${s}") once it can" >&2
+      SHARED_FAILED=1
+    else
       echo "workbench: restarted ${s} on the new $(shared_image "${s}")" >&2
       [ "${s}" != devcontainer-ssh-agent ] || key_dropped
-    else
-      SHARED_FAILED=1
     fi
   done
 }

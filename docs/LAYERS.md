@@ -1309,9 +1309,10 @@ engine running stops them all anyway, so the next start takes the new
 images without anyone running those. `host/workbench restart-shared`
 restarts every one behind at once, sessions or not. `make workbench-update`
 pulls the airlock clone (fast forward only) and the published images, then
-restarts the workspace, which stops its sessions, and
-`make workbench-update-all` then runs `restart-shared`, for the services
-other workspaces keep in use. The mirror's
+restarts the workspace's workbenches. A running session is left alone, on
+its old image until it is stopped and attached again, and keeps the shared
+services in use, so `make workbench-update-all` then runs `restart-shared`.
+The mirror's
 backend is pinned by digest in `host/workbench`, so no `build` or `pull`
 changes it.
 
