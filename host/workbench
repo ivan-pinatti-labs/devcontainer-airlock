@@ -543,7 +543,7 @@ ADB_IMAGE="localhost/airlock-adb-broker:${TAG}"
 # Its gate (above) is the only part clients know, so another backend is
 # another routes file and provisioning under images/mirror-gate/backends/.
 # renovate: datasource=docker depName=docker.io/sonatype/nexus3
-NEXUS_IMAGE="docker.io/sonatype/nexus3:3.99.0@sha256:88b503a63083c9b24c56de9f24b4fd991d7de4afe4c7bf6572835157e574e62b"
+NEXUS_IMAGE="docker.io/sonatype/nexus3:3.99.2@sha256:a42004464801b1d873efade58fc8b9a974bd2855362b0fd034eed9102a92c94b"
 MIRROR="${WORKBENCH_MIRROR:-1}"
 MIRROR_NET=workbench-net-airlock-mirror
 # The one egress proxy of the host, shared by every workspace.
