@@ -1,6 +1,10 @@
 {
   "releases": [
     {
+      "version": "6.6.0",
+      "releaseTimestamp": "2026-12-21T15:37:35.890000+00:00"
+    },
+    {
       "version": "6.5.0",
       "releaseTimestamp": "2026-12-07T15:39:34.427000+00:00"
     },
