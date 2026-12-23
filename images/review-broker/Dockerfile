@@ -25,7 +25,7 @@ RUN printf '%s\n' \
   && rm -rf /var/lib/apt/lists/*
 # The same version as the Codex workbench, moved by the same reviewed bump.
 # renovate: datasource=npm depName=@openai/codex
-ARG CODEX_VERSION=0.177.4
+ARG CODEX_VERSION=0.178.0
 WORKDIR /opt/npm
 RUN set -eu; \
   export HOME=/root npm_config_cache=/tmp/npm-cache; \
