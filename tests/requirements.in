@@ -8,4 +8,4 @@
 # installs it with apt); coverage measures the suite (`make coverage`).
 coverage==7.18.0
 pytest==9.2.0
-pyyaml==6.0.4
+pyyaml==6.0.5
