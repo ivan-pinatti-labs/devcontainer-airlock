@@ -67,7 +67,7 @@ PYTHON_IMAGE ?= docker.io/library/python:3.14-slim@sha256:f57c4c23b985d95deea5bc
 # renovate: datasource=docker depName=docker.io/library/node
 NODE_IMAGE ?= docker.io/library/node:24-trixie@sha256:a9ccfa0a937cdfbe4d6ffe4ed62802b88bdb2fcaf3d4ab7ac300e6d3f006c70d
 # renovate: datasource=docker depName=docker.io/kcov/kcov
-KCOV_IMAGE ?= docker.io/kcov/kcov:latest@sha256:1d45a45c3ed4b3e5ed58b5014af00d59c6c6d500f268e0beccd3f65341f662bb
+KCOV_IMAGE ?= docker.io/kcov/kcov:latest@sha256:7cd3feac46441191e5d2389a0ffd965d7fe1f5fadb334f7b681b71bc3f9877cc
 # renovate: datasource=docker depName=docker.io/library/gradle
 GRADLE_IMAGE ?= docker.io/library/gradle:8.14.3-jdk21@sha256:21bd311ed01360c189b8870c6b6e988199ff10f72d445d02fb39d3cff9da91d7
 # Gradle before 6.0, held there on purpose: the init script's legacy path.
