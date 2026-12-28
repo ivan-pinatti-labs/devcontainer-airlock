@@ -65,7 +65,7 @@ PODMAN ?= $(if $(CONTAINER_HOST),podman-remote,podman)
 # renovate: datasource=docker depName=docker.io/library/python
 PYTHON_IMAGE ?= docker.io/library/python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
 # renovate: datasource=docker depName=docker.io/library/node
-NODE_IMAGE ?= docker.io/library/node:24-trixie@sha256:a9ccfa0a937cdfbe4d6ffe4ed62802b88bdb2fcaf3d4ab7ac300e6d3f006c70d
+NODE_IMAGE ?= docker.io/library/node:24-trixie@sha256:d1ad65ef0c4244223de9fb5fb5752cf756231585484fd1de67e1d66e156ca4c5
 # renovate: datasource=docker depName=docker.io/kcov/kcov
 KCOV_IMAGE ?= docker.io/kcov/kcov:latest@sha256:7cd3feac46441191e5d2389a0ffd965d7fe1f5fadb334f7b681b71bc3f9877cc
 # renovate: datasource=docker depName=docker.io/library/gradle
