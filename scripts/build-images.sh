@@ -55,7 +55,7 @@ PREFIX=airlock
 
 # Pinned by digest; Renovate keeps them current.
 # renovate: datasource=docker depName=docker.io/library/registry
-REGISTRY_IMAGE=docker.io/library/registry:3@sha256:52b489ad8e6f40d1a676702e3ce398ec796ce38f08fbb786e1f324baa12d84b8
+REGISTRY_IMAGE=docker.io/library/registry:3@sha256:95c869e56b878d8b286aaac5ae39772c9ce0bb4fbfff740ab105ed4e3495f78e
 # renovate: datasource=docker depName=docker.io/aquasec/trivy
 TRIVY_IMAGE=docker.io/aquasec/trivy:0.77.0@sha256:2549d88efbca87517ad102cbd43e741624b5ecd04cb86fa17798774f5a80844c
 # renovate: datasource=docker depName=quay.io/skopeo/stable
